@@ -1,6 +1,7 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   type EnvironmentId,
+  ProviderDriverKind,
   type ScopedThreadRef,
   type ServerProvider,
   ThreadId,
@@ -10,6 +11,7 @@ import { useGT } from "gt-react";
 import { useTheme } from "~/hooks/useTheme";
 import { AssistantProposalBlock } from "./AssistantProposalBlock";
 import { BotMentionPill } from "./BotMentionPill";
+import { ForwardedBundleCard } from "./ForwardedBundleCard";
 import {
   globalRightPanelRef,
   hostRightPanel,
@@ -50,6 +52,7 @@ import { useLayoutEffect, useState, type CSSProperties, type ReactNode } from "r
 import { useAssetUrlState } from "~/assets/assetUrls";
 import ChatMarkdown from "~/components/ChatMarkdown";
 import { HtmlRenderFrame } from "~/components/chat/HtmlRenderFrame";
+import { ProviderInstanceIcon } from "~/components/chat/ProviderInstanceIcon";
 import {
   Menu,
   MenuItem,
@@ -166,11 +169,31 @@ function Quote(props: {
   return <div className="mx-quote">{content}</div>;
 }
 
+function SubagentProviderIcon(props: {
+  readonly driver?: string | undefined;
+  readonly providerInstanceId?: string | undefined;
+}) {
+  const driver = props.driver?.trim();
+  if (!driver) {
+    return <BotIcon className="size-3.5" />;
+  }
+  return (
+    <ProviderInstanceIcon
+      driverKind={ProviderDriverKind.make(driver)}
+      displayName={props.providerInstanceId ?? driver}
+      size="compact"
+      iconClassName="size-3.5"
+    />
+  );
+}
+
 function StepList(props: {
   readonly trail: ReadonlyArray<{
     readonly k: string;
     readonly target?: string;
     readonly failed?: boolean;
+    readonly driver?: string;
+    readonly providerInstanceId?: string;
   }>;
 }) {
   const [earlier, setEarlier] = useState(false);
@@ -199,6 +222,13 @@ function StepList(props: {
               </span>
             ) : step.k === "think" ? (
               <Star still />
+            ) : step.k === "subagent" ? (
+              <span className="mx-check mx-subagent-icon" data-provider-driver={step.driver}>
+                <SubagentProviderIcon
+                  driver={step.driver}
+                  providerInstanceId={step.providerInstanceId}
+                />
+              </span>
             ) : (
               <span className="mx-check">
                 <CheckIcon />
@@ -284,6 +314,7 @@ type LiveActionKind =
   | "edit"
   | "shell"
   | "write"
+  | "subagent"
   | "dispatch"
   | "wait";
 
@@ -295,6 +326,13 @@ function resolveLiveActionKind(args: {
   readonly hasActiveSubtask: boolean;
 }): LiveActionKind {
   if (args.waiting) return "wait";
+  if (
+    args.last?.k === "subagent" ||
+    args.statusText?.startsWith("子代理") === true ||
+    args.statusText?.includes("个子代理") === true
+  ) {
+    return "subagent";
+  }
   const kind = args.last?.k;
   if (kind === "read") return "read";
   if (kind === "find" || kind === "web" || kind === "git") return "search";
@@ -309,7 +347,13 @@ function resolveLiveActionKind(args: {
   return "think";
 }
 
-function LiveActionIcon(props: { readonly kind: LiveActionKind }) {
+function LiveActionIcon(props: {
+  readonly kind: LiveActionKind;
+  readonly subagentSteps?: ReadonlyArray<{
+    readonly driver?: string;
+    readonly providerInstanceId?: string;
+  }>;
+}) {
   switch (props.kind) {
     case "read":
       return <FileTextIcon />;
@@ -321,6 +365,38 @@ function LiveActionIcon(props: { readonly kind: LiveActionKind }) {
       return <TerminalIcon />;
     case "write":
       return <MessageSquareIcon />;
+    case "subagent": {
+      const steps = props.subagentSteps ?? [];
+      if (steps.length > 1) {
+        const seenCounts = new Map<string, number>();
+        const stackItems = steps.slice(0, 3).map((step) => {
+          const base = step.providerInstanceId ?? step.driver ?? "subagent";
+          const seen = (seenCounts.get(base) ?? 0) + 1;
+          seenCounts.set(base, seen);
+          return { key: `${base}#${seen}`, step };
+        });
+        return (
+          <span className="mx-live-subagent-stack">
+            {stackItems.map(({ key, step }) => (
+              <span
+                key={key}
+                className="mx-live-subagent-avatar"
+                data-provider-driver={step.driver}
+              >
+                <SubagentProviderIcon
+                  driver={step.driver}
+                  providerInstanceId={step.providerInstanceId}
+                />
+              </span>
+            ))}
+          </span>
+        );
+      }
+      const only = steps[0];
+      return (
+        <SubagentProviderIcon driver={only?.driver} providerInstanceId={only?.providerInstanceId} />
+      );
+    }
     case "dispatch":
       return <SendIcon />;
     case "wait":
@@ -340,7 +416,20 @@ function ProcessStepGroupRow(props: {
     const step = entry.steps[0]!;
     return (
       <div className="mx-proc-step-single" data-failed={step.failed || undefined}>
-        <span className="mx-proc-step-dot" aria-hidden />
+        {step.k === "subagent" ? (
+          <span
+            className="mx-proc-subagent-icon mx-subagent-icon"
+            data-provider-driver={step.driver}
+            aria-hidden
+          >
+            <SubagentProviderIcon
+              driver={step.driver}
+              providerInstanceId={step.providerInstanceId}
+            />
+          </span>
+        ) : (
+          <span className="mx-proc-step-dot" aria-hidden />
+        )}
         <span>{stepDid(step)}</span>
       </div>
     );
@@ -445,6 +534,18 @@ function LiveStatus(props: {
     : undefined;
   const activeSubtaskDoer =
     activeSubtask === undefined ? undefined : assistantOf(space, activeSubtask.doerId);
+  const activeSubagentSteps = processItems
+    .filter((item) => item.kind === "step" && item.step.k === "subagent" && item.active === true)
+    .map((item) => (item.kind === "step" ? item.step : undefined))
+    .filter((step): step is NonNullable<typeof step> => step !== undefined);
+  const fallbackSubagentStep =
+    last?.k === "subagent" ? last : trail.findLast((step) => step.k === "subagent");
+  const subagentSteps =
+    activeSubagentSteps.length > 0
+      ? activeSubagentSteps
+      : fallbackSubagentStep !== undefined
+        ? [fallbackSubagentStep]
+        : [];
   const actionKind = resolveLiveActionKind({
     waiting,
     last,
@@ -534,8 +635,13 @@ function LiveStatus(props: {
           aria-expanded={open}
           onClick={() => setOpen((value) => !value)}
         >
-          <span className="mx-live-icon" data-action={actionKind} aria-hidden>
-            <LiveActionIcon kind={actionKind} />
+          <span
+            className="mx-live-icon"
+            data-action={actionKind}
+            data-provider-driver={actionKind === "subagent" ? subagentSteps[0]?.driver : undefined}
+            aria-hidden
+          >
+            <LiveActionIcon kind={actionKind} subagentSteps={subagentSteps} />
           </span>
           <span className={waiting ? "mx-live-text" : "mx-live-text live-tool-shine"}>{word}</span>
           {waited >= (message.startedAt === undefined ? 60_000 : 1_000) && (
@@ -1766,6 +1872,9 @@ function HoverBar(props: {
   readonly onOpenThread: () => void;
   readonly actions: MxActions;
   readonly onMentionAssistant?: ((assistantId: string) => boolean) | undefined;
+  readonly selecting?: boolean | undefined;
+  readonly onStartSelect?: (() => void) | undefined;
+  readonly onSelectUpToHere?: (() => void) | undefined;
 }) {
   const { space, message, actions } = props;
   const flash = useFlash();
@@ -1811,6 +1920,23 @@ function HoverBar(props: {
     flash(`已转发到「${targetTitle}」`);
   };
   const topicLabel = props.hasThread ? "在话题中回复" : "新建话题";
+  if (props.selecting === true) {
+    if (props.onSelectUpToHere === undefined) return null;
+    return (
+      <div className="mx-acts">
+        <button
+          type="button"
+          className="mx-sel-up-btn"
+          onClick={(event) => {
+            event.stopPropagation();
+            props.onSelectUpToHere?.();
+          }}
+        >
+          选此条及以上
+        </button>
+      </div>
+    );
+  }
   return (
     <div className="mx-acts" data-open={menu || undefined}>
       {!props.inThread &&
@@ -1873,6 +1999,12 @@ function HoverBar(props: {
             <CopyIcon className="size-4" />
             <MenuItemLabel>复制文字</MenuItemLabel>
           </MenuItem>
+          {props.onStartSelect !== undefined && (
+            <MenuItem onClick={props.onStartSelect}>
+              <ListChecksIcon className="size-4" />
+              <MenuItemLabel>多选</MenuItemLabel>
+            </MenuItem>
+          )}
           <MenuSeparator />
           <MenuSub>
             <MenuSubTrigger>
@@ -2378,6 +2510,11 @@ export interface MessageItemProps {
   readonly onExpandBody?: (() => void) | undefined;
   readonly onOpenThread: (seq: number) => void;
   readonly onMentionAssistant?: ((assistantId: string) => boolean) | undefined;
+  readonly selecting?: boolean | undefined;
+  readonly selected?: boolean | undefined;
+  readonly onToggleSelect?: (() => void) | undefined;
+  readonly onStartSelect?: (() => void) | undefined;
+  readonly onSelectUpToHere?: (() => void) | undefined;
 }
 
 /** One line of a conversation, as Mira draws it: avatar, a small name row, a bubble. */
@@ -2740,6 +2877,14 @@ export function MessageItem(props: MessageItemProps) {
           threadRef={markdownContext.threadRef}
           cwd={markdownContext.cwd}
         />
+        {message.forwardedBundle !== undefined && (
+          <ForwardedBundleCard
+            space={space}
+            bundle={message.forwardedBundle}
+            userName={userName}
+            actions={actions}
+          />
+        )}
         {message.text !== "" && (
           <CollapsibleMessageBody onExpand={props.onExpandBody}>
             {assistant === undefined ? (
@@ -2788,7 +2933,28 @@ export function MessageItem(props: MessageItemProps) {
       data-joined={props.joined || undefined}
       data-live={(working && !own) || undefined}
       data-mention-me={mentionsMe || undefined}
+      data-selecting={props.selecting || undefined}
+      data-selected={props.selected || undefined}
+      onClick={
+        props.selecting === true
+          ? () => {
+              props.onToggleSelect?.();
+            }
+          : undefined
+      }
     >
+      {props.selecting === true && (
+        <div className="mx-sel-col">
+          <span
+            className="mx-sel-check"
+            role="checkbox"
+            aria-checked={props.selected === true}
+            data-checked={props.selected || undefined}
+          >
+            {props.selected === true && <CheckIcon className="size-3" />}
+          </span>
+        </div>
+      )}
       <div className="mx-gutter">
         {grouped ? (
           <span className="mx-gtime">{hhmm(message.at)}</span>
@@ -2856,6 +3022,29 @@ export function MessageItem(props: MessageItemProps) {
             ) : (
               <span className="mx-time">{hhmm(message.at)}</span>
             )}
+            {message.fromSession !== undefined && (
+              <button
+                type="button"
+                className="mx-from-session"
+                aria-label="在原生会话中查看"
+                data-tip="在原生会话中查看"
+                onClick={() => {
+                  const sourceThreadId = message.fromSession;
+                  if (sourceThreadId === undefined) return;
+                  const matchedTask =
+                    (task?.threadId === sourceThreadId ? task : undefined) ??
+                    (props.rootTask?.threadId === sourceThreadId ? props.rootTask : undefined);
+                  if (matchedTask !== undefined) {
+                    actions.openSession(matchedTask.id);
+                    return;
+                  }
+                  const label = own ? "会话" : `${speakerName(space, message.by, userName)}的会话`;
+                  actions.openThreadSession?.(sourceThreadId, label);
+                }}
+              >
+                · 来自会话
+              </button>
+            )}
           </div>
         )}
         <div className="mx-lead">
@@ -2874,6 +3063,9 @@ export function MessageItem(props: MessageItemProps) {
                 onOpenThread={openThread}
                 actions={actions}
                 onMentionAssistant={props.onMentionAssistant}
+                selecting={props.selecting}
+                onStartSelect={props.onStartSelect}
+                onSelectUpToHere={props.onSelectUpToHere}
               />
             )}
           </div>

@@ -9,6 +9,7 @@ import {
   Alert,
   Platform,
   Pressable,
+  ScrollView,
   TextInput,
   View,
   type ScrollViewInstance,
@@ -31,10 +32,12 @@ import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { openSettings } from "../settings/settings-navigation";
 import { BotFaceIcon, SpaceRoomAvatarView } from "./BotFaceIcon";
 import {
+  deriveSpaceMentionTopics,
   deriveSpaceMessages,
   resolveSpaceRoomAvatar,
   latestChannelSeq,
   resolveChannelKind,
+  spaceMentionQueryAtEnd,
   type SpaceMessageItem,
 } from "./spaceModel";
 import { useBotSpace } from "./useBotSpace";
@@ -569,7 +572,47 @@ export function SpaceRoomRouteScreen({ route }: StaticScreenProps<SpaceRoomParam
     ]);
   };
 
-  const mentionAssistants = space.snapshot?.assistants ?? [];
+  const allMentionAssistants = (() => {
+    if (isDm) return [];
+    const all = space.snapshot?.assistants ?? [];
+    const memberIds = channel?.memberIds;
+    if (memberIds === undefined || memberIds.length === 0) return all;
+    const memberSet = new Set(memberIds);
+    return all.filter((assistant) => memberSet.has(assistant.id));
+  })();
+  const allMentionTopics = space.snapshot
+    ? deriveSpaceMentionTopics(space.snapshot, channelId)
+    : [];
+  const activeMention = spaceMentionQueryAtEnd(draft);
+  const mentionNeedle = activeMention?.query.trim().toLowerCase() ?? "";
+  const mentionAssistants =
+    mentionNeedle === ""
+      ? allMentionAssistants
+      : allMentionAssistants.filter((assistant) =>
+          assistant.name.toLowerCase().includes(mentionNeedle),
+        );
+  const mentionTopics =
+    mentionNeedle === ""
+      ? allMentionTopics.slice(0, 8)
+      : allMentionTopics.filter(
+          (topic) =>
+            topic.title.toLowerCase().includes(mentionNeedle) ||
+            topic.note.toLowerCase().includes(mentionNeedle),
+        );
+  const showMentionPopup =
+    (mentionsOpen || activeMention !== null) &&
+    (mentionAssistants.length > 0 || mentionTopics.length > 0);
+  const insertMentionToken = (token: string) => {
+    setDraft((current) => {
+      const trailing = spaceMentionQueryAtEnd(current);
+      if (trailing !== null) {
+        return `${current.slice(0, trailing.from)}${token} `;
+      }
+      const sep = current.length > 0 && !/\s$/.test(current) ? " " : "";
+      return `${current}${sep}${token} `;
+    });
+    setMentionsOpen(false);
+  };
   const composerBottomGap = Math.max(insets.bottom, 12);
 
   return (
@@ -676,40 +719,74 @@ export function SpaceRoomRouteScreen({ route }: StaticScreenProps<SpaceRoomParam
             paddingBottom: composerBottomGap,
           }}
         >
-          {mentionsOpen && mentionAssistants.length > 0 ? (
-            <GlassSurface className="mb-2 rounded-[18px] p-1.5">
-              {mentionAssistants.map((assistant) => (
-                <Pressable
-                  key={assistant.id}
-                  accessibilityRole="button"
-                  onPress={() => {
-                    setDraft((current) => `${current}@${assistant.name} `);
-                    setMentionsOpen(false);
-                  }}
-                  className="flex-row items-center justify-between rounded-[12px] px-3 py-2.5 active:bg-row-hover"
-                >
-                  <View className="flex-row items-center gap-2.5">
-                    <BotFaceIcon
-                      seed={assistant.id}
-                      shape={assistant.avatarShape}
-                      color={assistant.avatarInk}
-                      eyes={assistant.avatarEyes}
-                      size={22}
-                    />
-                    <Text className="text-[13.5px] font-t3-medium text-foreground">
-                      @{assistant.name}
+          {showMentionPopup ? (
+            <GlassSurface className="mb-2 max-h-[260px] rounded-[18px] p-1.5">
+              <ScrollView keyboardShouldPersistTaps="handled" nestedScrollEnabled>
+                {mentionAssistants.length > 0 && mentionTopics.length > 0 ? (
+                  <Text className="px-3 pb-1 pt-1 text-[11px] font-t3-medium text-foreground-tertiary">
+                    {gt`Assistants`}
+                  </Text>
+                ) : null}
+                {mentionAssistants.map((assistant) => (
+                  <Pressable
+                    key={assistant.id}
+                    accessibilityRole="button"
+                    onPress={() => insertMentionToken(`@${assistant.name}`)}
+                    className="flex-row items-center justify-between rounded-[12px] px-3 py-2.5 active:bg-row-hover"
+                  >
+                    <View className="flex-row items-center gap-2.5">
+                      <BotFaceIcon
+                        seed={assistant.id}
+                        shape={assistant.avatarShape}
+                        color={assistant.avatarInk}
+                        eyes={assistant.avatarEyes}
+                        size={22}
+                      />
+                      <Text className="text-[13.5px] font-t3-medium text-foreground">
+                        @{assistant.name}
+                      </Text>
+                    </View>
+                    {assistant.tagline ? (
+                      <Text
+                        className="max-w-[55%] text-[11.5px] text-foreground-tertiary"
+                        numberOfLines={1}
+                      >
+                        {assistant.tagline}
+                      </Text>
+                    ) : null}
+                  </Pressable>
+                ))}
+                {mentionTopics.length > 0 ? (
+                  <Text className="px-3 pb-1 pt-1.5 text-[11px] font-t3-medium text-foreground-tertiary">
+                    {gt`Recent topics`}
+                  </Text>
+                ) : null}
+                {mentionTopics.map((topic) => (
+                  <Pressable
+                    key={topic.id}
+                    accessibilityRole="button"
+                    onPress={() => insertMentionToken(topic.insert)}
+                    className="flex-row items-center justify-between gap-2 rounded-[12px] px-3 py-2.5 active:bg-row-hover"
+                  >
+                    <View className="min-w-0 flex-1 flex-row items-center gap-2">
+                      <SymbolView
+                        name="text.bubble"
+                        size={14}
+                        tintColor={colors["--color-foreground-muted"]}
+                      />
+                      <Text
+                        className="shrink text-[13.5px] font-t3-medium text-foreground"
+                        numberOfLines={1}
+                      >
+                        {topic.title}
+                      </Text>
+                    </View>
+                    <Text className="text-[11.5px] text-foreground-tertiary" numberOfLines={1}>
+                      {topic.note}
                     </Text>
-                  </View>
-                  {assistant.tagline ? (
-                    <Text
-                      className="max-w-[55%] text-[11.5px] text-foreground-tertiary"
-                      numberOfLines={1}
-                    >
-                      {assistant.tagline}
-                    </Text>
-                  ) : null}
-                </Pressable>
-              ))}
+                  </Pressable>
+                ))}
+              </ScrollView>
             </GlassSurface>
           ) : null}
 

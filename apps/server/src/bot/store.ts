@@ -34,6 +34,7 @@ export interface BotMetaState {
   readonly routines?: ReadonlyArray<BotRoutine>;
   readonly topicSubscriptions?: Readonly<Record<string, boolean>>;
   readonly archivedTopics?: Readonly<Record<string, boolean>>;
+  readonly syncSessionMessages?: boolean;
 }
 
 export interface BotStoredState extends BotMetaState {
@@ -106,8 +107,12 @@ export function formatMarkdownMirrorLine(
             : "";
   const attached = attachmentNames(message);
   const attachmentMark = attached === "" ? "" : ` [附件:${attached}]`;
+  const bundleMark =
+    message.forwardedBundle === undefined
+      ? ""
+      : ` [聊天记录:${message.forwardedBundle.title} (${message.forwardedBundle.items.length}条)]`;
   const body = message.text.replace(/\s+/g, " ").trim();
-  const line = `- ${hhmm} **${speakerName}**${threadMark}${replyMark}${cardMark}${attachmentMark}: ${body} <!-- #${message.seq} -->`;
+  const line = `- ${hhmm} **${speakerName}**${threadMark}${replyMark}${cardMark}${attachmentMark}${bundleMark}: ${body} <!-- #${message.seq} -->`;
   return { day, line };
 }
 
@@ -131,6 +136,7 @@ export function makeBotStore(deps: BotStoreDeps) {
   const routinesFile = path.join(botDir, "routines.json");
   const topicSubscriptionsFile = path.join(botDir, "topic-subscriptions.json");
   const archivedTopicsFile = path.join(botDir, "archived-topics.json");
+  const settingsFile = path.join(botDir, "settings.json");
   const roomsDir = path.join(botDir, "rooms");
   const docsDir = path.join(botDir, "docs");
 
@@ -227,6 +233,12 @@ export function makeBotStore(deps: BotStoreDeps) {
     if (meta.archivedTopics !== undefined) {
       yield* writeAtomic(archivedTopicsFile, encodePrettyJson(meta.archivedTopics));
     }
+    if (meta.syncSessionMessages !== undefined) {
+      yield* writeAtomic(
+        settingsFile,
+        encodePrettyJson({ syncSessionMessages: meta.syncSessionMessages }),
+      );
+    }
   });
 
   const appendEntry = Effect.fn("BotStore.appendEntry")(function* (
@@ -318,6 +330,10 @@ export function makeBotStore(deps: BotStoreDeps) {
       archivedTopicsFile,
       undefined,
     );
+    const settings = yield* readJson<{ readonly syncSessionMessages?: boolean } | undefined>(
+      settingsFile,
+      undefined,
+    );
 
     const effectiveAssistants = assistants.length > 0 ? assistants : seed(restartedAt).assistants;
     const effectiveChannels = channels.length > 0 ? channels : seed(restartedAt).channels;
@@ -342,6 +358,9 @@ export function makeBotStore(deps: BotStoreDeps) {
       routines,
       ...(topicSubscriptions !== undefined ? { topicSubscriptions } : {}),
       ...(archivedTopics !== undefined ? { archivedTopics } : {}),
+      ...(typeof settings?.syncSessionMessages === "boolean"
+        ? { syncSessionMessages: settings.syncSessionMessages }
+        : {}),
       messages,
     } satisfies BotStoredState;
   });

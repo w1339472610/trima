@@ -1,6 +1,5 @@
 import type {
   BotAssistant,
-  BotAssistantId,
   BotAvatarEyes,
   BotAvatarShape,
   BotMemoryHistoryEntry,
@@ -33,8 +32,6 @@ import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { BOT_AVATAR_STYLE_GROUPS, type BotAvatarStyleGroup, styleGroupOf } from "./BotAvatarStyles";
 import { type ArcTabItem, CurvedTabBar } from "./CurvedTabBar";
 import { BLOUB_EYES, BLOUB_PALETTE, BloubSvg, BotFace, botLook, resizeAvatarFile } from "./Faces";
-import type { MxSpace } from "./messengerModel";
-import { assistantOf } from "./messengerModel";
 
 const PRESET_EMOJIS = [
   "🤖",
@@ -66,6 +63,7 @@ export type AssistantSubpage =
   | "job"
   | "rules"
   | "memory"
+  | "triage"
   | "workspace"
   | "proactive"
   | "connect"
@@ -1315,23 +1313,12 @@ export function MemorySubpage(props: {
 
 export function WorkspaceDispatchSubpage(props: {
   readonly draft: BotAssistant;
-  readonly assistants: ReadonlyArray<BotAssistant>;
-  readonly space: MxSpace;
   readonly set: SetDraftField;
 }) {
-  const { draft, assistants, space, set } = props;
+  const { draft, set } = props;
   const gt = useGT();
-  const others = assistants.filter((candidate) => candidate.id !== draft.id);
-  const allowCall = draft.allowCall ?? [];
-  const restricted = allowCall.length > 0;
   const concurrency =
     draft.maxConcurrency !== undefined && draft.maxConcurrency > 0 ? draft.maxConcurrency : 0;
-
-  const toggleTarget = (targetId: BotAssistantId) => {
-    const exists = allowCall.includes(targetId);
-    const next = exists ? allowCall.filter((id) => id !== targetId) : [...allowCall, targetId];
-    set("allowCall", next.length > 0 ? next : undefined);
-  };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
@@ -1397,106 +1384,6 @@ export function WorkspaceDispatchSubpage(props: {
           />
         </div>
       </div>
-
-      {draft.canDispatch && (
-        <div className="mx-botset-card">
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 8,
-            }}
-          >
-            <div className="text-xs font-medium">可调度的助手</div>
-            <div style={{ display: "flex", gap: 4 }}>
-              <button
-                type="button"
-                className="mx-head-btn"
-                data-on={!restricted || undefined}
-                onClick={() => set("allowCall", undefined)}
-              >
-                全部
-              </button>
-              {others.length > 0 && (
-                <button
-                  type="button"
-                  className="mx-head-btn"
-                  data-on={restricted || undefined}
-                  onClick={() => {
-                    if (!restricted) {
-                      set(
-                        "allowCall",
-                        others.map((candidate) => candidate.id),
-                      );
-                    }
-                  }}
-                >
-                  指定
-                </button>
-              )}
-            </div>
-          </div>
-          {!restricted ? (
-            <div className="text-2xs text-muted-foreground">
-              当前可调度空间内所有其他助手（{others.length} 位）。切换为「指定」可限定白名单。
-            </div>
-          ) : others.length === 0 ? (
-            <div className="text-2xs text-muted-foreground">暂无其他助手可调度</div>
-          ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
-              {others.map((candidate) => {
-                const selected = allowCall.includes(candidate.id);
-                const mx = assistantOf(space, candidate.id);
-                return (
-                  <button
-                    key={candidate.id}
-                    type="button"
-                    className="mx-botset-target"
-                    data-on={selected}
-                    onClick={() => toggleTarget(candidate.id)}
-                  >
-                    <BotFace
-                      seed={candidate.id}
-                      ink={candidate.avatarInk ?? mx?.ink}
-                      shape={candidate.avatarShape ?? mx?.avatarShape}
-                      eyes={candidate.avatarEyes ?? mx?.avatarEyes}
-                      emoji={candidate.avatarEmoji ?? mx?.avatarEmoji}
-                      image={candidate.avatarImage ?? mx?.avatarImage}
-                      size={24}
-                    />
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div
-                        style={{
-                          fontWeight: 500,
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          whiteSpace: "nowrap",
-                        }}
-                      >
-                        {candidate.name}
-                      </div>
-                      {candidate.tagline && (
-                        <div
-                          className="text-2xs text-muted-foreground"
-                          style={{
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                            whiteSpace: "nowrap",
-                          }}
-                        >
-                          {candidate.tagline}
-                        </div>
-                      )}
-                    </div>
-                    {selected && <CheckIcon style={{ width: 14, height: 14, flex: "none" }} />}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
     </div>
   );
 }

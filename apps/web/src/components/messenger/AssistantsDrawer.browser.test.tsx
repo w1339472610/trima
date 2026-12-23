@@ -219,6 +219,11 @@ it("toggles assistant memory, triggers manual tidy, and toggles proactive auto-t
     }),
   });
 
+  // Return to 常规 and open 自动收尾与人工判定 directly from General tab
+  await userEvent.click(screen.getByRole("button", { name: "例行" }));
+  await userEvent.click(screen.getByRole("tab", { name: "常规" }));
+  await userEvent.click(screen.getByRole("button", { name: /自动收尾与人工判定/ }));
+
   // Needs-you prompt is always editable even while auto-close is off by default
   const autoCloseSwitch = screen.getByRole("switch", { name: "Agent 自动收尾" });
   await expect.element(autoCloseSwitch).toHaveAttribute("aria-checked", "false");

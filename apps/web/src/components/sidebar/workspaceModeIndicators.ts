@@ -1,7 +1,11 @@
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
-import { effectiveSnoozed, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
+import {
+  effectiveSnoozed,
+  hasUnseenRunFailure,
+  threadWokeAt,
+} from "@t3tools/client-runtime/state/thread-settled";
 import {
   hasUnseenCompletion,
   resolveThreadListRowStatus,
@@ -22,30 +26,18 @@ export type SessionsModeIndicator = "attention" | "failed" | "unread" | null;
 const EMPTY_VISITED: Readonly<Record<string, string>> = {};
 const EMPTY_SNOOZE_ITEMS: ReadonlyArray<{ readonly snoozedUntil?: string | null | undefined }> = [];
 
-function isTaskSnoozed(
-  task: Pick<BotSnapshot["tasks"][number], "id" | "snoozedUntil">,
-  localSnoozedTasks: Readonly<Record<string, { readonly until: number }>>,
-  nowMs: number,
-): boolean {
-  if (task.snoozedUntil !== undefined) {
-    const serverUntil = Date.parse(task.snoozedUntil);
-    if (!Number.isNaN(serverUntil) && serverUntil > nowMs) return true;
-  }
-  const localUntil = localSnoozedTasks[task.id]?.until;
-  return localUntil !== undefined && localUntil > nowMs;
-}
-
 /**
  * Resolves the indicator dot for the Assistant (Bot/Board) icon when viewing Sessions.
- * Priority: attention (unread @mention, unanswered choice, or active needsYou task) > unread.
+ * Only unread messages (or manually marked-unread rooms) trigger the dot, so it clears
+ * completely when there are no unread messages.
+ * Priority: attention (unread @mention or unread unanswered choice) > unread.
  */
 export function resolveBotModeIndicator(
   snapshot: BotSnapshot | null,
   options: {
     readonly mutedRoomIds: ReadonlyArray<string>;
     readonly markedUnreadRoomIds: ReadonlyArray<string>;
-    readonly snoozedTasks: Readonly<Record<string, { readonly until: number }>>;
-    readonly nowMs: number;
+    readonly solvedRoomIds?: ReadonlyArray<string>;
   },
 ): BotModeIndicator {
   if (snapshot === null) return null;
@@ -55,22 +47,22 @@ export function resolveBotModeIndicator(
     readSeqByChannel.set(channel.id, channel.readSeq ?? 0);
   }
   const mutedSet = new Set(options.mutedRoomIds);
+  const solvedSet = new Set(options.solvedRoomIds ?? []);
 
   let hasUnread = false;
 
   for (const message of snapshot.messages) {
     if (message.by === "user") continue;
     if (message.card?.state === "working") continue;
-    const isMuted = mutedSet.has(message.channelId);
-
-    if (!isMuted && message.choice !== undefined && message.choice.answer === undefined) {
-      return "attention";
-    }
-
-    const readSeq = readSeqByChannel.get(message.channelId) ?? 0;
+    const readSeq = readSeqByChannel.get(message.channelId);
+    if (readSeq === undefined) continue;
     if (message.seq <= readSeq) continue;
 
+    const isMuted = mutedSet.has(message.channelId);
     if (message.mentions.includes("user")) {
+      return "attention";
+    }
+    if (!isMuted && message.choice !== undefined && message.choice.answer === undefined) {
       return "attention";
     }
     if (!isMuted) {
@@ -78,16 +70,9 @@ export function resolveBotModeIndicator(
     }
   }
 
-  for (const task of snapshot.tasks) {
-    if (task.archived === true || task.needsYou !== true) continue;
-    if (!isTaskSnoozed(task, options.snoozedTasks, options.nowMs)) {
-      return "attention";
-    }
-  }
-
   if (!hasUnread) {
     for (const roomId of options.markedUnreadRoomIds) {
-      if (readSeqByChannel.has(roomId) && !mutedSet.has(roomId)) {
+      if (readSeqByChannel.has(roomId) && !mutedSet.has(roomId) && !solvedSet.has(roomId)) {
         hasUnread = true;
         break;
       }
@@ -99,7 +84,7 @@ export function resolveBotModeIndicator(
 
 /**
  * Resolves the indicator dot for the Sessions icon when viewing Assistants (Bot/Board).
- * Priority: attention (input/approval/request/limited) > failed (unseen) > unread (unseen completion or woke).
+ * Priority: attention (live input/approval/request, or unseen usage limit) > failed (unseen) > unread (unseen completion or woke).
  */
 export function resolveSessionsModeIndicator(
   threads: ReadonlyArray<EnvironmentThreadShell>,
@@ -124,31 +109,37 @@ export function resolveSessionsModeIndicator(
       thread.lastVisitedAt,
       options.localLastVisitedAtById[threadKey],
     );
-    const status = resolveThreadListRowStatus({ ...thread, lastVisitedAt });
+    const withVisit = { ...thread, lastVisitedAt };
+    const status = resolveThreadListRowStatus(withVisit);
 
-    if (
-      status === "input" ||
-      status === "approval" ||
-      status === "request" ||
-      status === "limited"
-    ) {
+    if (status === "input" || status === "approval" || status === "request") {
       return "attention";
     }
 
+    if (thread.settledOverride === "settled") continue;
+
+    if (status === "limited") {
+      if (hasUnseenRunFailure(withVisit)) {
+        return "attention";
+      }
+      continue;
+    }
+
     if (status === "failed") {
-      hasFailed = true;
+      if (hasUnseenRunFailure(withVisit)) {
+        hasFailed = true;
+      }
       continue;
     }
 
     if (status === "ready") {
-      if (hasUnseenCompletion({ ...thread, lastVisitedAt })) {
+      if (hasUnseenCompletion(withVisit)) {
         hasUnread = true;
         continue;
       }
       const wokeAt = threadWokeAt(thread, { now: options.nowIso });
       if (
         wokeAt !== null &&
-        thread.settledOverride !== "settled" &&
         (lastVisitedAt == null || Date.parse(lastVisitedAt) < Date.parse(wokeAt))
       ) {
         hasUnread = true;
@@ -169,28 +160,12 @@ export function useBotModeIndicator(enabled: boolean): BotModeIndicator {
       : null,
   );
   const ui = useMessengerUiState();
-  const snoozeItems =
-    enabled && live.data !== null
-      ? live.data.tasks.flatMap((task) => {
-          const items: Array<{ readonly snoozedUntil: string }> = [];
-          if (task.snoozedUntil !== undefined) {
-            items.push({ snoozedUntil: task.snoozedUntil });
-          }
-          const localUntil = ui.snoozedTasks[task.id]?.until;
-          if (localUntil !== undefined && Number.isFinite(localUntil)) {
-            items.push({ snoozedUntil: new Date(localUntil).toISOString() });
-          }
-          return items;
-        })
-      : EMPTY_SNOOZE_ITEMS;
-  const nowMs = useSnoozeWakeClock(snoozeItems);
 
   if (!enabled) return null;
   return resolveBotModeIndicator(live.data, {
     mutedRoomIds: ui.mutedRoomIds,
     markedUnreadRoomIds: ui.markedUnreadRoomIds,
-    snoozedTasks: ui.snoozedTasks,
-    nowMs,
+    solvedRoomIds: ui.solvedRoomIds,
   });
 }
 

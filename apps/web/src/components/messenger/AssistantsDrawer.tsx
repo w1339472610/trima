@@ -40,6 +40,8 @@ import {
 } from "./AssistantSubpages";
 import {
   BotRoutinesTab,
+  MatterTriageSubpage,
+  matterTriageSummary,
   ProactiveSubpage,
   proactiveSummary,
   RoutineEditorSubpage,
@@ -90,9 +92,7 @@ function useDispatchSummary(draft: BotAssistant): string {
       ? gt`Task limit: ${{ count: draft.maxConcurrency }}`
       : gt`Unlimited parallel tasks`;
   if (!draft.canDispatch) return conc;
-  const allow = draft.allowCall ?? [];
-  const scope = allow.length > 0 ? `可派 ${allow.length} 位` : "可派全部";
-  return `${scope} · ${conc}`;
+  return `可派活 · ${conc}`;
 }
 
 function MovingBoxAndGoodbye() {
@@ -976,6 +976,22 @@ function AssistantEditor(props: {
                           </span>
                         </button>
                       )}
+
+                      {!isNew && (
+                        <button
+                          type="button"
+                          className="mx-botset-clean-row"
+                          onClick={() => setSubpage("triage")}
+                        >
+                          <span className="mx-botset-clean-lbl">自动收尾与人工判定</span>
+                          <span className="mx-botset-clean-right">
+                            <span className="mx-botset-clean-val">
+                              {matterTriageSummary(props.botSpace.snapshot?.proactive)}
+                            </span>
+                            <ChevronRightIcon className="mx-botset-chev" />
+                          </span>
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -1113,6 +1129,8 @@ function AssistantEditor(props: {
             onSaveNotes={(rawOverride) => void saveNotes(rawOverride)}
             onUndoHistory={(historyId) => void undoHistory(historyId)}
           />
+        ) : subpage === "triage" ? (
+          <MatterTriageSubpage botSpace={props.botSpace} />
         ) : subpage === "proactive" ? (
           <ProactiveSubpage botSpace={props.botSpace} providers={props.providers} />
         ) : subpage === "connect" && !isNew ? (
@@ -1135,12 +1153,7 @@ function AssistantEditor(props: {
             }}
           />
         ) : (
-          <WorkspaceDispatchSubpage
-            draft={draft}
-            assistants={props.assistants}
-            space={props.space}
-            set={set}
-          />
+          <WorkspaceDispatchSubpage draft={draft} set={set} />
         )}
       </div>
 

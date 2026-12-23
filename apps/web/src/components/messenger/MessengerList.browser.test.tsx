@@ -10,10 +10,12 @@ import {
   dismissUndoToast,
   getMessengerUiState,
   setGroupRailOpen,
+  solveRoom,
   toggleFlagRoom,
   toggleFlagTopic,
   toggleMuteTopic,
   togglePinRoom,
+  unsolveRoom,
 } from "./messengerUiStore";
 
 const assistant: MxAssistant = {
@@ -111,7 +113,7 @@ it("shows a live unsubscribed topic beside conversations in Messages", async () 
   expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(room.id, 1);
 });
 
-it("pins and flags rooms via context menu without room solve controls", async () => {
+it("pins, flags, and collapses rooms independently via hover button and context menu", async () => {
   setGroupRailOpen(false);
   using _cleanup = {
     [Symbol.dispose]: () => {
@@ -119,6 +121,7 @@ it("pins and flags rooms via context menu without room solve controls", async ()
       dismissUndoToast();
       if (getMessengerUiState().pinnedRoomIds.includes(room.id)) togglePinRoom(room.id);
       if (getMessengerUiState().flaggedRoomIds.includes(room.id)) toggleFlagRoom(room.id);
+      unsolveRoom(room.id);
     },
   };
 
@@ -138,13 +141,12 @@ it("pins and flags rooms via context menu without room solve controls", async ()
     { router: false },
   );
 
-  expect(screen.getByRole("button", { name: "收尾会话" }).query()).toBeNull();
+  await expect.element(screen.getByRole("button", { name: "收尾会话" })).toBeInTheDocument();
 
   const row = screen.container.querySelector(".mx-v2-row");
   expect(row).toBeInstanceOf(HTMLElement);
   row!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
   const menu = page.getByRole("menu");
-  expect(menu.getByRole("button", { name: "完成并收起" }).query()).toBeNull();
   await userEvent.click(menu.getByRole("button", { name: "置顶" }));
   expect(getMessengerUiState().pinnedRoomIds).toContain(room.id);
 
@@ -153,9 +155,48 @@ it("pins and flags rooms via context menu without room solve controls", async ()
   expect(getMessengerUiState().flaggedRoomIds).toContain(room.id);
   expect(row!.hasAttribute("data-flagged")).toBe(true);
 
+  row!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  await userEvent.click(menu.getByRole("button", { name: "完成并收起" }));
+  expect(getMessengerUiState().solvedRoomIds).toContain(room.id);
+  expect(getMessengerUiState().pinnedRoomIds).toContain(room.id);
+  await expect.element(screen.getByText("当前活跃对话已全部收起")).toBeVisible();
+
   await userEvent.click(screen.getByRole("button", { name: "展开分组" }));
   await userEvent.click(screen.getByRole("tab", { name: /标记/ }));
-  await expect.element(screen.getByText(room.title)).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: new RegExp(room.title) })).toBeVisible();
+
+  await userEvent.click(screen.getByRole("tab", { name: /已完成/ }));
+  await expect.element(screen.getByRole("button", { name: new RegExp(room.title) })).toBeVisible();
+  await expect.element(screen.getByText("已收起")).toBeVisible();
+
+  await userEvent.click(screen.getByRole("tab", { name: "消息" }));
+  const tile = screen.container.querySelector(".mx-v2-pinned-tile");
+  expect(tile).toBeInstanceOf(HTMLElement);
+  tile!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  await userEvent.click(page.getByRole("menu").getByRole("button", { name: "重新打开" }));
+  expect(getMessengerUiState().solvedRoomIds).not.toContain(room.id);
+  await expect.element(screen.getByRole("button", { name: "收尾会话" })).toBeInTheDocument();
+
+  // Direct click on the hover solve button collapses the room without opening it.
+  screen
+    .getByRole("button", { name: "收尾会话" })
+    .element()
+    .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  expect(getMessengerUiState().solvedRoomIds).toContain(room.id);
+
+  // Restore via the hover button in the 已完成 tab.
+  await userEvent.click(screen.getByRole("tab", { name: /已完成/ }));
+  screen
+    .getByRole("button", { name: "重新打开会话" })
+    .element()
+    .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  expect(getMessengerUiState().solvedRoomIds).not.toContain(room.id);
+
+  // Collapsing and unpinning remain independent.
+  solveRoom(room.id);
+  togglePinRoom(room.id);
+  expect(getMessengerUiState().solvedRoomIds).toContain(room.id);
+  expect(getMessengerUiState().pinnedRoomIds).not.toContain(room.id);
 });
 
 it("creates a channel with the default assistant and picked assistants from the modal", async () => {
@@ -254,7 +295,6 @@ it("hides the filter group rail by default and reveals scope groups when expande
 
   expect(screen.getByRole("tab", { name: "收件箱" }).query()).toBeNull();
   expect(screen.getByRole("tab", { name: /待处理/ }).query()).toBeNull();
-  expect(screen.getByRole("tab", { name: /已完成/ }).query()).toBeNull();
   await expect.element(screen.getByRole("tab", { name: "消息" })).toBeVisible();
   await expect.element(screen.getByRole("tab", { name: /未读/ })).toBeVisible();
   await expect.element(screen.getByRole("tab", { name: /标记/ })).toBeVisible();
@@ -262,6 +302,7 @@ it("hides the filter group rail by default and reveals scope groups when expande
   await expect.element(screen.getByRole("tab", { name: /频道/ })).toBeVisible();
   await expect.element(screen.getByRole("tab", { name: /话题/ })).toBeVisible();
   await expect.element(screen.getByRole("tab", { name: /已收尾/ })).toBeVisible();
+  await expect.element(screen.getByRole("tab", { name: /已完成/ })).toBeVisible();
 
   // Switch to 助手, collapse the rail, and verify the header reflects the active filter with a reset button.
   await userEvent.click(screen.getByRole("tab", { name: /助手/ }));

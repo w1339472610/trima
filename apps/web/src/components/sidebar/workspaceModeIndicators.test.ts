@@ -67,6 +67,7 @@ function makeBotTask(partial: Partial<BotTask> = {}): BotTask {
 function makeRuntime(
   status: "ready" | "running" | "failed",
   updatedAt = "2026-01-01T00:00:00.000Z",
+  lastErrorClass?: "usage_limit",
 ): EnvironmentThreadShell["runtime"] {
   return {
     status,
@@ -75,6 +76,7 @@ function makeRuntime(
     providerInstanceId: null,
     providerName: null,
     lastError: null,
+    ...(lastErrorClass !== undefined ? { lastErrorClass } : {}),
   } as unknown as EnvironmentThreadShell["runtime"];
 }
 
@@ -109,8 +111,7 @@ describe("resolveBotModeIndicator", () => {
   const defaultOptions = {
     mutedRoomIds: [] as string[],
     markedUnreadRoomIds: [] as string[],
-    snoozedTasks: {} as Record<string, { readonly until: number }>,
-    nowMs: Date.parse("2026-01-01T01:00:00.000Z"),
+    solvedRoomIds: [] as string[],
   };
 
   it("returns null when snapshot is null or all messages are read", () => {
@@ -119,6 +120,27 @@ describe("resolveBotModeIndicator", () => {
       resolveBotModeIndicator(
         makeBotSnapshot({
           messages: [makeBotMessage({ seq: 1 })],
+        }),
+        defaultOptions,
+      ),
+    ).toBeNull();
+  });
+
+  it("returns null for already-read choice cards, historical needsYou tasks, and orphaned channel messages", () => {
+    expect(
+      resolveBotModeIndicator(
+        makeBotSnapshot({
+          messages: [
+            makeBotMessage({
+              seq: 1,
+              choice: { title: "Old choice", options: [{ label: "A" }] },
+            }),
+            makeBotMessage({
+              seq: 99,
+              channelId: "deleted-channel",
+            }),
+          ],
+          tasks: [makeBotTask({ needsYou: true })],
         }),
         defaultOptions,
       ),
@@ -174,13 +196,13 @@ describe("resolveBotModeIndicator", () => {
     ).toBe("attention");
   });
 
-  it("returns attention for unanswered choices and active needsYou tasks", () => {
+  it("returns attention for unread unanswered choices", () => {
     expect(
       resolveBotModeIndicator(
         makeBotSnapshot({
           messages: [
             makeBotMessage({
-              seq: 1,
+              seq: 2,
               choice: { title: "Pick one", options: [{ label: "A" }] },
             }),
           ],
@@ -188,38 +210,23 @@ describe("resolveBotModeIndicator", () => {
         defaultOptions,
       ),
     ).toBe("attention");
-
-    expect(
-      resolveBotModeIndicator(
-        makeBotSnapshot({
-          tasks: [makeBotTask({ needsYou: true })],
-        }),
-        defaultOptions,
-      ),
-    ).toBe("attention");
-
-    expect(
-      resolveBotModeIndicator(
-        makeBotSnapshot({
-          tasks: [
-            makeBotTask({
-              needsYou: true,
-              snoozedUntil: "2026-01-01T02:00:00.000Z",
-            }),
-          ],
-        }),
-        defaultOptions,
-      ),
-    ).toBeNull();
   });
 
-  it("returns unread when a non-muted channel is manually marked unread", () => {
+  it("returns unread when a non-muted, unsolved channel is manually marked unread", () => {
     expect(
       resolveBotModeIndicator(makeBotSnapshot(), {
         ...defaultOptions,
         markedUnreadRoomIds: ["ch-1"],
       }),
     ).toBe("unread");
+
+    expect(
+      resolveBotModeIndicator(makeBotSnapshot(), {
+        ...defaultOptions,
+        markedUnreadRoomIds: ["ch-1"],
+        solvedRoomIds: ["ch-1"],
+      }),
+    ).toBeNull();
   });
 });
 
@@ -230,7 +237,7 @@ describe("resolveSessionsModeIndicator", () => {
     nowIso: "2026-01-01T01:00:00.000Z",
   };
 
-  it("returns null when threads are idle/read or quietly working", () => {
+  it("returns null when threads are idle/read, quietly working, or already visited after failure/limit", () => {
     expect(
       resolveSessionsModeIndicator(
         [
@@ -238,6 +245,21 @@ describe("resolveSessionsModeIndicator", () => {
           makeThread({
             id: ThreadId.make("thread-2"),
             runtime: makeRuntime("running", "2026-01-01T00:05:00.000Z"),
+          }),
+          makeThread({
+            id: ThreadId.make("thread-3"),
+            lastVisitedAt: "2026-01-01T00:10:00.000Z",
+            runtime: makeRuntime("failed", "2026-01-01T00:05:00.000Z", "usage_limit"),
+            latestRun: {
+              status: "failed",
+              completedAt: "2026-01-01T00:05:00.000Z",
+            } as EnvironmentThreadShell["latestRun"],
+          }),
+          makeThread({
+            id: ThreadId.make("thread-4"),
+            lastVisitedAt: "2026-01-01T00:10:00.000Z",
+            runtime: makeRuntime("failed", "2026-01-01T00:05:00.000Z"),
+            latestRun: null,
           }),
         ],
         defaultOptions,
@@ -305,7 +327,7 @@ describe("resolveSessionsModeIndicator", () => {
     ).toBe("attention");
   });
 
-  it("ignores archived, snoozed, and bot channel threads", () => {
+  it("ignores archived, snoozed, settled, and bot channel threads", () => {
     expect(
       resolveSessionsModeIndicator(
         [
@@ -317,6 +339,15 @@ describe("resolveSessionsModeIndicator", () => {
           makeThread({
             id: ThreadId.make("t-snoozed"),
             snoozedUntil: "2026-01-01T02:00:00.000Z",
+            lastVisitedAt: "2026-01-01T00:00:00.000Z",
+            latestRun: {
+              status: "completed",
+              completedAt: "2026-01-01T00:05:00.000Z",
+            } as EnvironmentThreadShell["latestRun"],
+          }),
+          makeThread({
+            id: ThreadId.make("t-settled"),
+            settledOverride: "settled",
             lastVisitedAt: "2026-01-01T00:00:00.000Z",
             latestRun: {
               status: "completed",

@@ -1,13 +1,15 @@
-import type {
-  BotChoiceCard,
-  BotProcessItem,
-  BotTaskStep,
-  BotWorkStep,
-  OrchestrationV2DomainEvent,
-  OrchestrationV2PlanStep,
-  OrchestrationV2Run,
-  OrchestrationV2TurnItem,
-  RunId,
+import {
+  type BotChoiceCard,
+  type BotProcessItem,
+  type BotTaskStep,
+  type BotWorkStep,
+  isOrchestrationV2WorkActive,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2PlanStep,
+  type OrchestrationV2Run,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2TurnItem,
+  type RunId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
@@ -34,17 +36,32 @@ const WAITING_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
   "link_request",
 ]);
 
+export interface ActiveSubagentProgress {
+  readonly title: string | undefined;
+  readonly progress: string | undefined;
+}
+
 export interface LiveTurnProgress {
   readonly runId: RunId;
+  activeRunId: RunId;
+  readonly trackedRunIds: Set<RunId>;
   readonly trailByItemId: Map<string, BotWorkStep>;
   readonly trailOrder: Array<string>;
   readonly processByItemId: Map<string, BotProcessItem>;
   readonly processOrder: Array<string>;
   readonly waitingItemIds: Set<string>;
   readonly bridgedRequestIds: Set<string>;
+  readonly activeSubagents: Map<string, ActiveSubagentProgress>;
+  awaitingSubagentWake: boolean;
+  lastCompletedRun: OrchestrationV2Run | undefined;
   step: BotTaskStep | undefined;
   runWaiting: boolean;
   writing: boolean;
+}
+
+export interface ApplyDomainEventOptions {
+  /** Hold completion when the root run finishes while background subagents are still active. */
+  readonly holdForActiveSubagents?: boolean;
 }
 
 export interface LiveEventResult {
@@ -57,12 +74,17 @@ export interface LiveEventResult {
 export function createLiveProgress(runId: RunId): LiveTurnProgress {
   return {
     runId,
+    activeRunId: runId,
+    trackedRunIds: new Set([runId]),
     trailByItemId: new Map(),
     trailOrder: [],
     processByItemId: new Map(),
     processOrder: [],
     waitingItemIds: new Set(),
     bridgedRequestIds: new Set(),
+    activeSubagents: new Map(),
+    awaitingSubagentWake: false,
+    lastCompletedRun: undefined,
     step: undefined,
     runWaiting: false,
     writing: false,
@@ -160,9 +182,11 @@ function turnItemToWorkStep(item: OrchestrationV2TurnItem): BotWorkStep | undefi
     case "subagent": {
       const target = item.title?.trim() || brief(item.prompt, 32) || undefined;
       return {
-        k: "tool",
+        k: "subagent",
         ...(target === undefined ? {} : { target }),
         ...(failed ? { failed: true } : {}),
+        driver: String(item.driver),
+        providerInstanceId: String(item.providerInstanceId),
       };
     }
     case "reasoning":
@@ -196,7 +220,9 @@ function sameStep(left: BotWorkStep | undefined, right: BotWorkStep): boolean {
     left !== undefined &&
     left.k === right.k &&
     left.target === right.target &&
-    left.failed === right.failed
+    left.failed === right.failed &&
+    left.driver === right.driver &&
+    left.providerInstanceId === right.providerInstanceId
   );
 }
 
@@ -260,26 +286,142 @@ function sameTaskStep(left: BotTaskStep | undefined, right: BotTaskStep | undefi
   );
 }
 
+function sameSubagentProgress(
+  left: ActiveSubagentProgress | undefined,
+  right: ActiveSubagentProgress,
+): boolean {
+  return left !== undefined && left.title === right.title && left.progress === right.progress;
+}
+
+function subagentStepFromRecord(subagent: OrchestrationV2Subagent): BotWorkStep {
+  const target = subagent.title?.trim() || brief(subagent.prompt, 32) || undefined;
+  const failed =
+    subagent.status === "failed" ||
+    subagent.status === "cancelled" ||
+    subagent.status === "interrupted";
+  return {
+    k: "subagent",
+    ...(target === undefined ? {} : { target }),
+    ...(failed ? { failed: true } : {}),
+    driver: String(subagent.driver),
+    providerInstanceId: String(subagent.providerInstanceId),
+  };
+}
+
+function upsertTrailStep(progress: LiveTurnProgress, key: string, step: BotWorkStep): boolean {
+  const previous = progress.trailByItemId.get(key);
+  if (sameStep(previous, step)) return false;
+  if (previous === undefined) {
+    progress.trailOrder.push(key);
+    while (progress.trailOrder.length > MAX_TRAIL_STEPS) {
+      const dropped = progress.trailOrder.shift();
+      if (dropped !== undefined) progress.trailByItemId.delete(dropped);
+    }
+  }
+  progress.trailByItemId.set(key, step);
+  return true;
+}
+
+function updateActiveSubagent(
+  progress: LiveTurnProgress,
+  key: string,
+  active: boolean,
+  title: string | undefined,
+  rawProgress: string | undefined,
+): boolean {
+  if (!active) {
+    return progress.activeSubagents.delete(key);
+  }
+  const cleanedProgress = rawProgress?.replace(/\s+/gu, " ").trim() || undefined;
+  const next: ActiveSubagentProgress = {
+    title,
+    progress: cleanedProgress,
+  };
+  if (sameSubagentProgress(progress.activeSubagents.get(key), next)) {
+    return false;
+  }
+  progress.activeSubagents.set(key, next);
+  return true;
+}
+
 export function applyDomainEvent(
   progress: LiveTurnProgress,
   event: OrchestrationV2DomainEvent,
+  options?: ApplyDomainEventOptions,
 ): LiveEventResult {
   const occurredAtIso = DateTime.formatIso(event.occurredAt);
   switch (event.type) {
+    case "run.created":
     case "run.updated": {
-      if (event.payload.id !== progress.runId) {
+      const run = event.payload;
+      if (!progress.trackedRunIds.has(run.id)) {
+        // Adopt a continuation wake run spawned after background subagents finish.
+        if (progress.awaitingSubagentWake && isActiveRun(run)) {
+          progress.trackedRunIds.add(run.id);
+          progress.activeRunId = run.id;
+          progress.awaitingSubagentWake = false;
+          progress.lastCompletedRun = undefined;
+          progress.runWaiting = run.status === "waiting";
+          return { changed: true, urgent: true, terminalRun: undefined };
+        }
         return { changed: false, urgent: false, terminalRun: undefined };
       }
-      const nextWaiting = event.payload.status === "waiting";
+      if (run.id !== progress.activeRunId) {
+        return { changed: false, urgent: false, terminalRun: undefined };
+      }
+      const nextWaiting = run.status === "waiting";
       const waitingChanged = progress.runWaiting !== nextWaiting;
       progress.runWaiting = nextWaiting;
-      if (!isActiveRun(event.payload)) {
-        return { changed: true, urgent: true, terminalRun: event.payload };
+      if (!isActiveRun(run)) {
+        if (
+          options?.holdForActiveSubagents === true &&
+          run.status === "completed" &&
+          progress.activeSubagents.size > 0
+        ) {
+          progress.awaitingSubagentWake = true;
+          progress.lastCompletedRun = run;
+          progress.writing = false;
+          return { changed: true, urgent: true, terminalRun: undefined };
+        }
+        return { changed: true, urgent: true, terminalRun: run };
       }
       return { changed: waitingChanged, urgent: waitingChanged, terminalRun: undefined };
     }
+    case "subagent.updated": {
+      const subagent = event.payload;
+      const subagentKey = String(subagent.id);
+      if (
+        subagent.runId !== null &&
+        !progress.trackedRunIds.has(subagent.runId) &&
+        !progress.activeSubagents.has(subagentKey)
+      ) {
+        return { changed: false, urgent: false, terminalRun: undefined };
+      }
+      const active = isOrchestrationV2WorkActive(subagent.status);
+      const step = subagentStepFromRecord(subagent);
+      const itemKey = `subagent:${subagentKey}`;
+      const activeChanged = updateActiveSubagent(
+        progress,
+        subagentKey,
+        active,
+        step.target,
+        subagent.progress,
+      );
+      const processChanged = upsertProcessItem(progress, itemKey, {
+        kind: "step",
+        step,
+        ...(active ? { active: true } : {}),
+      });
+      const trailChanged = upsertTrailStep(progress, itemKey, step);
+      if (active) progress.writing = false;
+      return {
+        changed: activeChanged || processChanged || trailChanged,
+        urgent: activeChanged,
+        terminalRun: undefined,
+      };
+    }
     case "plan.updated": {
-      if (event.payload.runId !== null && event.payload.runId !== progress.runId) {
+      if (event.payload.runId !== null && !progress.trackedRunIds.has(event.payload.runId)) {
         return { changed: false, urgent: false, terminalRun: undefined };
       }
       if (event.payload.kind !== "todo_list") {
@@ -292,7 +434,12 @@ export function applyDomainEvent(
     }
     case "turn-item.updated": {
       const item = event.payload;
-      if (item.runId !== null && item.runId !== progress.runId) {
+      const subagentKey = item.type === "subagent" ? String(item.subagentId ?? item.id) : undefined;
+      if (
+        item.runId !== null &&
+        !progress.trackedRunIds.has(item.runId) &&
+        (subagentKey === undefined || !progress.activeSubagents.has(subagentKey))
+      ) {
         return { changed: false, urgent: false, terminalRun: undefined };
       }
       if (item.type === "todo_list") {
@@ -399,27 +546,27 @@ export function applyDomainEvent(
       if (step === undefined) {
         return { changed: false, urgent: false, terminalRun: undefined };
       }
-      const active = item.status === "running" || item.status === "pending";
-      const processChanged = upsertProcessItem(progress, item.id, {
+      const active =
+        item.type === "subagent"
+          ? isOrchestrationV2WorkActive(item.status)
+          : item.status === "running" || item.status === "pending";
+      const itemKey = subagentKey !== undefined ? `subagent:${subagentKey}` : item.id;
+      const subagentChanged =
+        item.type === "subagent" && subagentKey !== undefined
+          ? updateActiveSubagent(progress, subagentKey, active, step.target, item.progress)
+          : false;
+      const processChanged = upsertProcessItem(progress, itemKey, {
         kind: "step",
         step,
         ...(active ? { active: true } : {}),
       });
-      const previous = progress.trailByItemId.get(item.id);
-      let trailChanged = false;
-      if (!sameStep(previous, step)) {
-        if (previous === undefined) {
-          progress.trailOrder.push(item.id);
-          while (progress.trailOrder.length > MAX_TRAIL_STEPS) {
-            const dropped = progress.trailOrder.shift();
-            if (dropped !== undefined) progress.trailByItemId.delete(dropped);
-          }
-        }
-        progress.trailByItemId.set(item.id, step);
-        trailChanged = true;
-      }
+      const trailChanged = upsertTrailStep(progress, itemKey, step);
       progress.writing = false;
-      return { changed: processChanged || trailChanged, urgent: false, terminalRun: undefined };
+      return {
+        changed: subagentChanged || processChanged || trailChanged,
+        urgent: subagentChanged,
+        terminalRun: undefined,
+      };
     }
     default:
       return { changed: false, urgent: false, terminalRun: undefined };
@@ -454,8 +601,15 @@ export function snapshotProcess(progress: LiveTurnProgress): ReadonlyArray<BotPr
  */
 export function extractFinalProcess(
   items: ReadonlyArray<OrchestrationV2TurnItem>,
+  finalRunId?: RunId,
 ): ReadonlyArray<BotProcessItem> {
   const ordered = items.toSorted((left, right) => left.ordinal - right.ordinal);
+  const scopeToFinalRun =
+    finalRunId !== undefined &&
+    ordered.some(
+      (item) =>
+        item.runId === finalRunId && item.type === "assistant_message" && item.text.trim() !== "",
+    );
   let lastTool = -1;
   ordered.forEach((item, index) => {
     if (PROCESS_TOOL_TYPES.has(item.type)) lastTool = index;
@@ -465,7 +619,11 @@ export function extractFinalProcess(
   let hasPostToolAssistant = false;
   for (let i = lastTool + 1; i < ordered.length; i += 1) {
     const item = ordered[i];
-    if (item?.type === "assistant_message" && item.text.trim() !== "") {
+    if (
+      item?.type === "assistant_message" &&
+      item.text.trim() !== "" &&
+      (!scopeToFinalRun || item.runId === finalRunId)
+    ) {
       excludedAssistantIndexes.add(i);
       hasPostToolAssistant = true;
     }
@@ -473,7 +631,11 @@ export function extractFinalProcess(
   if (!hasPostToolAssistant) {
     for (let i = ordered.length - 1; i >= 0; i -= 1) {
       const item = ordered[i];
-      if (item?.type === "assistant_message" && item.text.trim() !== "") {
+      if (
+        item?.type === "assistant_message" &&
+        item.text.trim() !== "" &&
+        (!scopeToFinalRun || item.runId === finalRunId)
+      ) {
         excludedAssistantIndexes.add(i);
         break;
       }
@@ -503,6 +665,21 @@ export function extractFinalProcess(
 
 export function describeLiveStatus(progress: LiveTurnProgress): string | undefined {
   if (isWaiting(progress)) return "等你回答";
+  if (progress.activeSubagents.size > 0 && !progress.writing) {
+    if (progress.activeSubagents.size === 1) {
+      const only = progress.activeSubagents.values().next().value;
+      if (only?.progress) {
+        return only.title
+          ? `子代理「${brief(only.title, 20)}」：${brief(only.progress, 32)}`
+          : `子代理：${brief(only.progress, 40)}`;
+      }
+      if (only?.title) {
+        return `子代理执行中：${brief(only.title, 36)}`;
+      }
+      return "正在运行子代理";
+    }
+    return `正在运行 ${progress.activeSubagents.size} 个子代理`;
+  }
   if (progress.step !== undefined) {
     return `第 ${progress.step.index}/${progress.step.total} 步：${progress.step.label}`;
   }

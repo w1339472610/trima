@@ -467,6 +467,22 @@ it("names the task a topic mention stands for and says when nothing does", () =>
     "- 文件「FDE一页纸.pdf」：频道里的历史文档或附件，如本地路径不明确请用 `chat_history` 查看来源消息或向用户确认。",
   ]);
   expect(referenceBlock([])).toBe("");
+
+  const doneTask = task("t-9", "查天气", {
+    channelId: "ch-2",
+    recordSeq: 42,
+    status: "done",
+    result: "北京明天晴，22 度。",
+    threadId: "bot:task:t-9",
+  });
+  expect(taskOfReference([tasks[0]!, doneTask], "查天气", "ch-2")?.id).toBe("t-9");
+  const topicLine = referenceBlock([
+    { kind: "topic", title: "查天气", task: doneTask, doer: "小助手" },
+  ]);
+  expect(topicLine).toContain("话题 #42");
+  expect(topicLine).toContain("结果摘要：北京明天晴，22 度。");
+  expect(topicLine).toContain('`chat_history(topic: "#42")`');
+  expect(topicLine).toContain("`t3_thread_read`（线程 id bot:task:t-9）");
 });
 
 it("marks the task cards and replies of the channel log it hands over", () => {
@@ -1030,6 +1046,7 @@ function makeBotTestLayer(
     readonly dispatch?: OrchestratorV2Shape["dispatch"];
     readonly getThreadRecords?: ThreadManagementServiceShape["getThreadRecords"];
     readonly sendToThread?: ThreadManagementServiceShape["sendToThread"];
+    readonly domainEvents?: Queue.Queue<OrchestrationV2DomainEvent>;
     readonly initialProjects?: ReadonlyArray<Project>;
     readonly onProjectCreate?: (input: {
       readonly projectId: ProjectId;
@@ -1158,6 +1175,9 @@ function makeBotTestLayer(
             if (queue === undefined) throw new Error("Bot followers must use a launched thread");
             return Stream.fromQueue(queue);
           },
+          ...(overrides.domainEvents !== undefined
+            ? { streamDomainEvents: Stream.fromQueue(overrides.domainEvents) }
+            : {}),
         }),
       ),
     ),
@@ -4675,160 +4695,96 @@ it.effect(
   },
 );
 
-it.effect(
-  "respects channel autoFollowUp=false and per-task followUp=false without waking the supervisor",
-  () => {
-    const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
-    const promptsByThread = new Map<string, string[]>();
-    return Effect.gen(function* () {
-      const bot = yield* Bot;
-      const created = yield* bot.command({
-        type: "createChannel",
-        name: "可控群",
-        memberIds: ["lead", "dev"],
-      });
-      const channelId = created.channels.find((c) => c.name === "可控群")!.id;
+it.effect("respects per-task followUp=false without waking the supervisor", () => {
+  const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
+  const promptsByThread = new Map<string, string[]>();
+  return Effect.gen(function* () {
+    const bot = yield* Bot;
+    const created = yield* bot.command({
+      type: "createChannel",
+      name: "可控群",
+      memberIds: ["lead", "dev"],
+    });
+    const channelId = created.channels.find((c) => c.name === "可控群")!.id;
 
-      // 1. Per-task followUp=false while channel autoFollowUp is default ON.
-      const started = yield* bot.command({
-        type: "postMessage",
-        channelId,
-        text: "@主管 一次性帮我改个文案，不用再走后续流程",
-      });
-      const leadBinding = started.bindings.find(
-        (b) => b.channelId === channelId && b.assistantId === "lead",
-      )!;
-      const leadThread = ThreadId.make(leadBinding.threadId);
+    // Per-task followUp=false does not wake the supervisor on completion.
+    const started = yield* bot.command({
+      type: "postMessage",
+      channelId,
+      text: "@主管 一次性帮我改个文案，不用再走后续流程",
+    });
+    const leadBinding = started.bindings.find(
+      (b) => b.channelId === channelId && b.assistantId === "lead",
+    )!;
+    const leadThread = ThreadId.make(leadBinding.threadId);
 
-      yield* bot.startTask(leadBinding.threadId, {
-        assistant: "dev",
-        title: "一次性改文案",
-        brief: "把标题改成新文案",
-        say: "已派给开发助手",
-        followUp: false,
-      });
-      yield* Queue.offer(events.get(leadThread)!, {
-        sequence: 1,
-        commandId: null,
-        event: {
-          id: EventId.make("lead-oneshot-done"),
-          occurredAt: at,
-          threadId: leadThread,
-          type: "run.updated",
-          payload: makeBotRun(leadThread, MessageId.make("unused"), "completed"),
-        },
-      });
+    yield* bot.startTask(leadBinding.threadId, {
+      assistant: "dev",
+      title: "一次性改文案",
+      brief: "把标题改成新文案",
+      say: "已派给开发助手",
+      followUp: false,
+    });
+    yield* Queue.offer(events.get(leadThread)!, {
+      sequence: 1,
+      commandId: null,
+      event: {
+        id: EventId.make("lead-oneshot-done"),
+        occurredAt: at,
+        threadId: leadThread,
+        type: "run.updated",
+        payload: makeBotRun(leadThread, MessageId.make("unused"), "completed"),
+      },
+    });
 
-      const snap1 = yield* bot.snapshot;
-      const oneShot = snap1.tasks.find((t) => t.title === "一次性改文案")!;
-      expect(oneShot.wakeRequester).toBe(false);
+    const snap1 = yield* bot.snapshot;
+    const oneShot = snap1.tasks.find((t) => t.title === "一次性改文案")!;
+    expect(oneShot.wakeRequester).toBe(false);
 
-      yield* Queue.offer(events.get(ThreadId.make(oneShot.threadId!))!, {
-        sequence: 1,
-        commandId: null,
-        event: {
-          id: EventId.make("oneshot-dev-done"),
-          occurredAt: at,
-          threadId: ThreadId.make(oneShot.threadId!),
-          type: "run.updated",
-          payload: makeBotRun(
-            ThreadId.make(oneShot.threadId!),
-            MessageId.make("unused"),
-            "completed",
-          ),
-        },
-      });
-      yield* Stream.runHead(
-        bot.streamChanges.pipe(
-          Stream.filter(
-            (s) =>
-              s.tasks.some((t) => t.id === oneShot.id && t.status === "done") &&
-              s.tasks.some((t) => t.id === oneShot.id && t.endedAt !== undefined),
-          ),
+    yield* Queue.offer(events.get(ThreadId.make(oneShot.threadId!))!, {
+      sequence: 1,
+      commandId: null,
+      event: {
+        id: EventId.make("oneshot-dev-done"),
+        occurredAt: at,
+        threadId: ThreadId.make(oneShot.threadId!),
+        type: "run.updated",
+        payload: makeBotRun(
+          ThreadId.make(oneShot.threadId!),
+          MessageId.make("unused"),
+          "completed",
         ),
-      );
-      yield* Effect.yieldNow;
-      yield* TestClock.adjust("400 millis");
-      expect(promptsByThread.get(leadBinding.threadId)).toHaveLength(1);
-
-      // 2. Disable channel autoFollowUp -> even default followUp tasks do not wake supervisor.
-      const disabled = yield* bot.command({
-        type: "updateChannel",
-        channelId,
-        autoFollowUp: false,
-      });
-      expect(disabled.channels.find((c) => c.id === channelId)?.autoFollowUp).toBe(false);
-
-      yield* bot.command({
-        type: "postMessage",
-        channelId,
-        text: "@主管 再派一个常规开发任务",
-      });
-      yield* bot.startTask(leadBinding.threadId, {
-        assistant: "dev",
-        title: "频道关闭后的任务",
-        brief: "实现功能",
-        say: "交给开发助手",
-      });
-      yield* Queue.offer(events.get(leadThread)!, {
-        sequence: 2,
-        commandId: null,
-        event: {
-          id: EventId.make("lead-disabled-done"),
-          occurredAt: at,
-          threadId: leadThread,
-          type: "run.updated",
-          payload: makeBotRun(leadThread, MessageId.make("unused"), "completed"),
-        },
-      });
-
-      const snap2 = yield* bot.snapshot;
-      const task2 = snap2.tasks.find((t) => t.title === "频道关闭后的任务")!;
-      yield* Queue.offer(events.get(ThreadId.make(task2.threadId!))!, {
-        sequence: 1,
-        commandId: null,
-        event: {
-          id: EventId.make("task2-dev-done"),
-          occurredAt: at,
-          threadId: ThreadId.make(task2.threadId!),
-          type: "run.updated",
-          payload: makeBotRun(
-            ThreadId.make(task2.threadId!),
-            MessageId.make("unused"),
-            "completed",
-          ),
-        },
-      });
-      yield* Stream.runHead(
-        bot.streamChanges.pipe(
-          Stream.filter(
-            (s) =>
-              s.tasks.some((t) => t.id === task2.id && t.status === "done") &&
-              s.tasks.some((t) => t.id === task2.id && t.endedAt !== undefined),
-          ),
+      },
+    });
+    yield* Stream.runHead(
+      bot.streamChanges.pipe(
+        Stream.filter(
+          (s) =>
+            s.tasks.some((t) => t.id === oneShot.id && t.status === "done") &&
+            s.tasks.some((t) => t.id === oneShot.id && t.endedAt !== undefined),
         ),
-      );
-      yield* Effect.yieldNow;
-      yield* TestClock.adjust("400 millis");
-      expect(promptsByThread.get(leadBinding.threadId)).toHaveLength(2);
-    }).pipe(
-      Effect.provide(
-        makeBotTestLayer(events, {
-          sendToThread: ({ threadId, messageId, text }) => {
-            const list = promptsByThread.get(threadId) ?? [];
-            list.push(text);
-            promptsByThread.set(threadId, list);
-            return Effect.succeed({
-              message: { attachments: [] },
-              delivery: "started",
-              run: makeBotRun(threadId, messageId, "running"),
-            } as unknown as ThreadManagementSendResult);
-          },
-        }),
       ),
     );
-  },
-);
+    yield* Effect.yieldNow;
+    yield* TestClock.adjust("400 millis");
+    expect(promptsByThread.get(leadBinding.threadId)).toHaveLength(1);
+  }).pipe(
+    Effect.provide(
+      makeBotTestLayer(events, {
+        sendToThread: ({ threadId, messageId, text }) => {
+          const list = promptsByThread.get(threadId) ?? [];
+          list.push(text);
+          promptsByThread.set(threadId, list);
+          return Effect.succeed({
+            message: { attachments: [] },
+            delivery: "started",
+            run: makeBotRun(threadId, messageId, "running"),
+          } as unknown as ThreadManagementSendResult);
+        },
+      }),
+    ),
+  );
+});
 
 it.effect(
   "supports mode collaborate/handoff, dependsOn serial auto-unlock with upstream injection, reconciler cancellation on upstream failure, nested dispatch, reportTask, idempotencyKey, and wait cancellation",
@@ -6147,7 +6103,6 @@ it.effect(
         type: "updateChannel",
         channelId: channel.id,
         autoReplyAssistantId: "lead",
-        autoFollowUp: false,
       });
 
       // Trigger lead in the channel and dispatch a running task to `dev`.
@@ -8105,4 +8060,636 @@ it.effect(
       expect(afterUpdate.assistants.find((a) => a.id === "butler")?.tagline).toBe("居家生活小助手");
     }).pipe(Effect.provide(makeBotTestLayer(events)));
   },
+);
+
+it.effect(
+  "mirrors direct native-session turns back into their topic and respects the setSessionSync toggle",
+  () =>
+    Effect.gen(function* () {
+      const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
+      const domainEvents = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+      const turnItemsByThread = new Map<string, Array<OrchestrationV2TurnItem>>();
+      const layer = makeBotTestLayer(events, {
+        domainEvents,
+        getThreadRecords: (threadId) =>
+          Effect.succeed({
+            turnItems: turnItemsByThread.get(String(threadId)) ?? [],
+            runs: [],
+          } as unknown as OrchestrationV2ThreadProjection),
+      });
+
+      yield* Effect.gen(function* () {
+        const bot = yield* Bot;
+        const waitFor = (
+          predicate: (snapshot: Effect.Success<Bot["Service"]["snapshot"]>) => boolean,
+        ) =>
+          Effect.gen(function* () {
+            const initial = yield* bot.snapshot;
+            if (predicate(initial)) return initial;
+            return yield* bot.streamChanges.pipe(
+              Stream.filter(predicate),
+              Stream.take(1),
+              Stream.runHead,
+              Effect.flatMap(Option.match({ onNone: () => bot.snapshot, onSome: Effect.succeed })),
+            );
+          });
+
+        const base = yield* bot.snapshot;
+        const lead = base.assistants[0]!;
+        const dev = base.assistants.find((a) => a.id !== lead.id) ?? lead;
+        const openedDm = yield* bot.command({ type: "openDm", assistantId: lead.id });
+        const leadDm = openedDm.channels.find((c) => c.kind === "dm" && c.assistantId === lead.id)!;
+
+        // Open lead's DM session and dispatch a task topic to dev.
+        const posted = yield* bot.command({
+          type: "postMessage",
+          channelId: leadDm.id,
+          text: "帮我修个样式",
+        });
+        const leadBinding = posted.bindings.find(
+          (b) => b.channelId === leadDm.id && b.assistantId === lead.id,
+        )!;
+        const leadThreadId = ThreadId.make(leadBinding.threadId);
+        const leadCard = posted.messages.find(
+          (m) => m.channelId === leadDm.id && m.card?.kind === "answer",
+        )!;
+        yield* bot.startTask(leadBinding.threadId, {
+          assistant: dev.id,
+          title: "修登录页样式",
+          brief: "修一下 Safari 塌陷",
+          say: "",
+        });
+        const afterStart = yield* bot.snapshot;
+        const task = afterStart.tasks.find((t) => t.title === "修登录页样式")!;
+        expect(task.threadId).not.toBeNull();
+        const taskThreadId = ThreadId.make(task.threadId!);
+
+        // Settle the initial bot-driven turns.
+        yield* Queue.offer(events.get(leadThreadId)!, {
+          sequence: 1,
+          event: {
+            id: EventId.make("end:lead-init"),
+            occurredAt: at,
+            threadId: leadThreadId,
+            type: "run.updated",
+            payload: makeBotRun(leadThreadId, MessageId.make("bot:first:lead"), "completed"),
+          },
+        } as unknown as OrchestrationV2StoredEvent);
+        turnItemsByThread.set(task.threadId!, [
+          {
+            id: "item-init-1",
+            type: "assistant_message",
+            ordinal: 1,
+            runId: RunId.make(`run:${task.threadId}`),
+            text: "已修复 Safari 塌陷",
+            streaming: false,
+          } as unknown as OrchestrationV2TurnItem,
+        ]);
+        yield* Queue.offer(events.get(taskThreadId)!, {
+          sequence: 1,
+          event: {
+            id: EventId.make("end:task-init"),
+            occurredAt: at,
+            threadId: taskThreadId,
+            type: "run.updated",
+            payload: makeBotRun(taskThreadId, MessageId.make("bot:first:task"), "completed"),
+          },
+        } as unknown as OrchestrationV2StoredEvent);
+        yield* waitFor((snap) => {
+          const t = snap.tasks.find((c) => c.id === task.id);
+          return t?.status === "done";
+        });
+
+        const reportsBefore = (yield* bot.snapshot).messages.filter(
+          (m) => m.channelId === task.channelId && m.card?.kind === "task-report",
+        ).length;
+
+        // 1. User chats directly inside the task's native session (non-"bot:" userMessageId).
+        const nativeMsgId = MessageId.make("user-native-1");
+        const nativeRunId = RunId.make("run:native-1");
+        const nativeRun = {
+          ...makeBotRun(taskThreadId, nativeMsgId, "running"),
+          id: nativeRunId,
+        };
+        turnItemsByThread.set(task.threadId!, [
+          {
+            id: "item-u1",
+            type: "user_message",
+            ordinal: 2,
+            runId: nativeRunId,
+            messageId: nativeMsgId,
+            text: "暗色模式边框能加深一点吗？",
+            attachments: [],
+          } as unknown as OrchestrationV2TurnItem,
+        ]);
+        yield* Queue.offer(domainEvents, {
+          type: "run.created",
+          payload: nativeRun,
+        } as unknown as OrchestrationV2DomainEvent);
+
+        const duringSync = yield* waitFor((snap) =>
+          snap.messages.some(
+            (m) =>
+              m.channelId === task.channelId &&
+              m.thread === task.recordSeq &&
+              m.by === "user" &&
+              m.fromSession === task.threadId &&
+              m.text === "暗色模式边框能加深一点吗？",
+          ),
+        );
+        expect(
+          duringSync.messages.some(
+            (m) =>
+              m.channelId === task.channelId &&
+              m.thread === task.recordSeq &&
+              m.by === dev.id &&
+              m.fromSession === task.threadId &&
+              m.card?.state === "working",
+          ),
+        ).toBe(true);
+
+        // Complete the native session run.
+        turnItemsByThread.set(task.threadId!, [
+          ...(turnItemsByThread.get(task.threadId!) ?? []),
+          {
+            id: "item-a1",
+            type: "assistant_message",
+            ordinal: 3,
+            runId: nativeRunId,
+            text: "已把暗色边框对比度提高到 22%。",
+            streaming: false,
+          } as unknown as OrchestrationV2TurnItem,
+        ]);
+        yield* Queue.offer(events.get(taskThreadId)!, {
+          sequence: 2,
+          event: {
+            id: EventId.make("end:native-1"),
+            occurredAt: at,
+            threadId: taskThreadId,
+            type: "run.updated",
+            payload: { ...nativeRun, status: "completed" },
+          },
+        } as unknown as OrchestrationV2StoredEvent);
+
+        const afterSync = yield* waitFor((snap) =>
+          snap.messages.some(
+            (m) =>
+              m.channelId === task.channelId &&
+              m.thread === task.recordSeq &&
+              m.by === dev.id &&
+              m.fromSession === task.threadId &&
+              m.card?.state === "done" &&
+              m.text.includes("22%"),
+          ),
+        );
+        // Should not emit an extra main-timeline task-report.
+        const reportsAfter = afterSync.messages.filter(
+          (m) => m.channelId === task.channelId && m.card?.kind === "task-report",
+        ).length;
+        expect(reportsAfter).toBe(reportsBefore);
+        // unseenRoomMessages skips messages mirrored from the assistant's own session, but shows them to others.
+        const topicMsgs = afterSync.messages.filter(
+          (m) => m.channelId === task.channelId && m.thread === task.recordSeq,
+        );
+        expect(
+          unseenRoomMessages({
+            messages: topicMsgs,
+            assistantId: dev.id,
+            channelKind: "dm",
+            isTopic: true,
+            isFirstTurn: false,
+            lastSeenSeq: leadCard.seq,
+            sessionThreadId: task.threadId!,
+          }).some((m) => m.fromSession === task.threadId),
+        ).toBe(false);
+        expect(
+          unseenRoomMessages({
+            messages: topicMsgs,
+            assistantId: lead.id,
+            channelKind: "dm",
+            isTopic: true,
+            isFirstTurn: false,
+            lastSeenSeq: leadCard.seq,
+            sessionThreadId: leadBinding.threadId,
+          }).some((m) => m.fromSession === task.threadId),
+        ).toBe(true);
+
+        // 2. Disable sync via setSessionSync(false) -> subsequent native turns do not mirror.
+        const disabled = yield* bot.command({ type: "setSessionSync", enabled: false });
+        expect(disabled.syncSessionMessages).toBe(false);
+        const countBeforeDisabled = disabled.messages.length;
+        const nativeMsgId2 = MessageId.make("user-native-2");
+        const nativeRunId2 = RunId.make("run:native-2");
+        turnItemsByThread.set(task.threadId!, [
+          ...(turnItemsByThread.get(task.threadId!) ?? []),
+          {
+            id: "item-u2",
+            type: "user_message",
+            ordinal: 4,
+            runId: nativeRunId2,
+            messageId: nativeMsgId2,
+            text: "这条不应该被同步",
+            attachments: [],
+          } as unknown as OrchestrationV2TurnItem,
+        ]);
+        yield* Queue.offer(domainEvents, {
+          type: "run.created",
+          payload: { ...makeBotRun(taskThreadId, nativeMsgId2, "running"), id: nativeRunId2 },
+        } as unknown as OrchestrationV2DomainEvent);
+        // Re-enable to ensure the event loop has processed preceding events cleanly.
+        const reEnabled = yield* bot.command({ type: "setSessionSync", enabled: true });
+        expect(reEnabled.syncSessionMessages).toBeUndefined();
+        expect(reEnabled.messages.some((m) => m.text === "这条不应该被同步")).toBe(false);
+        expect(reEnabled.messages.length).toBe(countBeforeDisabled);
+      }).pipe(Effect.provide(layer));
+    }),
+);
+
+it.effect(
+  "reflects active session subagents in live message status and holds completion until wake run finishes",
+  () =>
+    Effect.gen(function* () {
+      const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
+      const sends = yield* Queue.unbounded<{
+        readonly text: string;
+        readonly run: OrchestrationV2Run;
+      }>();
+      const turnItemsByThread = new Map<string, Array<OrchestrationV2TurnItem>>();
+      const layer = makeBotTestLayer(events, {
+        sendToThread: ({ threadId, messageId, text }) =>
+          Effect.gen(function* () {
+            const run = {
+              ...makeBotRun(threadId, messageId, "running"),
+              id: RunId.make(`run:${messageId}`),
+            };
+            yield* Queue.offer(sends, { text, run });
+            return {
+              message: { attachments: [] },
+              delivery: "started",
+              run,
+            } as unknown as ThreadManagementSendResult;
+          }),
+        getThreadRecords: (threadId, _records, filter) =>
+          Effect.sync(() => {
+            const all = turnItemsByThread.get(String(threadId)) ?? [];
+            const filtered =
+              filter?.turnItemRunIds !== undefined
+                ? all.filter(
+                    (item) => item.runId !== null && filter.turnItemRunIds!.includes(item.runId),
+                  )
+                : all;
+            return { turnItems: filtered, runs: [] } as unknown as ReturnType<
+              ThreadManagementService["Service"]["getThreadRecords"]
+            > extends Effect.Effect<infer A, any, any>
+              ? A
+              : never;
+          }),
+      });
+      yield* Effect.gen(function* () {
+        const bot = yield* Bot;
+        const waitFor = (
+          predicate: (snapshot: Effect.Success<Bot["Service"]["snapshot"]>) => boolean,
+        ) =>
+          Effect.gen(function* () {
+            const nowSnapshot = yield* bot.snapshot;
+            if (predicate(nowSnapshot)) return nowSnapshot;
+            return yield* Stream.runHead(bot.streamChanges.pipe(Stream.filter(predicate))).pipe(
+              Effect.map(Option.getOrThrow),
+            );
+          });
+
+        yield* bot.command({
+          type: "postMessage",
+          channelId: "general",
+          text: "@dev 帮我并发查一下代码",
+        });
+        const first = yield* Queue.take(sends);
+        const threadEvents = events.get(first.run.threadId)!;
+        const subId = NodeId.make("sub-e2e-1");
+        const wakeRunId = RunId.make("run:wake-e2e-2");
+
+        const subagentPayload = {
+          id: subId,
+          threadId: first.run.threadId,
+          runId: first.run.id,
+          parentNodeId: NodeId.make("root-1"),
+          origin: "app_owned" as const,
+          createdBy: "agent" as const,
+          driver: "codex",
+          providerInstanceId: modelSelection.instanceId,
+          providerThreadId: null,
+          childThreadId: ThreadId.make("thread:child-e2e-1"),
+          nativeTaskRef: null,
+          prompt: "检查 liveProgress.ts",
+          title: "代码审查",
+          model: null,
+          status: "running" as const,
+          progress: "正在检查 liveProgress.ts",
+          result: null,
+          startedAt: at,
+          completedAt: null,
+          updatedAt: at,
+        };
+
+        // 1. Session spawns a subagent -> live message status immediately reflects it.
+        yield* Queue.offer(threadEvents, {
+          sequence: 1,
+          commandId: null,
+          event: {
+            id: EventId.make("evt:sub-start"),
+            occurredAt: at,
+            threadId: first.run.threadId,
+            runId: first.run.id,
+            type: "subagent.updated",
+            payload: subagentPayload,
+          } as unknown as OrchestrationV2DomainEvent,
+        });
+        const whileSubagentRunning = yield* waitFor((snapshot) =>
+          snapshot.messages.some(
+            (m) =>
+              m.card?.state === "working" &&
+              m.card.statusText === "子代理「代码审查」：正在检查 liveProgress.ts",
+          ),
+        );
+        const liveCard = whileSubagentRunning.messages.find((m) => m.card?.state === "working")!;
+        expect(liveCard.card?.trail).toEqual([
+          {
+            k: "subagent",
+            target: "代码审查",
+            driver: "codex",
+            providerInstanceId: String(modelSelection.instanceId),
+          },
+        ]);
+
+        // 2. Parent run completes while subagent is still running -> card MUST stay working
+        // and continue reflecting subsequent subagent progress updates.
+        yield* Queue.offer(threadEvents, {
+          sequence: 2,
+          commandId: null,
+          event: {
+            id: EventId.make("evt:parent-done"),
+            occurredAt: at,
+            threadId: first.run.threadId,
+            runId: first.run.id,
+            type: "run.updated",
+            payload: { ...first.run, status: "completed" },
+          },
+        });
+        yield* Queue.offer(threadEvents, {
+          sequence: 3,
+          commandId: null,
+          event: {
+            id: EventId.make("evt:sub-progress-2"),
+            occurredAt: at,
+            threadId: first.run.threadId,
+            runId: first.run.id,
+            type: "subagent.updated",
+            payload: { ...subagentPayload, progress: "正在验证单测" },
+          } as unknown as OrchestrationV2DomainEvent,
+        });
+        const afterParentCompleted = yield* waitFor((snapshot) =>
+          snapshot.messages.some(
+            (m) =>
+              m.seq === liveCard.seq &&
+              m.card?.state === "working" &&
+              m.card.statusText === "子代理「代码审查」：正在验证单测",
+          ),
+        );
+        const heldCard = afterParentCompleted.messages.find((m) => m.seq === liveCard.seq)!;
+        expect(heldCard.card?.state).toBe("working");
+        expect(heldCard.card?.statusText).toBe("子代理「代码审查」：正在验证单测");
+
+        // 3. Subagent finishes, then continuation wake run starts and produces final answer.
+        turnItemsByThread.set(String(first.run.threadId), [
+          {
+            id: TurnItemId.make("ti-sub-1"),
+            threadId: first.run.threadId,
+            runId: first.run.id,
+            ordinal: 1,
+            type: "subagent",
+            subagentId: subId,
+            driver: "codex",
+            providerInstanceId: modelSelection.instanceId,
+            title: "代码审查",
+            prompt: "检查 liveProgress.ts",
+            status: "completed",
+            result: "ok",
+          } as unknown as OrchestrationV2TurnItem,
+          {
+            id: TurnItemId.make("ti-handoff-1"),
+            threadId: first.run.threadId,
+            runId: first.run.id,
+            ordinal: 2,
+            type: "assistant_message",
+            messageId: MessageId.make("msg-handoff"),
+            text: "已启动代码审查子代理，请稍候。",
+            streaming: false,
+            status: "completed",
+          } as unknown as OrchestrationV2TurnItem,
+          {
+            id: TurnItemId.make("ti-final-2"),
+            threadId: first.run.threadId,
+            runId: wakeRunId,
+            ordinal: 3,
+            type: "assistant_message",
+            messageId: MessageId.make("msg-final"),
+            text: "子代理已完成审查，未发现问题。",
+            streaming: false,
+            status: "completed",
+          } as unknown as OrchestrationV2TurnItem,
+        ]);
+        yield* Queue.offer(threadEvents, {
+          sequence: 3,
+          commandId: null,
+          event: {
+            id: EventId.make("evt:sub-done"),
+            occurredAt: at,
+            threadId: first.run.threadId,
+            runId: first.run.id,
+            type: "subagent.updated",
+            payload: { ...subagentPayload, status: "completed", completedAt: at },
+          } as unknown as OrchestrationV2DomainEvent,
+        });
+        const wakeRun: OrchestrationV2Run = {
+          ...makeBotRun(first.run.threadId, MessageId.make("wake-msg"), "running"),
+          id: wakeRunId,
+          ordinal: 2,
+        };
+        yield* Queue.offer(threadEvents, {
+          sequence: 4,
+          commandId: null,
+          event: {
+            id: EventId.make("evt:wake-start"),
+            occurredAt: at,
+            threadId: first.run.threadId,
+            runId: wakeRunId,
+            type: "run.created",
+            payload: wakeRun,
+          },
+        });
+        yield* Queue.offer(threadEvents, {
+          sequence: 5,
+          commandId: null,
+          event: {
+            id: EventId.make("evt:wake-done"),
+            occurredAt: at,
+            threadId: first.run.threadId,
+            runId: wakeRunId,
+            type: "run.updated",
+            payload: { ...wakeRun, status: "completed" },
+          },
+        });
+
+        const settled = yield* waitFor(
+          (snapshot) =>
+            snapshot.messages.find((m) => m.seq === liveCard.seq)?.card?.state === "done",
+        );
+        const doneCard = settled.messages.find((m) => m.seq === liveCard.seq)!;
+        expect(doneCard.text).toBe("子代理已完成审查，未发现问题。");
+        expect(doneCard.card?.trail).toEqual([
+          {
+            k: "subagent",
+            target: "代码审查",
+            driver: "codex",
+            providerInstanceId: String(modelSelection.instanceId),
+          },
+        ]);
+        expect(doneCard.card?.process).toEqual([
+          {
+            kind: "step",
+            step: {
+              k: "subagent",
+              target: "代码审查",
+              driver: "codex",
+              providerInstanceId: String(modelSelection.instanceId),
+            },
+          },
+          { kind: "message", text: "已启动代码审查子代理，请稍候。" },
+        ]);
+      }).pipe(Effect.provide(layer));
+    }),
+);
+
+it.effect(
+  "forwardMessages bundles selected messages for new_topic, channel, and temp_channel and preserves lazy-fork metadata",
+  () =>
+    Effect.gen(function* () {
+      const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
+      const layer = makeBotTestLayer(events);
+
+      yield* Effect.gen(function* () {
+        const bot = yield* Bot;
+        const waitFor = (
+          predicate: (snapshot: Effect.Success<Bot["Service"]["snapshot"]>) => boolean,
+        ) =>
+          Effect.gen(function* () {
+            const initial = yield* bot.snapshot;
+            if (predicate(initial)) return initial;
+            return yield* bot.streamChanges.pipe(
+              Stream.filter(predicate),
+              Stream.take(1),
+              Stream.runHead,
+              Effect.flatMap(Option.match({ onNone: () => bot.snapshot, onSome: Effect.succeed })),
+            );
+          });
+
+        const base = yield* bot.snapshot;
+        const lead = base.assistants[0]!;
+        const other = base.assistants.find((a) => a.id !== lead.id) ?? lead;
+
+        // Post a question in general and settle lead's reply so it records sourceRunId.
+        const posted = yield* bot.command({
+          type: "postMessage",
+          channelId: "general",
+          text: `@${lead.name} 帮我评估下同步方案`,
+        });
+        const userMsg = posted.messages.find((m) => m.channelId === "general" && m.by === "user")!;
+        const leadBinding = posted.bindings.find(
+          (b) => b.channelId === "general" && b.assistantId === lead.id && b.thread === undefined,
+        )!;
+        const leadThreadId = ThreadId.make(leadBinding.threadId);
+        const replyCard = posted.messages.find(
+          (m) => m.channelId === "general" && m.card?.kind === "answer",
+        )!;
+        yield* Queue.offer(events.get(leadThreadId)!, {
+          sequence: 1,
+          event: {
+            id: EventId.make("end:fwd-source"),
+            occurredAt: at,
+            threadId: leadThreadId,
+            type: "run.updated",
+            payload: makeBotRun(leadThreadId, MessageId.make("bot:fwd-source"), "completed"),
+          },
+        } as unknown as OrchestrationV2StoredEvent);
+
+        const settled = yield* waitFor(
+          (snapshot) =>
+            snapshot.messages.find((m) => m.channelId === "general" && m.seq === replyCard.seq)
+              ?.card?.state === "done",
+        );
+        const settledReply = settled.messages.find(
+          (m) => m.channelId === "general" && m.seq === replyCard.seq,
+        )!;
+        expect(settledReply.sourceRunId).toBeDefined();
+
+        // 1. new_topic with contiguous prefix: creates a bundle card with lazy-fork metadata and no auto-reply.
+        const afterNewTopic = yield* bot.command({
+          type: "forwardMessages",
+          mode: "new_topic",
+          sourceChannelId: "general",
+          messageSeqs: [userMsg.seq, settledReply.seq],
+          clientRef: "fwd-ref-topic",
+        });
+        const newTopicRoot = afterNewTopic.messages.find(
+          (m) => m.channelId === "general" && m.clientRef === "fwd-ref-topic",
+        )!;
+        expect(newTopicRoot).toBeDefined();
+        expect(newTopicRoot.forwardedBundle?.items.map((item) => item.seq)).toEqual([
+          userMsg.seq,
+          settledReply.seq,
+        ]);
+        expect(newTopicRoot.forwardedBundle?.contiguousPrefix).toBe(true);
+        expect(newTopicRoot.forwardedBundle?.sourceAssistantId).toBe(lead.id);
+        expect(newTopicRoot.forwardedBundle?.sourceRunId).toBe(settledReply.sourceRunId);
+        expect(
+          afterNewTopic.messages.filter(
+            (m) => m.channelId === "general" && m.thread === newTopicRoot.seq,
+          ),
+        ).toHaveLength(0);
+
+        // 2. Posting inside the new topic without @mention stays quiet so the user can choose who to @.
+        const afterQuietNote = yield* bot.command({
+          type: "postMessage",
+          channelId: "general",
+          thread: newTopicRoot.seq,
+          text: "先记个想法，待会再喊助手",
+        });
+        expect(
+          afterQuietNote.messages.filter(
+            (m) =>
+              m.channelId === "general" &&
+              m.thread === newTopicRoot.seq &&
+              m.card?.kind === "answer",
+          ),
+        ).toHaveLength(0);
+
+        // 3. temp_channel creates a temporary channel with the bundled messages.
+        const afterTemp = yield* bot.command({
+          type: "forwardMessages",
+          mode: "temp_channel",
+          sourceChannelId: "general",
+          messageSeqs: [settledReply.seq],
+          title: "方案评审临时群",
+          memberIds: [other.id],
+          note: "一起看下这段方案",
+          clientRef: "fwd-ref-temp",
+        });
+        const tempChannel = afterTemp.channels.find((c) => c.name === "方案评审临时群");
+        expect(tempChannel?.temporary).toBe(true);
+        const tempMsg = afterTemp.messages.find((m) => m.clientRef === "fwd-ref-temp");
+        expect(tempMsg?.channelId).toBe(tempChannel?.id);
+        expect(tempMsg?.forwardedBundle?.items).toHaveLength(1);
+        expect(tempMsg?.forwardedBundle?.contiguousPrefix).toBeUndefined();
+      }).pipe(Effect.provide(layer));
+    }),
 );

@@ -42,16 +42,27 @@ const TASK_WORD: Record<BotTask["status"], string> = {
   stopped: "已停止",
 };
 
-export function taskOfReference(tasks: ReadonlyArray<BotTask>, title: string): BotTask | undefined {
+export function taskOfReference(
+  tasks: ReadonlyArray<BotTask>,
+  title: string,
+  preferredChannelId?: string,
+): BotTask | undefined {
   const key = botRefKey(title);
-  let newest: BotTask | undefined;
-  let newestOpen: BotTask | undefined;
-  for (const task of tasks) {
-    if (botRefKey(task.title) !== key) continue;
-    newest = task;
-    if (task.archived !== true) newestOpen = task;
+  const pick = (pool: ReadonlyArray<BotTask>): BotTask | undefined => {
+    let newest: BotTask | undefined;
+    let newestOpen: BotTask | undefined;
+    for (const task of pool) {
+      if (botRefKey(task.title) !== key) continue;
+      newest = task;
+      if (task.archived !== true) newestOpen = task;
+    }
+    return newestOpen ?? newest;
+  };
+  if (preferredChannelId !== undefined) {
+    const inChannel = pick(tasks.filter((task) => task.channelId === preferredChannelId));
+    if (inChannel !== undefined) return inChannel;
   }
-  return newestOpen ?? newest;
+  return pick(tasks);
 }
 
 /** The lines that tell an assistant what the `@会话[…]` and `@话题[…]` of a message are, by id. */
@@ -64,7 +75,16 @@ export function referenceBlock(references: ReadonlyArray<BotReference>): string 
       if (task === undefined) return `${head}空间里没有这个话题，请跟用户确认是哪一件。`;
       const state = task.archived === true ? "已收尾" : TASK_WORD[task.status];
       const by = reference.doer === undefined ? "" : `，${reference.doer}在做`;
-      return `${head}任务 id ${task.id}，${state}${by}（话题 #${task.recordSeq}）。要继续由原助手推进或补充说明，必须用 \`chat_tell_task\` 复用原任务会话；仅当需要换其他未在该话题建过会话的助手接力时，才在 \`chat_start_task\` 中传 \`topic: "#${task.recordSeq}"\`。`;
+      const summaryText = task.result?.trim();
+      const summary =
+        summaryText !== undefined && summaryText !== ""
+          ? `；结果摘要：${brief(summaryText.replace(/\s+/g, " "), 160)}`
+          : "";
+      const threadHint =
+        task.threadId !== null
+          ? `；如需看底层执行细节可用 \`t3_thread_read\`（线程 id ${task.threadId}）`
+          : "";
+      return `${head}任务 id ${task.id}，${state}${by}（话题 #${task.recordSeq}${summary}）。读该话题内的讨论请用 \`chat_history(topic: "#${task.recordSeq}")\`${threadHint}。要让原助手在原话题继续请用 \`chat_tell_task\`；换未在该话题建过会话的助手接力时才在 \`chat_start_task\` 中传 \`topic: "#${task.recordSeq}"\`；若用户要求你直接在当前会话顺着继续，先读话题内容再推进。`;
     }
     if (reference.kind === "file") {
       return reference.path !== undefined
@@ -135,7 +155,6 @@ export function staticPersonaFingerprint(
     assistant.needs ?? "",
     String(assistant.memoryEnabled !== false),
     String(assistant.canDispatch),
-    ...(assistant.allowCall ?? []),
     channelKind,
     channelName,
     channelKind === "channel" ? (channelNotice?.trim() ?? "") : "",
@@ -239,12 +258,7 @@ export function persona(input: {
     }
   }
   if (assistant.canDispatch && !input.inTask) {
-    const allow = assistant.allowCall;
-    const doers = assistants.filter(
-      (other) =>
-        other.id !== assistant.id &&
-        (allow === undefined || allow.length === 0 || allow.includes(other.id)),
-    );
+    const doers = assistants.filter((other) => other.id !== assistant.id);
     lines.push("", "## 派活（可派助手）");
     for (const doer of doers) {
       lines.push(
@@ -288,14 +302,28 @@ function formatPromptTime(iso: string): string {
 }
 
 /** A message's words for a prompt, with what it attached named before them. */
+function formatForwardedBundle(bundle: NonNullable<BotMessage["forwardedBundle"]>): string {
+  const lines = [`[聊天记录：${bundle.title}（共 ${bundle.items.length} 条）]`];
+  for (const item of bundle.items) {
+    const who = item.by === "user" ? "用户" : item.by === "host" ? "系统" : item.by;
+    const body = item.text.replace(/\s+/g, " ").trim();
+    lines.push(`- ${who} #${item.seq}: ${brief(body, 500)}`);
+  }
+  return lines.join("\n");
+}
+
 export function messageWords(
-  message: Pick<BotMessage, "text" | "attachments">,
+  message: Pick<BotMessage, "text" | "attachments" | "forwardedBundle">,
   separator = "\n",
 ): string {
   const names = attachmentNames(message);
   const text = message.text.trim();
-  if (names === "") return text;
-  return [`[附件：${names}]`, text].filter((part) => part !== "").join(separator);
+  const bundle =
+    message.forwardedBundle === undefined ? "" : formatForwardedBundle(message.forwardedBundle);
+  const parts = [names === "" ? "" : `[附件：${names}]`, bundle, text].filter(
+    (part) => part !== "",
+  );
+  return parts.join(separator);
 }
 
 export function messageTurnPrompt(input: {
@@ -479,6 +507,7 @@ export function unseenRoomMessages(input: {
   readonly isTopic?: boolean;
   readonly isFirstTurn: boolean;
   readonly lastSeenSeq: number | undefined;
+  readonly sessionThreadId?: string | undefined;
 }): ReadonlyArray<BotMessage> {
   if (input.messages.length === 0) return [];
   if (input.isFirstTurn) {
@@ -487,6 +516,9 @@ export function unseenRoomMessages(input: {
   const seenSeq = input.lastSeenSeq ?? inferLastSeenSeq(input.messages, input.assistantId);
   const delta = input.messages.filter((message) => {
     if (message.seq <= seenSeq) return false;
+    if (input.sessionThreadId !== undefined && message.fromSession === input.sessionThreadId) {
+      return false;
+    }
     if (input.channelKind === "dm" && input.isTopic !== true) return message.by === "host";
     return message.by !== input.assistantId;
   });
@@ -670,12 +702,7 @@ export function formatDispatchTargetsUpdate(input: {
   readonly assistants: ReadonlyArray<BotAssistant>;
   readonly channels: ReadonlyArray<BotChannel>;
 }): string {
-  const allow = input.assistant.allowCall;
-  const doers = input.assistants.filter(
-    (other) =>
-      other.id !== input.assistant.id &&
-      (allow === undefined || allow.length === 0 || allow.includes(other.id)),
-  );
+  const doers = input.assistants.filter((other) => other.id !== input.assistant.id);
   const publicChannels = input.channels.filter((channel) => channel.kind !== "dm");
   const lines = ["[空间里的可派助手或公共频道列表已更新]"];
   if (doers.length > 0) {

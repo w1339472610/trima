@@ -7,6 +7,7 @@ import type {
   BotDigestItemAction,
   BotDigestItemStatus,
   BotDigestItemTier,
+  BotForwardedBundle,
   BotMessageDeliveryMode,
   BotModelSelection,
   BotProcessItem,
@@ -74,13 +75,12 @@ export interface MxRoom {
   members: string[];
   /** Assistant configured to reply automatically without `@` in this channel. */
   autoReplyAssistantId?: string | undefined;
-  /** Whether completed tasks automatically wake the supervisor and `@mentions` hand off (defaults to true). */
-  autoFollowUp?: boolean | undefined;
   avatar?: BotChannelAvatar | undefined;
   /** Shared Markdown notice / guidelines for this channel (not DMs). */
   notice?: string | undefined;
   noticeUpdatedAt?: number | undefined;
   noticeUpdatedBy?: string | undefined;
+  temporary?: boolean;
   lastAt: number;
   unread: number;
   /** Unread messages in this room that explicitly `@` the user (`mentions.includes("user")`). */
@@ -260,11 +260,19 @@ export interface MxMessage {
   queued?: boolean;
   /** Set when a user message was steered directly into an active turn's card seq. */
   joinedInto?: number;
+  /** Set when this message was mirrored back from a native assistant session (`threadId`). */
+  fromSession?: string;
   startedAt?: number;
   /** Progress notes an assistant sent along the way. */
   notes?: string[];
   /** What it did, step by step: `[did it, what]`, the last one being under way. */
-  trail?: Array<{ k: string; target?: string; failed?: boolean }>;
+  trail?: Array<{
+    k: string;
+    target?: string;
+    failed?: boolean;
+    driver?: string;
+    providerInstanceId?: string;
+  }>;
   /** Chronological session process (tool steps, reasoning, intermediate non-conclusion text). */
   process?: BotProcessItem[];
   /** Live status line while working, e.g. 「等你回答」 or 「第 2/4 步：…」. */
@@ -279,6 +287,7 @@ export interface MxMessage {
   fileRefs?: MxFileRef[];
   htmlRenders?: ReadonlyArray<HtmlRenderReference>;
   topicRefs?: ReadonlyArray<MxTopicRef>;
+  forwardedBundle?: BotForwardedBundle;
   choice?: MxChoice;
   assistantProposal?: BotAssistantProposal;
   digest?: MxDigest;
@@ -321,6 +330,8 @@ export interface MxSpace {
   topicSubscriptions?: Readonly<Record<string, boolean>>;
   /** Explicit per-topic archived flags keyed by `${roomId}:${rootSeq}`. */
   archivedTopics?: Readonly<Record<string, boolean>>;
+  /** Whether direct turns in a topic/DM assistant session mirror back into the topic or DM (defaults to true). */
+  syncSessionMessages?: boolean;
   /** Linked remote peer environments probed for remote bots. */
   remotePeers?: ReadonlyArray<BotRemotePeer>;
   /** Milliseconds after the epoch the page treats as now, fixed when it loads. */
@@ -357,6 +368,17 @@ export interface MxActions {
   renameTask?: (taskId: string, title: string) => void;
   setTopicSubscription?: (roomId: string, seq: number, subscribed: boolean) => void;
   archiveTopic?: (roomId: string, seq: number, archived: boolean) => void;
+  setSessionSync?: (enabled: boolean) => void;
+  forwardMessages?: (input: {
+    readonly mode: "new_topic" | "channel" | "temp_channel";
+    readonly sourceChannelId: string;
+    readonly sourceThread?: number;
+    readonly messageSeqs: ReadonlyArray<number>;
+    readonly targetChannelId?: string;
+    readonly title?: string;
+    readonly memberIds?: ReadonlyArray<string>;
+    readonly note?: string;
+  }) => Promise<string | null>;
   /** Posts a message; resolves to why it was not posted, or null once it was. */
   send(
     roomId: string,
@@ -380,7 +402,6 @@ export interface MxActions {
       readonly name?: string;
       readonly avatar?: BotChannelAvatar | null;
       readonly autoReplyAssistantId?: string | null;
-      readonly autoFollowUp?: boolean;
       readonly notice?: string | null;
     },
   ) => void;
@@ -853,7 +874,10 @@ function spaceTopicViews(space: MxSpace): Array<MxSubscribedTopic> {
     });
     const effectiveStatus = topicState.status ?? entry.task?.status;
     const primaryTask = entry.task ?? topicState.primaryTask;
-    const title = primaryTask?.title ?? (root ? oneLine(root.text) : "") ?? "话题";
+    const title =
+      primaryTask?.title ??
+      (root ? oneLine(root.text) || root.forwardedBundle?.title || "" : "") ??
+      "话题";
     const lastReply = topicState.replies.at(-1);
     const lastAt = lastReply?.at ?? primaryTask?.startedAt ?? root?.at ?? 0;
     topics.push({
@@ -988,7 +1012,8 @@ export function stepDid(step: {
   target?: string;
   failed?: boolean | undefined;
 }): string {
-  const target = step.target === undefined ? "" : ` ${step.target}`;
+  const rawTarget = step.target?.trim() ?? "";
+  const target = rawTarget === "" ? "" : ` ${rawTarget}`;
   const words: Record<string, string> = {
     think: "想了想",
     read: `读了${target}`,
@@ -1002,6 +1027,7 @@ export function stepDid(step: {
     commit: "提交了代码",
     git: "看了代码记录",
     write: "写了回答",
+    subagent: rawTarget === "" ? "调用了子代理" : `调用了子代理 ${rawTarget}`,
     tool: "动了手",
   };
   return `${words[step.k] ?? "做了一步"}${step.failed ? "，没成" : ""}`;
@@ -1010,6 +1036,9 @@ export function stepDid(step: {
 export function stepDoing(step: { k: string; target?: string }): string {
   const rawTarget = step.target?.trim() ?? "";
   const target = rawTarget === "" ? "" : ` ${rawTarget}`;
+  if (step.k === "subagent") {
+    return rawTarget === "" ? "正在运行子代理" : `子代理执行中：${rawTarget}`;
+  }
   if (step.k === "tool") {
     if (rawTarget === "chat_start_task") return "正在派发任务";
     if (rawTarget === "chat_create_channel") return "正在创建频道";
@@ -1040,6 +1069,7 @@ export function tally(trail: Array<{ k: string }>): Array<{ label: string; count
     read: "读文件",
     web: "查资料",
     test: "测试",
+    subagent: "子代理",
   };
   const counts = new Map<string, number>();
   for (const step of trail) {
@@ -1103,6 +1133,8 @@ export function summarizeWorkStepGroup(steps: ReadonlyArray<BotWorkStep>): strin
         return `提交了 ${count} 次代码`;
       case "think":
         return `思考了 ${count} 次`;
+      case "subagent":
+        return `调用了 ${count} 个子代理`;
       default:
         return `执行了 ${count} 个步骤`;
     }
@@ -1276,7 +1308,10 @@ export function roomPreview(space: MxSpace, room: MxRoom): string {
     const requesterName = assistantOf(space, last.task.requesterId)?.name ?? last.task.requesterId;
     return `${requesterName} 交来：${last.task.title}`;
   }
-  const text = oneLine(last.text) || (last.task !== undefined ? last.task.title : "");
+  const text =
+    oneLine(last.text) ||
+    (last.task !== undefined ? last.task.title : "") ||
+    (last.forwardedBundle !== undefined ? `[聊天记录] ${last.forwardedBundle.title}` : "");
   return room.kind === "channel"
     ? `${last.by === ME ? "你" : (assistantOf(space, last.by)?.name ?? last.by)}：${text}`
     : text;
@@ -1605,7 +1640,6 @@ export function projectRoomMainFlow(
         step.task.status === "queued" ||
         step.task.status === "waiting_dependency",
     );
-    const autoFollowUpEnabled = room.autoFollowUp !== false;
     const anyWakesRequester = steps.some((step) => step.task.wakeRequester !== false);
 
     let leadStatus: MxPipelineLeadStatus = "idle";
@@ -1613,7 +1647,7 @@ export function projectRoomMainFlow(
       leadStatus = "waiting_user";
     } else if (workingWakeSeq !== undefined) {
       leadStatus = "deciding";
-    } else if (anyActiveStep && autoFollowUpEnabled && anyWakesRequester) {
+    } else if (anyActiveStep && anyWakesRequester) {
       leadStatus = "waiting_step";
     }
 

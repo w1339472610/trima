@@ -179,14 +179,15 @@ const ChatTasksTool = Tool.make("chat_tasks", {
 const ChatHistoryTool = Tool.make("chat_history", {
   ...shared,
   description:
-    "Read what was said in a channel of this space, oldest first. No arguments: your channel, the last 30 messages. `channel`: a channel's id or name. `limit`: how many messages.",
+    'Read what was said in a channel or a specific topic of this space, oldest first. No arguments: your channel, the last 30 messages. `channel`: a channel\'s id or name. `topic`: optional topic number (e.g. "#42"), task id, or topic title to read messages inside that topic instead of the main channel. `limit`: how many messages.',
   parameters: Schema.Struct({
     channel: Schema.optional(Schema.String),
+    topic: Schema.optional(Schema.String),
     limit: Schema.optional(Schema.Number),
   }),
   success: Schema.String,
 })
-  .annotate(Tool.Title, "Read a channel")
+  .annotate(Tool.Title, "Read a channel or topic")
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, insideSpace);
@@ -304,7 +305,7 @@ const ChatAssistantsTool = Tool.make("chat_assistants", {
 const ChatSaveAssistantTool = Tool.make("chat_save_assistant", {
   ...shared,
   description:
-    "Create or update an assistant. Updating an existing assistant (same id) applies immediately; creating a new assistant sends a flat confirmation list to the user (multiple calls in the same turn automatically merge into one list). Omit optional fields to clear them. `workspaceRoot`: leave empty for an auto folder. `modelSelection`: leave null for the project default. `allowCall`: empty means this assistant may hand work to anyone. `maxConcurrency`: omit or 0 for unlimited parallel tasks (default); set a positive integer only when the user asks to cap concurrency. Use `chat_assistants` first to check what exists.",
+    "Create or update an assistant. Updating an existing assistant (same id) applies immediately; creating a new assistant sends a flat confirmation list to the user (multiple calls in the same turn automatically merge into one list). Omit optional fields to clear them. `workspaceRoot`: leave empty for an auto folder. `modelSelection`: leave null for the project default. `maxConcurrency`: omit or 0 for unlimited parallel tasks (default); set a positive integer only when the user asks to cap concurrency. Use `chat_assistants` first to check what exists.",
   parameters: Schema.Struct({
     id: Schema.String,
     name: Schema.String,
@@ -313,7 +314,6 @@ const ChatSaveAssistantTool = Tool.make("chat_save_assistant", {
     ways: Schema.optional(Schema.Array(Schema.String)),
     rules: Schema.optional(Schema.Array(Schema.String)),
     needs: Schema.optional(Schema.String),
-    allowCall: Schema.optional(Schema.Array(Schema.String)),
     maxConcurrency: Schema.optional(Schema.Number),
     memoryEnabled: Schema.optional(Schema.Boolean),
     canDispatch: Schema.optional(Schema.Boolean),

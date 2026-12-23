@@ -50,7 +50,6 @@ export interface ChannelUpdatePatch {
   readonly name?: string;
   readonly avatar?: BotChannelAvatar | null;
   readonly autoReplyAssistantId?: string | null;
-  readonly autoFollowUp?: boolean;
 }
 
 function ChannelProfileEditor(props: {

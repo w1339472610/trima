@@ -1821,6 +1821,49 @@
   display: block;
 }
 
+.mx-live-icon[data-action="subagent"] {
+  width: auto;
+  min-width: 16px;
+  color: inherit;
+}
+
+.mx-live-icon[data-action="subagent"] svg,
+.mx-subagent-icon svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: initial;
+  display: block;
+}
+
+.mx-live-subagent-stack {
+  display: inline-flex;
+  align-items: center;
+}
+
+.mx-live-subagent-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--mx-surface-2, var(--muted));
+  border: 1px solid var(--mx-line);
+}
+
+.mx-live-subagent-avatar + .mx-live-subagent-avatar {
+  margin-left: -5px;
+}
+
+.mx-proc-subagent-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
 .mx-live-dots {
   display: inline-flex;
   align-items: center;
@@ -4311,6 +4354,35 @@ button.mx-brief-fold-title:hover {
   scrollbar-color: color-mix(in oklab, var(--mx-fg) 18%, transparent) transparent;
 }
 
+.mx-mention-section {
+  padding: 6px 8px 3px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--mx-fg-6);
+  user-select: none;
+}
+
+.mx-mention-section:first-child {
+  padding-top: 2px;
+}
+
+.mx-mention-topic-icon {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  background: color-mix(in oklab, var(--mx-fg) 6%, transparent);
+  color: var(--mx-fg-4);
+}
+
+.mx-mention-topic-icon svg {
+  width: 13px;
+  height: 13px;
+}
+
 .mx-mention-row {
   width: 100%;
   height: 34px;
@@ -4620,6 +4692,55 @@ button.mx-brief-fold-title:hover {
 .mx-session-state[data-s="failed"] {
   background: color-mix(in oklch, var(--mx-warn) 14%, transparent);
   color: var(--mx-warn);
+}
+
+.mx-session-sync-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  background: var(--mx-selected);
+  color: var(--mx-fg-4);
+  transition:
+    background var(--mx-dur-1) var(--mx-ease),
+    color var(--mx-dur-1) var(--mx-ease);
+}
+
+.mx-session-sync-btn:hover {
+  background: var(--mx-hover);
+  color: var(--mx-fg);
+}
+
+.mx-session-sync-btn[data-on] {
+  background: color-mix(in oklab, var(--mx-primary) 13%, transparent);
+  color: var(--mx-brand-ink);
+}
+
+.mx-session-sync-btn[data-on]:hover {
+  background: color-mix(in oklab, var(--mx-primary) 20%, transparent);
+}
+
+.mx-from-session {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--mx-fg-5);
+  padding: 0 4px;
+  border-radius: 4px;
+  transition:
+    background var(--mx-dur-1) var(--mx-ease),
+    color var(--mx-dur-1) var(--mx-ease);
+}
+
+.mx-from-session:hover {
+  background: var(--mx-hover);
+  color: var(--mx-brand-ink);
 }
 
 .mx-session-body {
@@ -16176,4 +16297,287 @@ button.mx-botdesk-row:hover {
   .mx-ap-check {
     animation: none;
   }
+}
+
+/* ---------- Multi-select, forwarded chat record card & merge-forward modal ---------- */
+
+.mx-msg[data-selecting] {
+  cursor: pointer;
+}
+
+.mx-msg[data-selected] {
+  background: color-mix(in oklab, var(--mx-primary) 7%, transparent);
+  border-radius: 10px;
+}
+
+.mx-sel-col {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  padding-top: 8px;
+  margin-right: 4px;
+}
+
+.mx-sel-check {
+  width: 17px;
+  height: 17px;
+  border-radius: 999px;
+  border: 1.5px solid var(--mx-edge-strong);
+  background: var(--mx-surface);
+  color: var(--mx-primary-fg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition:
+    background var(--mx-dur-1) var(--mx-ease),
+    border-color var(--mx-dur-1) var(--mx-ease);
+}
+
+.mx-sel-check[data-checked] {
+  background: var(--mx-primary);
+  border-color: var(--mx-primary);
+}
+
+.mx-sel-up-btn {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  color: var(--mx-fg-3);
+  white-space: nowrap;
+  transition:
+    background var(--mx-dur-1) var(--mx-ease),
+    color var(--mx-dur-1) var(--mx-ease);
+}
+
+.mx-sel-up-btn:hover {
+  background: var(--mx-hover);
+  color: var(--mx-fg);
+}
+
+.mx-sel-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--mx-edge-faint);
+  background: var(--mx-surface);
+}
+
+.mx-sel-bar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.mx-sel-cancel {
+  padding: 4px 8px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  color: var(--mx-fg-4);
+  transition:
+    background var(--mx-dur-1) var(--mx-ease),
+    color var(--mx-dur-1) var(--mx-ease);
+}
+
+.mx-sel-cancel:hover {
+  background: var(--mx-hover);
+  color: var(--mx-fg);
+}
+
+.mx-sel-count {
+  font-weight: 500;
+  color: var(--mx-fg);
+}
+
+.mx-sel-bar-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mx-sel-act-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.mx-bundle-card {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 380px;
+  text-align: left;
+  padding: 10px 12px 9px;
+  border-radius: 11px;
+  border: 1px solid var(--mx-edge-faint);
+  background: color-mix(in oklab, var(--mx-surface) 88%, var(--mx-canvas));
+  transition:
+    border-color var(--mx-dur-1) var(--mx-ease),
+    background var(--mx-dur-1) var(--mx-ease);
+}
+
+.mx-bundle-card:hover {
+  border-color: var(--mx-edge-default);
+  background: var(--mx-hover);
+}
+
+.mx-bundle-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.mx-bundle-bar {
+  width: 3px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--mx-primary);
+  flex: none;
+}
+
+.mx-bundle-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--mx-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mx-bundle-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+  color: var(--mx-fg-5);
+}
+
+.mx-bundle-line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mx-bundle-speaker {
+  font-weight: 500;
+  color: var(--mx-fg-3);
+}
+
+.mx-bundle-more {
+  font-size: 11.5px;
+  color: var(--mx-fg-6);
+}
+
+.mx-bundle-foot {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--mx-edge-faint);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--mx-fg-6);
+}
+
+.mx-bundle-fast {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--mx-ok);
+  font-weight: 500;
+}
+
+.mx-bundle-modal,
+.mx-fwd-modal {
+  max-width: 420px;
+}
+
+.mx-bundle-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mx-bundle-viewer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.mx-bundle-viewer-item {
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: color-mix(in oklab, var(--mx-fg) 4%, transparent);
+}
+
+.mx-bundle-viewer-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-bottom: 3px;
+  font-size: 11.5px;
+}
+
+.mx-bundle-viewer-author {
+  font-weight: 600;
+  color: var(--mx-fg-2);
+}
+
+.mx-bundle-viewer-time {
+  color: var(--mx-fg-6);
+}
+
+.mx-bundle-viewer-text {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--mx-fg-3);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.mx-fwd-targets {
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.mx-fwd-room-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in oklab, var(--mx-fg) 7%, transparent);
+  color: var(--mx-fg-4);
+  flex: none;
+}
+
+.mx-fwd-room-tag {
+  margin-left: auto;
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: color-mix(in oklab, var(--mx-fg) 6%, transparent);
+  color: var(--mx-fg-5);
+}
+
+.mx-fwd-temp-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mx-fwd-members {
+  max-height: 140px;
+  overflow-y: auto;
 }

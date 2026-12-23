@@ -18,6 +18,8 @@ import {
   type BotTopicSearchHit,
   type BotAssistantId,
   type BotFileRef,
+  type BotForwardedBundle,
+  type BotForwardedBundleItem,
   type BotHtmlRenderRef,
   type BotInboxItem,
   type BotMemoryHistoryEntry,
@@ -53,11 +55,12 @@ import {
   ProjectId,
   type ProviderApprovalDecision,
   ProviderInstanceId,
-  type RunId,
+  RunId,
   RuntimeRequestId,
   type ServerProvider,
   ThreadId,
   type ThreadToolOverrides,
+  TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { botRefKey, findBotRefs } from "@t3tools/shared/botMentions";
@@ -68,6 +71,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -196,6 +200,7 @@ const MAX_SNAPSHOT_MESSAGES_PER_CHANNEL = 300;
 const MAX_EARLIER_MESSAGES_PAGE = 200;
 const MAX_NOTES = 12;
 const LIVE_BROADCAST_MS = 250;
+const SUBAGENT_WAKE_GRACE_MS = 3_000;
 const MAX_TURN_MS = 2 * 60 * 60 * 1000;
 const GENERAL_CHANNEL_ID = "general";
 /** Threads the bot layer runs have ids of this shape, which is how its tools know their caller. */
@@ -281,6 +286,8 @@ interface Turn {
   readonly referencedTopics: Array<BotTopicRef>;
   /** Set when this turn's thread lives on a linked remote environment. */
   readonly remoteEnvironmentId?: EnvironmentId | undefined;
+  /** True when mirrored back from a user turn started directly in the assistant's native session. */
+  readonly fromNativeSession?: boolean | undefined;
 }
 
 interface LiveTurnEntry {
@@ -1296,6 +1303,7 @@ export class Bot extends Context.Service<
       threadId: string,
       channel: string | undefined,
       limit: number | undefined,
+      topic?: string | undefined,
     ) => Effect.Effect<string, BotError>;
     readonly addRule: (threadId: string, rule: string) => Effect.Effect<string, BotError>;
     readonly removeRule: (threadId: string, index: number) => Effect.Effect<string, BotError>;
@@ -1402,6 +1410,8 @@ const make = Effect.gen(function* () {
   const taskLaunchLock = yield* KeyedLock.make<string>();
   const changes = yield* PubSub.sliding<BotSnapshot>(1);
   const turns = new Map<string, Turn>();
+  /** Native-session run ids already mirrored (or intentionally skipped) by the domain event watcher. */
+  const syncedNativeRunIds = new Set<string>();
   type AnswerTurnOptions = {
     readonly followUpDepth?: number;
     readonly isWakeTurn?: boolean;
@@ -1469,13 +1479,8 @@ const make = Effect.gen(function* () {
     channels: ReadonlyArray<BotChannel>,
   ): string => {
     if (!assistant.canDispatch) return "";
-    const allow = assistant.allowCall;
     const doers = assistants
-      .filter(
-        (other) =>
-          other.id !== assistant.id &&
-          (allow === undefined || allow.length === 0 || allow.includes(other.id)),
-      )
+      .filter((other) => other.id !== assistant.id)
       .map((doer) => `${doer.id}:${doer.name}:${doer.tagline}:${doer.workspaceRoot ?? ""}`)
       .join(",");
     const publicChannels = channels
@@ -1693,6 +1698,7 @@ const make = Effect.gen(function* () {
       ...(state.archivedTopics !== undefined && Object.keys(state.archivedTopics).length > 0
         ? { archivedTopics: state.archivedTopics }
         : {}),
+      ...(state.syncSessionMessages === false ? { syncSessionMessages: false } : {}),
       ...(latestRemoteRosters.assistants.length > 0
         ? { remoteAssistants: [...latestRemoteRosters.assistants] }
         : {}),
@@ -1833,7 +1839,8 @@ const make = Effect.gen(function* () {
       prev.proactive !== next.proactive ||
       prev.routines !== next.routines ||
       prev.topicSubscriptions !== next.topicSubscriptions ||
-      prev.archivedTopics !== next.archivedTopics;
+      prev.archivedTopics !== next.archivedTopics ||
+      prev.syncSessionMessages !== next.syncSessionMessages;
     if (metaChanged) {
       yield* store.saveMeta(next);
     }
@@ -2291,6 +2298,84 @@ const make = Effect.gen(function* () {
       .getThreadShell(ThreadId.make(deterministicThreadId))
       .pipe(Effect.orElseSucceed(() => null));
     const preferredThreadId = existingDeterministic === null ? deterministicThreadId : undefined;
+
+    // Silent native session fork when a new topic was opened from a contiguous prefix and the user `@`s the original assistant.
+    if (thread !== undefined) {
+      const topicRoot = findMessage(state, channelId, thread);
+      const bundle = topicRoot?.forwardedBundle;
+      if (
+        bundle !== undefined &&
+        bundle.contiguousPrefix === true &&
+        bundle.forked !== true &&
+        bundle.sourceAssistantId === assistant.id &&
+        bundle.sourceThreadId !== undefined &&
+        bundle.sourceRunId !== undefined
+      ) {
+        const forkTargetId =
+          preferredThreadId ??
+          `${BOT_THREAD_PREFIX}${channelId}:t${thread}:${assistant.id}:${(yield* uuid).slice(0, 6)}`;
+        const forkedOk = yield* orchestrator
+          .dispatch({
+            type: "thread.fork",
+            commandId: CommandId.make(`bot:fork:${yield* uuid}`),
+            sourceThreadId: ThreadId.make(bundle.sourceThreadId),
+            targetThreadId: ThreadId.make(forkTargetId),
+            sourcePoint: { type: "run", runId: RunId.make(bundle.sourceRunId) },
+            title: TrimmedNonEmptyString.make(title),
+            createdBy: "user",
+            creationSource: "server",
+          })
+          .pipe(
+            Effect.as(true),
+            Effect.orElseSucceed(() => false),
+          );
+        if (forkedOk) {
+          const forkedShell = yield* threads
+            .getThreadShell(ThreadId.make(forkTargetId))
+            .pipe(Effect.orElseSucceed(() => null));
+          if (forkedShell !== null && forkedShell.deletedAt === null) {
+            if (personaText !== undefined) {
+              yield* threads
+                .dispatch({
+                  type: "thread.bot-origin.set",
+                  commandId: CommandId.make(`bot:persona:${yield* uuid}`),
+                  threadId: ThreadId.make(forkTargetId),
+                  personaText,
+                  botOrigin,
+                })
+                .pipe(Effect.ignore);
+            }
+            const binding: BotBinding = {
+              channelId,
+              assistantId: assistant.id,
+              thread,
+              threadId: forkTargetId,
+              projectId: forkedShell.projectId,
+            };
+            yield* mutate((latest) => [
+              undefined,
+              {
+                ...patchMessage(latest, channelId, thread, (message) =>
+                  message.forwardedBundle === undefined
+                    ? message
+                    : {
+                        ...message,
+                        forwardedBundle: { ...message.forwardedBundle, forked: true },
+                      },
+                ),
+                bindings: { ...latest.bindings, [key]: binding },
+              },
+            ]);
+            return {
+              threadId: forkTargetId,
+              projectId: forkedShell.projectId,
+              modelSelection: forkedShell.modelSelection,
+            };
+          }
+        }
+      }
+    }
+
     const launched = yield* launch({
       assistant,
       title,
@@ -2360,7 +2445,7 @@ const make = Effect.gen(function* () {
     pendingRequesterWakes.delete(wakeKey);
     const state = yield* Ref.get(stateRef);
     const channel = state.channels.find((candidate) => candidate.id === bucket.channelId);
-    if (channel === undefined || channel.autoFollowUp === false) return;
+    if (channel === undefined) return;
     const requester = state.assistants.find((candidate) => candidate.id === bucket.requesterId);
     if (requester === undefined || !requester.canDispatch) return;
     if (channel.kind === "dm" && channel.assistantId !== requester.id) return;
@@ -2463,7 +2548,7 @@ const make = Effect.gen(function* () {
     if ((task.followUpDepth ?? 0) >= MAX_FOLLOW_UP_DEPTH) return;
     const state = yield* Ref.get(stateRef);
     const channel = state.channels.find((candidate) => candidate.id === task.channelId);
-    if (channel === undefined || channel.autoFollowUp === false) return;
+    if (channel === undefined) return;
     if ((channel.stoppedThroughSeq ?? 0) >= task.requestSeq) return;
     const requester = state.assistants.find((candidate) => candidate.id === task.requesterId);
     if (requester === undefined || requester.id === task.doerId) return;
@@ -2976,9 +3061,16 @@ const make = Effect.gen(function* () {
     run: OrchestrationV2Run | null,
     finalTrail: ReadonlyArray<BotWorkStep> = [],
     overrideItems?: ReadonlyArray<OrchestrationV2TurnItem>,
+    trackedRunIds?: ReadonlyArray<RunId>,
   ): TurnEffect {
     const endedAtMs = yield* Clock.currentTimeMillis;
     const tookMs = Math.max(0, endedAtMs - turn.startedAtMs);
+    const queryRunIds =
+      trackedRunIds !== undefined && trackedRunIds.length > 0
+        ? trackedRunIds
+        : run === null
+          ? undefined
+          : [run.id];
     const allItems =
       overrideItems !== undefined
         ? overrideItems
@@ -2986,7 +3078,7 @@ const make = Effect.gen(function* () {
             .getThreadRecords(
               ThreadId.make(turn.threadId),
               ["turnItems"],
-              run === null ? {} : { turnItemRunIds: [run.id] },
+              queryRunIds === undefined ? {} : { turnItemRunIds: queryRunIds },
             )
             .pipe(
               Effect.map((records) => records.turnItems),
@@ -2999,8 +3091,23 @@ const make = Effect.gen(function* () {
     const buckets = partitionTurnItemsBySegments(allItems, segments);
     const lastSegment = segments.at(-1)!;
     const lastBucket = buckets.at(-1) ?? [];
-    const outcome = turnOutcome(lastBucket);
-    const finalProcess = extractFinalProcess(lastBucket);
+    const combinedOutcome = turnOutcome(lastBucket);
+    const finalRunOutcome =
+      run !== null && queryRunIds !== undefined && queryRunIds.length > 1
+        ? turnOutcome(lastBucket.filter((item) => item.runId === run.id))
+        : undefined;
+    const outcome =
+      finalRunOutcome !== undefined && finalRunOutcome.text.trim() !== ""
+        ? {
+            ...combinedOutcome,
+            text: finalRunOutcome.text,
+            ...(finalRunOutcome.error !== undefined ? { error: finalRunOutcome.error } : {}),
+          }
+        : combinedOutcome;
+    const finalProcess = extractFinalProcess(
+      lastBucket,
+      queryRunIds !== undefined && queryRunIds.length > 1 ? run?.id : undefined,
+    );
     const stateForFiles = yield* Ref.get(stateRef);
     const turnTask =
       turn.taskId === undefined
@@ -3094,6 +3201,50 @@ const make = Effect.gen(function* () {
         ? "这一轮没有留下结果"
         : `${STATUS_WORD[run.status] ?? "这一轮没完成"}${outcome.error ? `：${outcome.error}` : ""}`;
     if (turn.taskId !== undefined) {
+      if (turn.fromNativeSession === true) {
+        const createdAt = yield* now();
+        const fullText = ok
+          ? outcome.text.trim() || "（这一轮没有留下文字回答，过程在会话里。）"
+          : `（这一轮没完成：${why}）`;
+        yield* mutate((state) => {
+          const targetTask = state.tasks.find((candidate) => candidate.id === turn.taskId);
+          const withMsg = patchMessage(state, turn.channelId, lastSegment.cardSeq, (message) => ({
+            ...message,
+            text: fullText,
+            mentions: mergeUserMention(message.mentions, fullText),
+            ...artifactFields,
+            card: {
+              kind: "task-result",
+              state: ok ? "done" : "failed",
+              notes: message.card?.notes ?? [],
+              tookMs,
+              ...(finalTrail.length > 0 ? { trail: finalTrail } : {}),
+              ...(finalProcess.length > 0 ? { process: finalProcess } : {}),
+              ...(targetTask !== undefined
+                ? { taskId: targetTask.id, title: targetTask.title }
+                : {}),
+              ...(ok ? {} : { reason: why }),
+            },
+          }));
+          return [
+            undefined,
+            {
+              ...withMsg,
+              tasks: state.tasks.map((candidate) => {
+                if (candidate.id !== turn.taskId) return candidate;
+                return {
+                  ...candidate,
+                  status: ok ? ("done" as const) : ("failed" as const),
+                  result: brief(fullText, 6000),
+                  endedAt: createdAt,
+                };
+              }),
+            },
+          ] as const;
+        });
+        yield* broadcastLiveNow;
+        return;
+      }
       yield* finishTask(turn.taskId, ok ? "done" : "failed", ok ? outcome.text : why, {
         tookMs,
         trail: finalTrail,
@@ -3126,6 +3277,7 @@ const make = Effect.gen(function* () {
               mentions: mergeUserMention(message.mentions, rootText),
               ...artifactFields,
               ...(topicRefs.length > 0 ? { topicRefs } : {}),
+              ...(ok && run !== null ? { sourceRunId: run.id } : {}),
               ...(lastSegment.requests.length > 1
                 ? { replyToSeqs: [...lastSegment.requests] }
                 : {}),
@@ -3165,7 +3317,8 @@ const make = Effect.gen(function* () {
         : "（这一轮没有留下文字回答，过程在会话里。）";
     const silentWake =
       ((turn.isWakeTurn && isSilentWakeReply(outcome.text)) ||
-        (turn.dispatchedAssistantIds.size > 0 &&
+        (turn.crossChannelDispatches.length === 0 &&
+          turn.dispatchedAssistantIds.size > 0 &&
           (outcome.text.trim() === "" || isSilentWakeReply(outcome.text)))) &&
       ok &&
       artifactFields.files === undefined &&
@@ -3219,6 +3372,7 @@ const make = Effect.gen(function* () {
           ...(quoteWakeTopic && turn.topicSeq !== undefined ? { replyTo: turn.topicSeq } : {}),
           ...artifactFields,
           ...(topicRefs.length > 0 ? { topicRefs } : {}),
+          ...(ok && run !== null ? { sourceRunId: run.id } : {}),
           ...(lastSegment.requests.length > 1 ? { replyToSeqs: [...lastSegment.requests] } : {}),
           card: {
             kind: "answer",
@@ -3239,8 +3393,9 @@ const make = Effect.gen(function* () {
     run: OrchestrationV2Run | null,
     finalTrail: ReadonlyArray<BotWorkStep> = [],
     overrideItems?: ReadonlyArray<OrchestrationV2TurnItem>,
+    trackedRunIds?: ReadonlyArray<RunId>,
   ) {
-    yield* finishAnswer(turn, run, finalTrail, overrideItems).pipe(
+    yield* finishAnswer(turn, run, finalTrail, overrideItems, trackedRunIds).pipe(
       Effect.ensuring(
         Effect.sync(() => {
           if (turns.get(turn.threadId) === turn) turns.delete(turn.threadId);
@@ -3278,11 +3433,37 @@ const make = Effect.gen(function* () {
     liveTurns.set(turn.threadId, { turn, progress });
     let terminalRun: OrchestrationV2Run | null = null;
     const threadId = ThreadId.make(turn.threadId);
+    const wakeGraceExpired = yield* Deferred.make<void>();
+    let graceFiber: Fiber.Fiber<void, never> | undefined;
+    const cancelGrace = Effect.fnUntraced(function* () {
+      if (graceFiber === undefined) return;
+      const active = graceFiber;
+      graceFiber = undefined;
+      yield* Fiber.interrupt(active);
+    });
+    const syncWakeGrace = Effect.fnUntraced(function* () {
+      if (progress.awaitingSubagentWake && progress.activeSubagents.size === 0) {
+        if (graceFiber === undefined) {
+          graceFiber = yield* Effect.sleep(Duration.millis(SUBAGENT_WAKE_GRACE_MS)).pipe(
+            Effect.andThen(Deferred.succeed(wakeGraceExpired, undefined)),
+            Effect.asVoid,
+            Effect.forkDetach,
+          );
+        }
+      } else {
+        yield* cancelGrace();
+      }
+    });
     const stream = threads.streamStoredEventsFrom({ threadId, afterSequence }).pipe(
       Stream.runForEach((stored) =>
         Effect.gen(function* () {
           const wasWaiting = isWaiting(progress);
-          const applied = applyDomainEvent(progress, stored.event);
+          const applied = applyDomainEvent(progress, stored.event, {
+            holdForActiveSubagents: true,
+          });
+          if (turn.runId !== progress.activeRunId) {
+            turn.runId = progress.activeRunId;
+          }
           if (turn.taskId !== undefined && !wasWaiting && isWaiting(progress)) {
             const state = yield* Ref.get(stateRef);
             const task = state.tasks.find((candidate) => candidate.id === turn.taskId);
@@ -3315,6 +3496,7 @@ const make = Effect.gen(function* () {
             terminalRun = applied.terminalRun;
             return yield* Effect.fail("BOT_TURN_DONE" as const);
           }
+          yield* syncWakeGrace();
           if (applied.changed) {
             yield* scheduleLiveBroadcast(applied.urgent);
           }
@@ -3327,20 +3509,29 @@ const make = Effect.gen(function* () {
       Effect.ignoreCause,
     );
     const timedOut = Option.isNone(
-      yield* stream.pipe(Effect.timeoutOption(Duration.millis(MAX_TURN_MS))),
+      yield* Effect.raceFirst(stream, Deferred.await(wakeGraceExpired)).pipe(
+        Effect.ensuring(cancelGrace()),
+        Effect.timeoutOption(Duration.millis(MAX_TURN_MS)),
+      ),
     );
     if (terminalRun === null) {
-      const records = yield* threads
-        .getThreadRecords(threadId, ["runs"], { runIds: [runId] })
-        .pipe(Effect.option);
-      const latest = Option.isSome(records)
-        ? (records.value.runs.find((candidate) => candidate.id === runId) ?? null)
-        : null;
-      if (latest !== null) {
-        terminalRun = timedOut && isActiveRun(latest) ? { ...latest, status: "failed" } : latest;
+      if (progress.lastCompletedRun !== undefined) {
+        terminalRun = progress.lastCompletedRun;
+      } else {
+        const records = yield* threads
+          .getThreadRecords(threadId, ["runs"], { runIds: [progress.activeRunId] })
+          .pipe(Effect.option);
+        const latest = Option.isSome(records)
+          ? (records.value.runs.find((candidate) => candidate.id === progress.activeRunId) ?? null)
+          : null;
+        if (latest !== null) {
+          terminalRun = timedOut && isActiveRun(latest) ? { ...latest, status: "failed" } : latest;
+        }
       }
     }
-    yield* finish(turn, terminalRun, snapshotTrail(progress));
+    yield* finish(turn, terminalRun, snapshotTrail(progress), undefined, [
+      ...progress.trackedRunIds,
+    ]);
   });
 
   /** Follows a turn running on a linked remote environment via PeerThreadRelay. */
@@ -3359,19 +3550,44 @@ const make = Effect.gen(function* () {
       yield* finish(turn, null, [], []);
       return;
     }
+    const wakeGraceExpired = yield* Deferred.make<void>();
+    let graceFiber: Fiber.Fiber<void, never> | undefined;
+    const cancelGrace = Effect.fnUntraced(function* () {
+      if (graceFiber === undefined) return;
+      const active = graceFiber;
+      graceFiber = undefined;
+      yield* Fiber.interrupt(active);
+    });
+    const syncWakeGrace = Effect.fnUntraced(function* () {
+      if (progress.awaitingSubagentWake && progress.activeSubagents.size === 0) {
+        if (graceFiber === undefined) {
+          graceFiber = yield* Effect.sleep(Duration.millis(SUBAGENT_WAKE_GRACE_MS)).pipe(
+            Effect.andThen(Deferred.succeed(wakeGraceExpired, undefined)),
+            Effect.asVoid,
+            Effect.forkDetach,
+          );
+        }
+      } else {
+        yield* cancelGrace();
+      }
+    });
     const stream = peerThreadRelay.subscribe({ environmentId, threadId }).pipe(
       Stream.runForEach((streamItem) =>
         Effect.gen(function* () {
           if (streamItem.kind === "snapshot") {
             for (const item of streamItem.projection.turnItems) {
-              if (item.runId === null || item.runId === runId) {
+              if (item.runId === null || progress.trackedRunIds.has(item.runId)) {
                 remoteItemsById.set(item.id, item);
               }
             }
             const existingRun = streamItem.projection.runs.find(
-              (candidate) => candidate.id === runId,
+              (candidate) => candidate.id === progress.activeRunId,
             );
-            if (existingRun !== undefined && !isActiveRun(existingRun)) {
+            if (
+              existingRun !== undefined &&
+              !isActiveRun(existingRun) &&
+              progress.activeSubagents.size === 0
+            ) {
               terminalRun = existingRun;
               return yield* Effect.fail("BOT_TURN_DONE" as const);
             }
@@ -3379,16 +3595,20 @@ const make = Effect.gen(function* () {
           }
           if (streamItem.kind !== "event") return;
           const event = streamItem.event;
+          const applied = applyDomainEvent(progress, event, { holdForActiveSubagents: true });
+          if (turn.runId !== progress.activeRunId) {
+            turn.runId = progress.activeRunId;
+          }
           if (event.type === "turn-item.updated") {
-            if (event.payload.runId === null || event.payload.runId === runId) {
+            if (event.payload.runId === null || progress.trackedRunIds.has(event.payload.runId)) {
               remoteItemsById.set(event.payload.id, event.payload);
             }
           }
-          const applied = applyDomainEvent(progress, event);
           if (applied.terminalRun !== undefined) {
             terminalRun = applied.terminalRun;
             return yield* Effect.fail("BOT_TURN_DONE" as const);
           }
+          yield* syncWakeGrace();
           if (applied.changed) {
             yield* scheduleLiveBroadcast(applied.urgent);
           }
@@ -3400,8 +3620,17 @@ const make = Effect.gen(function* () {
       ),
       Effect.ignoreCause,
     );
-    yield* stream.pipe(Effect.timeoutOption(Duration.millis(MAX_TURN_MS)));
-    yield* finish(turn, terminalRun, snapshotTrail(progress), [...remoteItemsById.values()]);
+    yield* Effect.raceFirst(stream, Deferred.await(wakeGraceExpired)).pipe(
+      Effect.ensuring(cancelGrace()),
+      Effect.timeoutOption(Duration.millis(MAX_TURN_MS)),
+    );
+    yield* finish(
+      turn,
+      terminalRun ?? progress.lastCompletedRun ?? null,
+      snapshotTrail(progress),
+      [...remoteItemsById.values()],
+      [...progress.trackedRunIds],
+    );
   });
 
   const ensureRemoteDmChannel = Effect.fn("Bot.ensureRemoteDmChannel")(function* (
@@ -4118,7 +4347,7 @@ const make = Effect.gen(function* () {
           continue;
         }
         if (ref.kind === "topic") {
-          const task = taskOfReference(state.tasks, ref.title);
+          const task = taskOfReference(state.tasks, ref.title, channelId);
           references.push({
             kind: "topic",
             title: ref.title,
@@ -4318,6 +4547,7 @@ const make = Effect.gen(function* () {
       isTopic: last.thread !== undefined,
       isFirstTurn,
       lastSeenSeq: existingBinding?.lastSeenSeq,
+      sessionThreadId: existingBinding?.threadId,
     });
     const unseenEarlier =
       isFirstTurn &&
@@ -5065,12 +5295,7 @@ ${unseenTopicHistory}
         return `当前话题已达到转交协作上限（最多 ${MAX_TOPIC_HANDOFFS} 次），请不要继续拉新助手，直接向用户汇总当前进度与下一步建议。`;
       }
 
-      const allow = requester.allowCall;
-      const allowedOthers = state.assistants.filter(
-        (candidate) =>
-          candidate.id !== requester.id &&
-          (allow === undefined || allow.length === 0 || allow.includes(candidate.id)),
-      );
+      const allowedOthers = state.assistants.filter((candidate) => candidate.id !== requester.id);
       const topicChannel = state.channels.find((candidate) => candidate.id === topicChannelId);
       const topicMembers =
         topicChannel === undefined || topicChannel.kind === "dm"
@@ -5235,12 +5460,7 @@ ${unseenTopicHistory}
       return `在远端环境「${targetEnvId}」上没有找到可用的助手${assistantNeedle ? `「${assistantNeedle}」` : ""}，任务未派发。`;
     }
 
-    const allow = requester.allowCall;
-    const allowedOthers = state.assistants.filter(
-      (candidate) =>
-        candidate.id !== requester.id &&
-        (allow === undefined || allow.length === 0 || allow.includes(candidate.id)),
-    );
+    const allowedOthers = state.assistants.filter((candidate) => candidate.id !== requester.id);
     let targetChannelId = turn.channelId;
     let targetChannel = state.channels.find((candidate) => candidate.id === turn.channelId);
     const requestedChannel = input.channel?.trim();
@@ -6296,7 +6516,6 @@ ${unseenTopicHistory}
         `memoryEnabled: ${assistant.memoryEnabled !== false}`,
         `workspaceRoot: ${assistant.workspaceRoot || "自动"}`,
         `model: ${assistant.modelSelection ? `${assistant.modelSelection.instanceId}/${assistant.modelSelection.model}` : "默认"}`,
-        `allowCall: ${assistant.allowCall === undefined || assistant.allowCall.length === 0 ? "所有人" : assistant.allowCall.join(", ")}`,
       ];
       return `- ${parts.join(" · ")}`;
     });
@@ -6468,9 +6687,6 @@ ${unseenTopicHistory}
     const topicThread = context.kind === "task" ? context.task.recordSeq : context.thread;
     if (topicThread === undefined && channel.kind === "dm") {
       return "私信主线不支持直接 @ 其他助手，请在群聊频道或具体话题内使用 chat_mention。";
-    }
-    if (channel.kind !== "dm" && channel.autoFollowUp === false) {
-      return "当前频道已关闭自动接力，不能通过 chat_mention 唤醒其他助手。";
     }
     const currentDepth =
       turn?.followUpDepth ?? (context.kind === "task" ? (context.task.followUpDepth ?? 0) : 0);
@@ -6764,6 +6980,7 @@ ${unseenTopicHistory}
     threadId: string,
     channel: string | undefined,
     limit: number | undefined,
+    topic?: string | undefined,
   ) {
     const state = yield* Ref.get(stateRef);
     const context = contextOf(state, threadId);
@@ -6778,11 +6995,8 @@ ${unseenTopicHistory}
         : state.channels.find((candidate) => candidate.id === context.channelId)) ??
       state.channels[0];
     if (target === undefined) return "空间里还没有频道。";
-    const messages = state.messages
-      .filter((message) => message.channelId === target.id)
-      .slice(-(limit ?? 30));
-    if (messages.length === 0) return `频道「${target.name}」里还没有人说话。`;
-    const lines = messages.map((message) => {
+
+    const formatLine = (message: BotMessage): string => {
       const who =
         message.by === "user"
           ? "用户"
@@ -6805,8 +7019,76 @@ ${unseenTopicHistory}
         plainText(message.text).replace(/\s+/g, " "),
         600,
       )}`;
-    });
-    return `频道「${target.name}」（id ${target.id}）最近的记录：\n${lines.join("\n")}`;
+    };
+
+    const topicQuery = topic?.trim();
+    if (topicQuery !== undefined && topicQuery !== "") {
+      const maxCount = Math.max(1, limit ?? 30);
+      const seqMatch = /^#?(\d+)$/.exec(topicQuery);
+      let topicChannel = target;
+      let recordSeq: number | undefined;
+      let matchedTask: BotTask | undefined;
+
+      if (seqMatch !== null) {
+        const seq = Number(seqMatch[1]);
+        if (Number.isSafeInteger(seq) && seq > 0) {
+          recordSeq = seq;
+          matchedTask = state.tasks.findLast(
+            (candidate) => candidate.channelId === topicChannel.id && candidate.recordSeq === seq,
+          );
+        }
+      } else {
+        const needleLower = topicQuery.toLowerCase();
+        matchedTask =
+          state.tasks.find(
+            (candidate) =>
+              candidate.channelId === topicChannel.id && candidate.id.toLowerCase() === needleLower,
+          ) ??
+          state.tasks.find((candidate) => candidate.id.toLowerCase() === needleLower) ??
+          taskOfReference(state.tasks, topicQuery, topicChannel.id);
+        if (matchedTask !== undefined) {
+          recordSeq = matchedTask.recordSeq;
+          topicChannel =
+            state.channels.find((candidate) => candidate.id === matchedTask?.channelId) ??
+            topicChannel;
+        }
+      }
+
+      if (recordSeq === undefined) {
+        return `找不到话题「${topicQuery}」，请用 \`chat_tasks\` 或 \`chat_history\` 确认。`;
+      }
+
+      const rootMessage = state.messages.find(
+        (message) =>
+          message.channelId === topicChannel.id &&
+          message.seq === recordSeq &&
+          message.thread === undefined,
+      );
+      const replies = state.messages
+        .filter((message) => message.channelId === topicChannel.id && message.thread === recordSeq)
+        .slice(-maxCount);
+      const topicMessages = rootMessage === undefined ? replies : [rootMessage, ...replies];
+      if (topicMessages.length === 0) {
+        return `找不到话题「${topicQuery}」（#${recordSeq}）的记录，请确认话题号或频道。`;
+      }
+      const topicTitle =
+        matchedTask?.title ??
+        (rootMessage
+          ? brief(plainText(rootMessage.text).replace(/\s+/g, " "), 40)
+          : `#${recordSeq}`);
+      const taskNote = matchedTask !== undefined ? `，任务 id ${matchedTask.id}` : "";
+      const threadNote =
+        matchedTask !== undefined && matchedTask.threadId !== null
+          ? `，执行线程 ${matchedTask.threadId}`
+          : "";
+      return `话题「${topicTitle}」（#${recordSeq}${taskNote}${threadNote}，频道「${topicChannel.name}」）的记录：\n${topicMessages.map(formatLine).join("\n")}`;
+    }
+
+    const messages = state.messages
+      .filter((message) => message.channelId === target.id)
+      .slice(-(limit ?? 30));
+    if (messages.length === 0) return `频道「${target.name}」里还没有人说话。`;
+    return `频道「${target.name}」（id ${target.id}）最近的记录：\n${messages.map(formatLine).join("\n")}`;
   });
 
   const PROACTIVE_COOLDOWN_MS = 6 * 60 * 60 * 1000;
@@ -7756,8 +8038,13 @@ ${unseenTopicHistory}
           mentionedAssistants[0] ?? mentionPool.find((assistant) => assistant.id === quoted?.by);
         // Explicit `@` or quote wins; follow the last replying/mentioned bot, then task doer / channel default.
         const target = explicitTarget ?? lastChannelAssistant ?? defaultChannelAssistant;
+        const isUnclaimedForwardedTopic =
+          threadRoot?.forwardedBundle !== undefined &&
+          channel.kind !== "dm" &&
+          explicitTarget === undefined &&
+          lastTopicAssistant === undefined;
         const topicAssistant =
-          input.thread === undefined
+          input.thread === undefined || isUnclaimedForwardedTopic
             ? undefined
             : (explicitTarget ??
               lastTopicAssistant ??
@@ -7878,7 +8165,7 @@ ${unseenTopicHistory}
           }
           return yield* current;
         }
-        if (topicTask !== undefined) return yield* current;
+        if (topicTask !== undefined || isUnclaimedForwardedTopic) return yield* current;
         if (remoteTarget !== undefined && target === undefined) {
           yield* answerRemote(remoteTarget, message, { thread: input.thread }).pipe(
             Effect.catch((error) =>
@@ -7939,7 +8226,6 @@ ${unseenTopicHistory}
             avatarImage: _rawImg,
             avatarInk: _rawInk,
             avatarEmoji: _rawEmoji,
-            allowCall: rawAllowCall,
             disabledMcpServers: rawDisabledMcp,
             maxConcurrency: rawMaxConcurrency,
             memoryTidyModel: rawMemoryTidyModel,
@@ -7947,7 +8233,6 @@ ${unseenTopicHistory}
             memoryTidyThreshold: rawMemoryTidyThreshold,
             ...rest
           } = input.assistant;
-          const cleanedAllow = rawAllowCall?.filter((targetId) => targetId !== id);
           const cleanedDisabledMcp = rawDisabledMcp
             ? [...new Set(rawDisabledMcp.map((item) => item.trim()).filter(Boolean))]
             : undefined;
@@ -7964,7 +8249,6 @@ ${unseenTopicHistory}
             ...(avatarInk ? { avatarInk } : {}),
             ...(avatarEmoji ? { avatarEmoji } : {}),
             ...(avatarImage ? { avatarImage } : {}),
-            ...(cleanedAllow && cleanedAllow.length > 0 ? { allowCall: cleanedAllow } : {}),
             ...(cleanedDisabledMcp && cleanedDisabledMcp.length > 0
               ? { disabledMcpServers: cleanedDisabledMcp }
               : {}),
@@ -8193,7 +8477,6 @@ ${unseenTopicHistory}
                 const {
                   avatar: prevAvatar,
                   autoReplyAssistantId: prevAutoReplyAssistantId,
-                  autoFollowUp: prevAutoFollowUp,
                   notice: prevNotice,
                   noticeUpdatedAt: prevNoticeUpdatedAt,
                   noticeUpdatedBy: prevNoticeUpdatedBy,
@@ -8219,8 +8502,6 @@ ${unseenTopicHistory}
                     resolvedMemberIds.includes(requestedAutoReply))
                     ? requestedAutoReply
                     : undefined;
-                const resolvedAutoFollowUp =
-                  input.autoFollowUp === undefined ? prevAutoFollowUp : input.autoFollowUp;
                 const resolvedNotice =
                   nextNoticeRaw === undefined
                     ? prevNotice
@@ -8247,7 +8528,6 @@ ${unseenTopicHistory}
                   ...(resolvedAutoReplyAssistantId !== undefined
                     ? { autoReplyAssistantId: resolvedAutoReplyAssistantId }
                     : {}),
-                  ...(resolvedAutoFollowUp === false ? { autoFollowUp: false } : {}),
                   ...(resolvedNotice !== undefined ? { notice: resolvedNotice } : {}),
                   ...(resolvedNoticeUpdatedAt !== undefined
                     ? { noticeUpdatedAt: resolvedNoticeUpdatedAt }
@@ -8260,9 +8540,6 @@ ${unseenTopicHistory}
             },
           ] as const;
         });
-        if (input.autoFollowUp === false) {
-          yield* cancelChannelPendingWakes(input.channelId);
-        }
         return yield* current;
       }
       case "deleteChannel": {
@@ -9468,6 +9745,208 @@ ${unseenTopicHistory}
         }
         return yield* current;
       }
+      case "setSessionSync": {
+        yield* mutate(
+          (state) =>
+            [
+              undefined,
+              {
+                ...state,
+                syncSessionMessages: input.enabled,
+              },
+            ] as const,
+        );
+        return yield* current;
+      }
+      case "forwardMessages": {
+        const state = yield* Ref.get(stateRef);
+        const sourceChannel = state.channels.find(
+          (candidate) => candidate.id === input.sourceChannelId,
+        );
+        if (sourceChannel === undefined) return yield* fail("来源频道不在了。");
+        const uniqueSeqs = [...new Set(input.messageSeqs)].sort((left, right) => left - right);
+        if (uniqueSeqs.length === 0) return yield* fail("请至少选择一条消息。");
+
+        const scopeMessages = state.messages
+          .filter((candidate) => {
+            if (candidate.channelId !== input.sourceChannelId) return false;
+            if (input.sourceThread !== undefined) {
+              return (
+                candidate.seq === input.sourceThread || candidate.thread === input.sourceThread
+              );
+            }
+            return candidate.thread === undefined;
+          })
+          .sort((left, right) => left.seq - right.seq);
+        const bySeq = new Map(scopeMessages.map((message) => [message.seq, message]));
+        const selectedMessages = uniqueSeqs
+          .map((seq) => bySeq.get(seq))
+          .filter((message): message is BotMessage => message !== undefined);
+        if (selectedMessages.length === 0) return yield* fail("选中的消息已经不在了。");
+
+        // Check if selected messages form a contiguous prefix of the source topic/room.
+        const contiguousPrefix =
+          selectedMessages.length <= scopeMessages.length &&
+          selectedMessages.every((message, index) => scopeMessages[index]?.seq === message.seq);
+        let sourceAssistantId: BotParticipantId | undefined;
+        let sourceThreadId: string | undefined;
+        let sourceRunId: string | undefined;
+        if (contiguousPrefix) {
+          for (let index = selectedMessages.length - 1; index >= 0; index -= 1) {
+            const candidate = selectedMessages[index]!;
+            if (
+              candidate.by !== "user" &&
+              candidate.by !== "host" &&
+              candidate.sourceRunId !== undefined
+            ) {
+              const candidateBinding =
+                state.bindings[bindingKey(input.sourceChannelId, candidate.by, input.sourceThread)];
+              const candidateTask =
+                input.sourceThread === undefined
+                  ? undefined
+                  : state.tasks.findLast(
+                      (task) =>
+                        task.channelId === input.sourceChannelId &&
+                        task.recordSeq === input.sourceThread &&
+                        task.doerId === candidate.by &&
+                        task.threadId !== null,
+                    );
+              const resolvedThreadId =
+                candidateBinding?.threadId ?? candidateTask?.threadId ?? undefined;
+              if (resolvedThreadId !== undefined) {
+                sourceAssistantId = candidate.by as BotParticipantId;
+                sourceThreadId = resolvedThreadId;
+                sourceRunId = candidate.sourceRunId;
+                break;
+              }
+            }
+          }
+        }
+
+        const sourceRoot =
+          input.sourceThread === undefined
+            ? undefined
+            : findMessage(state, input.sourceChannelId, input.sourceThread);
+        const sourceTask =
+          input.sourceThread === undefined
+            ? undefined
+            : state.tasks.find(
+                (task) =>
+                  task.channelId === input.sourceChannelId && task.recordSeq === input.sourceThread,
+              );
+        const sourceTitle =
+          sourceTask?.title.trim() ||
+          (sourceRoot !== undefined ? brief(messageWords(sourceRoot, " "), 24) : "") ||
+          sourceChannel.name;
+        const bundleTitle = input.title?.trim() || `来自「${sourceTitle}」的聊天记录`;
+        const bundleItems: Array<BotForwardedBundleItem> = selectedMessages.map((message) => ({
+          seq: message.seq,
+          by: message.by,
+          ...(message.via === undefined ? {} : { via: message.via }),
+          text: message.text || messageWords(message, " "),
+          createdAt: message.createdAt,
+        }));
+        const forwardedBundle: BotForwardedBundle = {
+          title: TrimmedNonEmptyString.make(bundleTitle),
+          sourceChannelId: input.sourceChannelId,
+          ...(input.sourceThread === undefined ? {} : { sourceThread: input.sourceThread }),
+          items: bundleItems,
+          ...(contiguousPrefix ? { contiguousPrefix: true } : {}),
+          ...(sourceAssistantId !== undefined ? { sourceAssistantId } : {}),
+          ...(sourceThreadId !== undefined ? { sourceThreadId } : {}),
+          ...(sourceRunId !== undefined ? { sourceRunId } : {}),
+        };
+
+        const note = input.note?.trim() ?? "";
+        const createdAt = yield* now();
+
+        if (input.mode === "new_topic") {
+          yield* mutate((latest) => {
+            const sent: BotMessage = {
+              seq: nextSeq(latest, input.sourceChannelId),
+              channelId: input.sourceChannelId,
+              by: "user",
+              text: note,
+              mentions: [],
+              forwardedBundle,
+              ...(input.clientRef === undefined ? {} : { clientRef: input.clientRef }),
+              createdAt,
+            };
+            return [undefined, withMessages(latest, [sent])] as const;
+          });
+          return yield* current;
+        }
+
+        if (input.mode === "temp_channel") {
+          const tempName = input.title?.trim() || `讨论 · ${brief(sourceTitle, 18)}`;
+          const tempId = `c-${(yield* uuid).slice(0, 8)}`;
+          const validIds = new Set(state.assistants.map((assistant) => assistant.id));
+          const memberIds =
+            input.memberIds === undefined
+              ? undefined
+              : [...new Set(input.memberIds.filter((candidate) => validIds.has(candidate)))];
+          const tempChannel: BotChannel = {
+            id: tempId,
+            name: TrimmedNonEmptyString.make(tempName),
+            kind: "channel",
+            temporary: true,
+            ...(memberIds !== undefined && memberIds.length > 0 ? { memberIds } : {}),
+            createdAt,
+          };
+          const tempMembers = channelAssistants(state, tempChannel);
+          const mentioned = matchMentionedAssistants(tempMembers, note);
+          const sent = yield* mutate((latest) => {
+            const msg: BotMessage = {
+              seq: 1,
+              channelId: tempId,
+              by: "user",
+              text: note,
+              mentions: mentioned.map((assistant) => assistant.id),
+              forwardedBundle,
+              ...(input.clientRef === undefined ? {} : { clientRef: input.clientRef }),
+              createdAt,
+            };
+            return [
+              msg,
+              withMessages({ ...latest, channels: [...latest.channels, tempChannel] }, [msg]),
+            ] as const;
+          });
+          if (mentioned[0] !== undefined) {
+            yield* answer(sent, mentioned[0]).pipe(Effect.forkDetach);
+          }
+          return yield* current;
+        }
+
+        // mode === "channel"
+        const targetChannelId = input.targetChannelId;
+        if (targetChannelId === undefined) return yield* fail("请选择转发目标。");
+        const targetChannel = state.channels.find((candidate) => candidate.id === targetChannelId);
+        if (targetChannel === undefined) return yield* fail("目标频道不在了。");
+        const targetMembers = channelAssistants(state, targetChannel);
+        const mentioned = matchMentionedAssistants(targetMembers, note);
+        const sent = yield* mutate((latest) => {
+          const msg: BotMessage = {
+            seq: nextSeq(latest, targetChannelId),
+            channelId: targetChannelId,
+            by: "user",
+            text: note,
+            mentions: mentioned.map((assistant) => assistant.id),
+            forwardedBundle,
+            ...(input.clientRef === undefined ? {} : { clientRef: input.clientRef }),
+            createdAt,
+          };
+          return [msg, withMessages(latest, [msg])] as const;
+        });
+        const dmAssistant =
+          targetChannel.kind === "dm" && targetChannel.assistantId !== undefined
+            ? targetMembers.find((assistant) => assistant.id === targetChannel.assistantId)
+            : undefined;
+        const replyTarget = mentioned[0] ?? dmAssistant;
+        if (replyTarget !== undefined) {
+          yield* answer(sent, replyTarget).pipe(Effect.forkDetach);
+        }
+        return yield* current;
+      }
       case "tidyMemory": {
         const state = yield* Ref.get(stateRef);
         const targets =
@@ -9846,6 +10325,187 @@ ${unseenTopicHistory}
     ),
     Effect.forkDetach,
   );
+  /** Mirrors direct user turns started inside a topic or DM assistant's native session back into the space. */
+  const mirrorNativeSessionRun = Effect.fn("Bot.mirrorNativeSessionRun")(function* (
+    run: OrchestrationV2Run,
+  ) {
+    if (run.userMessageId === null) return;
+    if (String(run.userMessageId).startsWith("bot:")) return;
+    if (syncedNativeRunIds.has(run.id)) return;
+    const threadId = String(run.threadId);
+    if (turns.get(threadId) !== undefined) return;
+
+    const state = yield* Ref.get(stateRef);
+    if (state.syncSessionMessages === false) return;
+    const ctx = contextOf(state, threadId);
+    if (ctx === undefined) return;
+
+    let channelId: string;
+    let topicThread: number | undefined;
+    let speakerId: string;
+    let taskId: string | undefined;
+    let taskTitle: string | undefined;
+    let projectId: string;
+
+    if (ctx.kind === "task") {
+      channelId = ctx.channelId;
+      topicThread = ctx.task.recordSeq;
+      speakerId = ctx.task.doerId;
+      taskId = ctx.task.id;
+      taskTitle = ctx.task.title;
+      projectId = ctx.task.projectId ?? "";
+    } else {
+      const channel = state.channels.find((candidate) => candidate.id === ctx.channelId);
+      if (channel === undefined || ctx.speaker === undefined) return;
+      // Only mirror topic sessions and DM sessions; skip public lobby main-timeline sessions to avoid flooding.
+      if (channel.kind === "channel" && ctx.thread === undefined) return;
+      channelId = ctx.channelId;
+      topicThread = ctx.thread;
+      speakerId = ctx.speaker.id;
+      const binding = Object.values(state.bindings).find(
+        (candidate) => candidate.threadId === threadId,
+      );
+      projectId = binding?.projectId ?? "";
+    }
+
+    const records = yield* threads
+      .getThreadRecords(run.threadId, ["turnItems"])
+      .pipe(Effect.option);
+    if (Option.isNone(records)) return;
+    const userItem = records.value.turnItems.find(
+      (item) =>
+        item.type === "user_message" && String(item.messageId) === String(run.userMessageId),
+    );
+    if (userItem === undefined || userItem.type !== "user_message") return;
+
+    // Reserve this run id before mutating state so duplicate domain events never double-post.
+    if (syncedNativeRunIds.has(run.id) || turns.get(threadId) !== undefined) return;
+    syncedNativeRunIds.add(run.id);
+    if (syncedNativeRunIds.size > 2000) {
+      const oldest = syncedNativeRunIds.values().next().value;
+      if (oldest !== undefined) syncedNativeRunIds.delete(oldest);
+    }
+
+    const userText = userItem.text.trim();
+    const userAttachments = userItem.attachments ?? [];
+    if (
+      (userText === "" && userAttachments.length === 0) ||
+      (userText.startsWith("/compact") && userAttachments.length === 0)
+    ) {
+      return;
+    }
+
+    const createdAt = yield* now();
+    const startedAtMs = yield* Clock.currentTimeMillis;
+    const posted = yield* mutate((latest) => {
+      const userSeq = nextSeq(latest, channelId);
+      const cardSeq = userSeq + 1;
+      const userMsg: BotMessage = {
+        seq: userSeq,
+        channelId,
+        by: "user",
+        text: userText,
+        ...(userAttachments.length > 0 ? { attachments: [...userAttachments] } : {}),
+        ...(topicThread !== undefined ? { thread: topicThread } : {}),
+        fromSession: threadId,
+        mentions: [speakerId],
+        createdAt,
+      };
+      const workingMsg: BotMessage = {
+        seq: cardSeq,
+        channelId,
+        by: speakerId,
+        text: "",
+        replyTo: userSeq,
+        ...(topicThread !== undefined ? { thread: topicThread } : {}),
+        fromSession: threadId,
+        mentions: [],
+        card: {
+          kind: taskId !== undefined ? "task-result" : "answer",
+          state: "working",
+          startedAt: createdAt,
+          notes: [],
+          ...(taskId !== undefined && taskTitle !== undefined ? { taskId, title: taskTitle } : {}),
+        },
+        createdAt,
+      };
+      const withMsgs = withMessages(latest, [userMsg, workingMsg]);
+      return [
+        { userSeq, cardSeq },
+        {
+          ...withMsgs,
+          ...(taskId !== undefined
+            ? {
+                tasks: withMsgs.tasks.map((candidate) =>
+                  candidate.id === taskId
+                    ? { ...candidate, status: "running" as const }
+                    : candidate,
+                ),
+              }
+            : {}),
+        },
+      ] as const;
+    });
+
+    const nativeTurn: Turn = {
+      threadId,
+      projectId,
+      channelId,
+      requests: [posted.userSeq],
+      cardSeq: posted.cardSeq,
+      segments: [{ cardSeq: posted.cardSeq, requests: [posted.userSeq] }],
+      taskId,
+      startedAtMs,
+      runId: run.id,
+      dispatched: false,
+      crossChannelDispatches: [],
+      followUpDepth: 0,
+      isWakeTurn: false,
+      dispatchedAssistantIds: new Set<string>(),
+      thread: topicThread,
+      topicSeq: topicThread,
+      reusedTopicFromLobby: false,
+      firstDispatchSaid: undefined,
+      referencedTopics: [],
+      fromNativeSession: true,
+    };
+    turns.set(threadId, nativeTurn);
+    if (isActiveRun(run)) {
+      yield* follow(nativeTurn, run.id, 0).pipe(Effect.forkDetach);
+    } else {
+      yield* finish(nativeTurn, run);
+    }
+  });
+
+  const nativeSessionSyncFiber = !Stream.isStream(threads.streamDomainEvents)
+    ? undefined
+    : yield* Stream.runForEach(threads.streamDomainEvents, (event) => {
+        if (event.type === "run.created" || event.type === "run.updated") {
+          return mirrorNativeSessionRun(event.payload).pipe(Effect.ignore);
+        }
+        if (
+          event.type === "turn-item.updated" &&
+          event.payload.type === "user_message" &&
+          event.payload.runId !== null &&
+          !String(event.payload.messageId).startsWith("bot:") &&
+          !syncedNativeRunIds.has(event.payload.runId)
+        ) {
+          const targetRunId = event.payload.runId;
+          return threads
+            .getThreadRecords(event.payload.threadId, ["runs"], {
+              runIds: [targetRunId],
+            })
+            .pipe(
+              Effect.flatMap((records) => {
+                const matched = records.runs.find((candidate) => candidate.id === targetRunId);
+                return matched !== undefined ? mirrorNativeSessionRun(matched) : Effect.void;
+              }),
+              Effect.ignore,
+            );
+        }
+        return Effect.void;
+      }).pipe(Effect.ignoreCause, Effect.forkDetach);
+
   const proactiveFiber = yield* Effect.sleep(Duration.seconds(30)).pipe(
     Effect.andThen(
       proactiveTick().pipe(
@@ -9859,6 +10519,7 @@ ${unseenTopicHistory}
     Effect.all(
       [
         Fiber.interrupt(proactiveFiber),
+        ...(nativeSessionSyncFiber !== undefined ? [Fiber.interrupt(nativeSessionSyncFiber)] : []),
         ...Array.from(pendingRequesterWakes.values(), (entry) =>
           entry.fiber !== undefined ? Fiber.interrupt(entry.fiber) : Effect.void,
         ),

@@ -2,11 +2,13 @@ import { describe, expect, it } from "vite-plus/test";
 import type { BotSnapshot } from "@t3tools/contracts";
 
 import {
+  deriveSpaceMentionTopics,
   deriveSpaceTasks,
   deriveSpaceMessages,
   deriveSpaceRooms,
   formatSpaceRelativeTime,
   mergeEarlierMessages,
+  spaceMentionQueryAtEnd,
 } from "./spaceModel";
 
 function makeSnapshot(): BotSnapshot {
@@ -298,5 +300,48 @@ describe("spaceModel", () => {
 
     const messages = deriveSpaceMessages(withMention, "lobby");
     expect(messages.at(-1)?.mentionsUser).toBe(true);
+  });
+
+  it("derives recent mentionable topics for the current channel and detects trailing @ queries", () => {
+    const base = makeSnapshot();
+    const firstTask = base.tasks[0]!;
+    const snapshot: BotSnapshot = {
+      ...base,
+      tasks: [
+        firstTask,
+        {
+          ...firstTask,
+          id: "task-2",
+          channelId: "lobby",
+          recordSeq: 12,
+          title: "排查白屏",
+          status: "done",
+          endedAt: "2026-12-10T09:00:00.000Z",
+        },
+        {
+          ...firstTask,
+          id: "task-3",
+          channelId: "dm-lead",
+          recordSeq: 9,
+          title: "整理发布说明",
+          status: "done",
+          endedAt: "2026-12-10T09:30:00.000Z",
+        },
+      ],
+    };
+
+    const dmTopics = deriveSpaceMentionTopics(snapshot, "dm-lead");
+    expect(dmTopics.map((topic) => ({ id: topic.id, insert: topic.insert }))).toEqual([
+      { id: "task-3", insert: "@话题[整理发布说明]" },
+      { id: "task-1", insert: `@话题[${firstTask.title}]` },
+    ]);
+    expect(deriveSpaceMentionTopics(snapshot, "lobby").map((topic) => topic.id)).toEqual([
+      "task-2",
+    ]);
+
+    expect(spaceMentionQueryAtEnd("看看 @排查")).toEqual({ from: 3, query: "排查" });
+    expect(spaceMentionQueryAtEnd("@")).toEqual({ from: 0, query: "" });
+    expect(spaceMentionQueryAtEnd("me@example.com")).toBeNull();
+    expect(spaceMentionQueryAtEnd("@话题[排查白屏] ")).toBeNull();
   });
 });

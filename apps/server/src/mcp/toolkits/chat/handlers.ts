@@ -62,8 +62,8 @@ export const layer = McpToolAccess.toLayer(ChatToolkit, {
   chat_tasks: speaks((threadId, { filter }) =>
     Effect.flatMap(Bot.Bot, (bot) => bot.tasksText(threadId, filter)),
   ),
-  chat_history: speaks((threadId, { channel, limit }) =>
-    Effect.flatMap(Bot.Bot, (bot) => bot.historyText(threadId, channel, limit)),
+  chat_history: speaks((threadId, { channel, topic, limit }) =>
+    Effect.flatMap(Bot.Bot, (bot) => bot.historyText(threadId, channel, limit, topic)),
   ),
   rules_add: speaks((threadId, { rule }) =>
     Effect.flatMap(Bot.Bot, (bot) => bot.addRule(threadId, rule)),
@@ -91,9 +91,6 @@ export const layer = McpToolAccess.toLayer(ChatToolkit, {
         ...(input.ways !== undefined && input.ways.length > 0 ? { ways: input.ways } : {}),
         ...(input.rules !== undefined && input.rules.length > 0 ? { rules: input.rules } : {}),
         ...(input.needs !== undefined && input.needs !== "" ? { needs: input.needs } : {}),
-        ...(input.allowCall !== undefined && input.allowCall.length > 0
-          ? { allowCall: input.allowCall }
-          : {}),
         ...(input.maxConcurrency !== undefined ? { maxConcurrency: input.maxConcurrency } : {}),
         ...(input.memoryEnabled !== undefined ? { memoryEnabled: input.memoryEnabled } : {}),
         canDispatch: input.canDispatch ?? false,

@@ -70,14 +70,14 @@ export function formatRoutineSchedule(routine: BotRoutine): string {
   return `每${day} ${time}`;
 }
 
-export function ProactiveSubpage(props: {
-  readonly botSpace: BotSpaceConnection;
-  readonly providers: ReadonlyArray<ServerProvider>;
-}) {
+export function matterTriageSummary(config: BotProactiveConfig | undefined): string {
+  const cfg = config ?? DEFAULT_PROACTIVE_CONFIG;
+  return cfg.briefingAutoClose === true ? "自动收尾开" : "手动收尾";
+}
+
+export function MatterTriageSubpage(props: { readonly botSpace: BotSpaceConnection }) {
   const flash = useFlash();
   const cfg = props.botSpace.snapshot?.proactive ?? DEFAULT_PROACTIVE_CONFIG;
-  const usable = props.providers.filter((p) => p.enabled && p.installed);
-  const [sendingBriefing, setSendingBriefing] = useState(false);
   const [promptDraft, setPromptDraft] = useState<string | null>(null);
   const [savingPrompt, setSavingPrompt] = useState(false);
   const [needsYouDraft, setNeedsYouDraft] = useState<string | null>(null);
@@ -87,14 +87,6 @@ export function ProactiveSubpage(props: {
     const next: BotProactiveConfig = { ...cfg, ...patch };
     const err = await props.botSpace.command({ type: "saveProactive", config: next });
     if (err !== null) flash(`保存失败：${err}`);
-  };
-
-  const triggerBriefing = async () => {
-    setSendingBriefing(true);
-    const err = await props.botSpace.command({ type: "triggerBriefingNow" });
-    setSendingBriefing(false);
-    if (err !== null) flash(`发送失败：${err}`);
-    else flash("已触发每日简报（结果将发至主管私信）");
   };
 
   const autoCloseEnabled = cfg.briefingAutoClose === true;
@@ -177,20 +169,12 @@ export function ProactiveSubpage(props: {
     flash("已恢复默认需要人工处理提词");
   };
 
-  const bgSelection = cfg.backgroundModel;
-  const bgProvider =
-    bgSelection === null
-      ? undefined
-      : usable.find((candidate) => candidate.instanceId === bgSelection.instanceId);
-  const used = cfg.todayRuns ?? 0;
-  const autoTidyEnabled = cfg.autoTidyMemory !== false;
-
   return (
     <div className="mx-pro-page">
-      <div className="mx-botset-subtitle">主动提醒与任务接管</div>
+      <div className="mx-botset-subtitle">自动收尾与人工判定</div>
 
       <section className="mx-pro-section">
-        <div className="mx-pro-section-label">事项分流与收尾</div>
+        <div className="mx-pro-section-label">空间级事项规则</div>
         <div className="mx-pro-group">
           <div className="mx-pro-item">
             <div className="mx-botset-pro-row">
@@ -311,6 +295,44 @@ export function ProactiveSubpage(props: {
           </div>
         </div>
       </section>
+    </div>
+  );
+}
+
+export function ProactiveSubpage(props: {
+  readonly botSpace: BotSpaceConnection;
+  readonly providers: ReadonlyArray<ServerProvider>;
+}) {
+  const flash = useFlash();
+  const cfg = props.botSpace.snapshot?.proactive ?? DEFAULT_PROACTIVE_CONFIG;
+  const usable = props.providers.filter((p) => p.enabled && p.installed);
+  const [sendingBriefing, setSendingBriefing] = useState(false);
+
+  const update = async (patch: Partial<BotProactiveConfig>) => {
+    const next: BotProactiveConfig = { ...cfg, ...patch };
+    const err = await props.botSpace.command({ type: "saveProactive", config: next });
+    if (err !== null) flash(`保存失败：${err}`);
+  };
+
+  const triggerBriefing = async () => {
+    setSendingBriefing(true);
+    const err = await props.botSpace.command({ type: "triggerBriefingNow" });
+    setSendingBriefing(false);
+    if (err !== null) flash(`发送失败：${err}`);
+    else flash("已触发每日简报（结果将发至主管私信）");
+  };
+
+  const bgSelection = cfg.backgroundModel;
+  const bgProvider =
+    bgSelection === null
+      ? undefined
+      : usable.find((candidate) => candidate.instanceId === bgSelection.instanceId);
+  const used = cfg.todayRuns ?? 0;
+  const autoTidyEnabled = cfg.autoTidyMemory !== false;
+
+  return (
+    <div className="mx-pro-page">
+      <div className="mx-botset-subtitle">主动提醒与任务接管</div>
 
       <div className="mx-pro-group">
         <div className="mx-pro-item">

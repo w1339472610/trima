@@ -42,6 +42,7 @@ import { useFlash } from "./messengerContext";
 import { RoomFace, AssistantFace } from "./Faces";
 import { BotSelectionToolbar } from "./BotSelectionToolbar";
 import { LoadEarlierMessages } from "./LoadEarlierMessages";
+import { ForwardMessagesDialog, MultiSelectActionBar } from "./ForwardedBundleCard";
 import { MessageItem, Star } from "./MessageItem";
 import { MessengerComposer } from "./MessengerComposer";
 import { useAutoScroll, useVisibleMessages } from "./messengerHooks";
@@ -224,6 +225,54 @@ export function MessengerConversation(props: {
           },
         }),
   });
+  const [selectingRoomId, setSelectingRoomId] = useState<string | null>(null);
+  const [selectedSeqs, setSelectedSeqs] = useState<ReadonlyArray<number>>([]);
+  const [forwardOpen, setForwardOpen] = useState(false);
+  const [forwarding, setForwarding] = useState(false);
+  const selecting = selectingRoomId === room.id;
+  const activeSelectedSeqs = selecting ? selectedSeqs : [];
+  const canMultiSelect = actions.forwardMessages !== undefined;
+  const exitSelect = () => {
+    setSelectingRoomId(null);
+    setSelectedSeqs([]);
+    setForwardOpen(false);
+  };
+  const startSelectWith = (seq: number) => {
+    setSelectingRoomId(room.id);
+    setSelectedSeqs([seq]);
+  };
+  const toggleSelectSeq = (seq: number) => {
+    setSelectedSeqs((current) =>
+      current.includes(seq) ? current.filter((item) => item !== seq) : [...current, seq],
+    );
+  };
+  const selectUpToSeq = (seq: number) => {
+    const idx = main.findIndex((item) => item.seq === seq);
+    if (idx < 0) return;
+    setSelectingRoomId(room.id);
+    setSelectedSeqs(main.slice(0, idx + 1).map((item) => item.seq));
+  };
+  const handleOpenNewTopic = () => {
+    if (actions.forwardMessages === undefined || activeSelectedSeqs.length === 0 || forwarding) {
+      return;
+    }
+    setForwarding(true);
+    void actions
+      .forwardMessages({
+        mode: "new_topic",
+        sourceChannelId: room.id,
+        messageSeqs: activeSelectedSeqs,
+      })
+      .then(
+        (err) => {
+          setForwarding(false);
+          if (err === null) exitSelect();
+        },
+        () => {
+          setForwarding(false);
+        },
+      );
+  };
   let day: string | null = null;
   const rows: ReactNode[] = [];
   visibleMain.forEach((message, index) => {
@@ -260,6 +309,11 @@ export function MessengerConversation(props: {
         onMentionAssistant={
           room.kind === "dm" ? undefined : (assistantId) => assistantMentionRef.current(assistantId)
         }
+        selecting={selecting}
+        selected={activeSelectedSeqs.includes(message.seq)}
+        onToggleSelect={() => toggleSelectSeq(message.seq)}
+        onStartSelect={canMultiSelect ? () => startSelectWith(message.seq) : undefined}
+        onSelectUpToHere={canMultiSelect ? () => selectUpToSeq(message.seq) : undefined}
       />,
     );
   });
@@ -885,31 +939,57 @@ export function MessengerConversation(props: {
           </button>
         )}
       </div>
-      <MessengerComposer
+      {selecting ? (
+        <MultiSelectActionBar
+          count={activeSelectedSeqs.length}
+          busy={forwarding}
+          onCancel={exitSelect}
+          onForward={() => setForwardOpen(true)}
+          onNewTopic={() => void handleOpenNewTopic()}
+        />
+      ) : (
+        <MessengerComposer
+          space={space}
+          room={room}
+          environmentId={props.environmentId}
+          demo={props.demo}
+          actions={actions}
+          userName={props.userName}
+          replyTo={props.replyTo}
+          sessionBusy={space.messages.some(
+            (candidate) =>
+              candidate.roomId === room.id &&
+              candidate.thread === undefined &&
+              candidate.state === "working" &&
+              candidate.queued !== true,
+          )}
+          onCancelReply={() => actions.replyTo(room.id, null)}
+          onQuoteRef={(quote) => {
+            quoteRef.current = quote;
+          }}
+          onAssistantMentionRef={(mention) => {
+            assistantMentionRef.current = mention;
+          }}
+          {...(props.onRestoreDraftRef === undefined
+            ? {}
+            : { onRestoreDraftRef: props.onRestoreDraftRef })}
+        />
+      )}
+      <ForwardMessagesDialog
+        open={forwardOpen}
         space={space}
-        room={room}
-        environmentId={props.environmentId}
-        demo={props.demo}
-        actions={actions}
-        userName={props.userName}
-        replyTo={props.replyTo}
-        sessionBusy={space.messages.some(
-          (candidate) =>
-            candidate.roomId === room.id &&
-            candidate.thread === undefined &&
-            candidate.state === "working" &&
-            candidate.queued !== true,
-        )}
-        onCancelReply={() => actions.replyTo(room.id, null)}
-        onQuoteRef={(quote) => {
-          quoteRef.current = quote;
+        count={activeSelectedSeqs.length}
+        sourceChannelId={room.id}
+        onClose={() => setForwardOpen(false)}
+        onSubmit={async (payload) => {
+          if (actions.forwardMessages === undefined || activeSelectedSeqs.length === 0) return;
+          const err = await actions.forwardMessages({
+            ...payload,
+            sourceChannelId: room.id,
+            messageSeqs: activeSelectedSeqs,
+          });
+          if (err === null) exitSelect();
         }}
-        onAssistantMentionRef={(mention) => {
-          assistantMentionRef.current = mention;
-        }}
-        {...(props.onRestoreDraftRef === undefined
-          ? {}
-          : { onRestoreDraftRef: props.onRestoreDraftRef })}
       />
       {!isMobileView ? (
         <BotSelectionToolbar viewport={scrollElement} onQuote={(text) => quoteRef.current(text)} />

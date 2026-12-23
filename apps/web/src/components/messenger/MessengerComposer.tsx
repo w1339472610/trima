@@ -63,7 +63,7 @@ import {
   type MxRoom,
   type MxSpace,
 } from "./messengerModel";
-import { assistantMentions, matchMentions, type MentionItem } from "./mentions";
+import { assistantMentions, matchMentions, topicMentions, type MentionItem } from "./mentions";
 
 /** Keys that move the caret away from the `@` someone was typing. */
 const CARET_KEYS = new Set(["Home", "End"]);
@@ -225,11 +225,13 @@ export function MessengerComposer(props: {
     baseChannelAssistant.id !== activeChannelRecipient.id
       ? baseChannelAssistant
       : undefined;
-  // DM main timeline stays 1v1; DM topics can `@` any space assistant, while channels stay within their members.
-  const items: ReadonlyArray<MentionItem> =
-    room.kind === "channel" || props.thread !== undefined
+  // DM main timeline stays 1v1 for assistants, while recent topics of the current room can always be `@`ed.
+  const items: ReadonlyArray<MentionItem> = [
+    ...(room.kind === "channel" || props.thread !== undefined
       ? assistantMentions(channelAssistants)
-      : [];
+      : []),
+    ...topicMentions(space, room.id, props.thread),
+  ];
   const open = picker.mention !== null && items.length > 0;
   const rows = open ? matchMentions(items, picker.mention.query) : [];
 

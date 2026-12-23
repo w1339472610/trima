@@ -6,9 +6,11 @@ import {
   BookmarkPlusIcon,
   ChevronLeftIcon,
   CircleCheckIcon,
+  ListChecksIcon,
   Maximize2Icon,
   Minimize2Icon,
   MoreHorizontalIcon,
+  RefreshCwIcon,
   RotateCcwIcon,
   Share2Icon,
   SquarePenIcon,
@@ -29,6 +31,7 @@ import {
 
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { LoadEarlierMessages } from "./LoadEarlierMessages";
+import { ForwardMessagesDialog, MultiSelectActionBar } from "./ForwardedBundleCard";
 import { MessageItem, Star, TASK_WORDS } from "./MessageItem";
 import { MessengerComposer } from "./MessengerComposer";
 import { useAutoScroll, useVisibleMessages } from "./messengerHooks";
@@ -73,6 +76,13 @@ export function ThreadPanel(props: {
   const flash = useFlash();
   const [renaming, setRenaming] = useState(false);
   const [draftTitle, setDraftTitle] = useState("");
+  const [selectingTopicKey, setSelectingTopicKey] = useState<string | null>(null);
+  const [selectedSeqs, setSelectedSeqs] = useState<ReadonlyArray<number>>([]);
+  const [forwardOpen, setForwardOpen] = useState(false);
+  const [forwarding, setForwarding] = useState(false);
+  const currentTopicKey = `${props.room.id}:${root.seq}`;
+  const selecting = selectingTopicKey === currentTopicKey;
+  const activeSelectedSeqs = selecting ? selectedSeqs : [];
   const topicState = resolveTopicState(space, props.room.id, root.seq, { root });
   const {
     replies,
@@ -230,6 +240,50 @@ export function ThreadPanel(props: {
     void actions.send(target.id, body);
     flash(`已分享到「${target.title}」`);
   };
+  const canMultiSelect = actions.forwardMessages !== undefined;
+  const orderedTopicSeqs = [root.seq, ...replies.map((reply) => reply.seq)];
+  const exitSelect = () => {
+    setSelectingTopicKey(null);
+    setSelectedSeqs([]);
+    setForwardOpen(false);
+  };
+  const startSelectWith = (seq: number) => {
+    setSelectingTopicKey(currentTopicKey);
+    setSelectedSeqs([seq]);
+  };
+  const toggleSelectSeq = (seq: number) => {
+    setSelectedSeqs((current) =>
+      current.includes(seq) ? current.filter((item) => item !== seq) : [...current, seq],
+    );
+  };
+  const selectUpToSeq = (seq: number) => {
+    const idx = orderedTopicSeqs.indexOf(seq);
+    if (idx < 0) return;
+    setSelectingTopicKey(currentTopicKey);
+    setSelectedSeqs(orderedTopicSeqs.slice(0, idx + 1));
+  };
+  const handleOpenNewTopic = () => {
+    if (actions.forwardMessages === undefined || activeSelectedSeqs.length === 0 || forwarding) {
+      return;
+    }
+    setForwarding(true);
+    void actions
+      .forwardMessages({
+        mode: "new_topic",
+        sourceChannelId: props.room.id,
+        sourceThread: root.seq,
+        messageSeqs: activeSelectedSeqs,
+      })
+      .then(
+        (err) => {
+          setForwarding(false);
+          if (err === null) exitSelect();
+        },
+        () => {
+          setForwarding(false);
+        },
+      );
+  };
 
   let status: ReactNode = null;
   if (live && topicStatus !== "waiting") {
@@ -288,6 +342,26 @@ export function ThreadPanel(props: {
           </div>
         </div>
         <div className="mx-thread-head-acts">
+          {canMultiSelect && (
+            <button
+              type="button"
+              className="mx-icon-btn"
+              aria-label={selecting ? "退出多选" : "多选消息"}
+              aria-pressed={selecting}
+              data-tip={selecting ? "退出多选" : "多选消息"}
+              data-tip-pos="below"
+              data-on={selecting || undefined}
+              onClick={() => {
+                if (selecting) exitSelect();
+                else {
+                  setSelectingTopicKey(currentTopicKey);
+                  setSelectedSeqs([]);
+                }
+              }}
+            >
+              <ListChecksIcon />
+            </button>
+          )}
           {actions.setTopicSubscription !== undefined && (
             <button
               type="button"
@@ -348,6 +422,22 @@ export function ThreadPanel(props: {
                 <MenuItem onClick={startRename}>
                   <SquarePenIcon className="size-4" />
                   <MenuItemLabel>重命名</MenuItemLabel>
+                </MenuItem>
+              )}
+              {actions.setSessionSync !== undefined && (
+                <MenuItem
+                  onClick={() => {
+                    const next = space.syncSessionMessages === false;
+                    actions.setSessionSync?.(next);
+                    flash(next ? "已开启会话消息同步" : "已关闭会话消息同步");
+                  }}
+                >
+                  <RefreshCwIcon className="size-4" />
+                  <MenuItemLabel>
+                    {space.syncSessionMessages !== false
+                      ? "同步会话消息：已开启"
+                      : "同步会话消息：已关闭"}
+                  </MenuItemLabel>
                 </MenuItem>
               )}
             </MenuPopup>
@@ -419,6 +509,11 @@ export function ThreadPanel(props: {
               rootTask={task}
               onExpandBody={pauseFollowing}
               onOpenThread={() => {}}
+              selecting={selecting}
+              selected={activeSelectedSeqs.includes(root.seq)}
+              onToggleSelect={() => toggleSelectSeq(root.seq)}
+              onStartSelect={canMultiSelect ? () => startSelectWith(root.seq) : undefined}
+              onSelectUpToHere={canMultiSelect ? () => selectUpToSeq(root.seq) : undefined}
             />
             {(live || replies.length > 0) && (
               <div className="mx-new">
@@ -427,7 +522,13 @@ export function ThreadPanel(props: {
             )}
             {replies.length === 0 && (
               <div className="mx-empty">
-                <span>{live ? `${name} 正在做` : "还没有回复"}</span>
+                <span>
+                  {live
+                    ? `${name} 正在做`
+                    : root.forwardedBundle !== undefined
+                      ? "已带入聊天记录，直接 @ 任意助手即可接力"
+                      : "还没有回复"}
+                </span>
               </div>
             )}
             <LoadEarlierMessages hiddenCount={hiddenCount} step={loadStep} onLoad={loadEarlier} />
@@ -446,6 +547,11 @@ export function ThreadPanel(props: {
                 rootTask={task}
                 onExpandBody={pauseFollowing}
                 onOpenThread={(seq) => actions.openThread(props.room.id, seq)}
+                selecting={selecting}
+                selected={activeSelectedSeqs.includes(reply.seq)}
+                onToggleSelect={() => toggleSelectSeq(reply.seq)}
+                onStartSelect={canMultiSelect ? () => startSelectWith(reply.seq) : undefined}
+                onSelectUpToHere={canMultiSelect ? () => selectUpToSeq(reply.seq) : undefined}
               />
             ))}
           </div>
@@ -462,26 +568,53 @@ export function ThreadPanel(props: {
           </button>
         )}
       </div>
-      <MessengerComposer
-        key={`composer-${props.room.id}-${root.seq}`}
+      {selecting ? (
+        <MultiSelectActionBar
+          count={activeSelectedSeqs.length}
+          busy={forwarding}
+          onCancel={exitSelect}
+          onForward={() => setForwardOpen(true)}
+          onNewTopic={() => void handleOpenNewTopic()}
+        />
+      ) : (
+        <MessengerComposer
+          key={`composer-${props.room.id}-${root.seq}`}
+          space={space}
+          room={props.room}
+          environmentId={props.environmentId}
+          demo={props.demo ?? false}
+          actions={actions}
+          userName={props.userName}
+          thread={root.seq}
+          sessionBusy={topicState.workingReply !== undefined || task?.status === "running"}
+          {...(topicRecipient === undefined ? {} : { topicRecipient: topicRecipient.name })}
+          {...(topicSwitchBackRecipient === undefined
+            ? {}
+            : { topicSwitchBackRecipient: topicSwitchBackRecipient.name })}
+          onQuoteRef={(quote) => {
+            quoteRef.current = quote;
+          }}
+          {...(props.onRestoreDraftRef === undefined
+            ? {}
+            : { onRestoreDraftRef: props.onRestoreDraftRef })}
+        />
+      )}
+      <ForwardMessagesDialog
+        open={forwardOpen}
         space={space}
-        room={props.room}
-        environmentId={props.environmentId}
-        demo={props.demo ?? false}
-        actions={actions}
-        userName={props.userName}
-        thread={root.seq}
-        sessionBusy={topicState.workingReply !== undefined || task?.status === "running"}
-        {...(topicRecipient === undefined ? {} : { topicRecipient: topicRecipient.name })}
-        {...(topicSwitchBackRecipient === undefined
-          ? {}
-          : { topicSwitchBackRecipient: topicSwitchBackRecipient.name })}
-        onQuoteRef={(quote) => {
-          quoteRef.current = quote;
+        count={activeSelectedSeqs.length}
+        sourceChannelId={props.room.id}
+        onClose={() => setForwardOpen(false)}
+        onSubmit={async (payload) => {
+          if (actions.forwardMessages === undefined || activeSelectedSeqs.length === 0) return;
+          const err = await actions.forwardMessages({
+            ...payload,
+            sourceChannelId: props.room.id,
+            sourceThread: root.seq,
+            messageSeqs: activeSelectedSeqs,
+          });
+          if (err === null) exitSelect();
         }}
-        {...(props.onRestoreDraftRef === undefined
-          ? {}
-          : { onRestoreDraftRef: props.onRestoreDraftRef })}
       />
       {!isMobile ? (
         <BotSelectionToolbar viewport={scrollElement} onQuote={(text) => quoteRef.current(text)} />

@@ -112,17 +112,17 @@ async function mount(
   return { screen, input };
 }
 
-it("offers only a flat list of assistants after an @ in a channel and inserts the first on Enter", async () => {
+it("offers a flat list of assistants and recent topics after an @ in a channel and inserts on Enter", async () => {
   const { screen, input } = await mount(channel);
 
   await userEvent.keyboard("@");
 
-  const picker = screen.getByRole("listbox", { name: "可 @ 的助手" });
+  const picker = screen.getByRole("listbox", { name: "可 @ 的助手和话题" });
   await expect.element(picker).toBeVisible();
   await expect.element(screen.getByRole("tablist")).not.toBeInTheDocument();
   await expect.element(screen.getByRole("option", { name: /主管/ })).toBeVisible();
   await expect.element(screen.getByRole("option", { name: /开发助手/ })).toBeVisible();
-  await expect.element(screen.getByRole("option", { name: /查天气/ })).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("option", { name: /查天气/ })).toBeVisible();
 
   await userEvent.keyboard("{Enter}");
 
@@ -131,6 +131,16 @@ it("offers only a flat list of assistants after an @ in a channel and inserts th
     .toHaveTextContent("@主管");
   await expect.element(picker).not.toBeInTheDocument();
   await expect.element(input).toHaveFocus();
+
+  // Picking a recent topic inserts a topic mention pill.
+  await userEvent.keyboard("@查天气");
+  await expect
+    .element(screen.getByRole("option", { name: /查天气/ }))
+    .toHaveAttribute("aria-selected", "true");
+  await userEvent.keyboard("{Enter}");
+  await expect
+    .element(input.element().querySelector('[data-raw="@话题[查天气]"]') as HTMLElement | null)
+    .toHaveTextContent("查天气");
 });
 
 it("filters assistants while typing, moves with the arrows, and inserts the highlighted row", async () => {

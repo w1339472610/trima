@@ -792,4 +792,51 @@ describe("adaptBotSnapshot", () => {
     expect(space.bindings?.[0]?.environmentId).toBe("env-mac-studio");
     expect(space.remotePeers).toHaveLength(1);
   });
+
+  it("maps fromSession on messages and syncSessionMessages=false on the space", () => {
+    const snapshot: BotSnapshot = {
+      seq: 12,
+      assistants: [
+        {
+          id: "lead",
+          name: "主管",
+          job: "统筹",
+          tagline: "负责推进",
+          canDispatch: true,
+          workspaceRoot: "/tmp/lead",
+          runtimeMode: "full-access",
+          modelSelection: null,
+        },
+      ],
+      channels: [
+        {
+          id: "dm-lead",
+          name: "主管",
+          kind: "dm",
+          assistantId: "lead",
+          createdAt: "2026-12-07T01:00:00.000Z",
+        },
+      ],
+      messages: [
+        {
+          seq: 1,
+          channelId: "dm-lead",
+          by: "user",
+          text: "在会话里补问一句",
+          thread: 1,
+          fromSession: "bot:task:abc",
+          mentions: ["lead"],
+          createdAt: "2026-12-07T01:01:00.000Z",
+        },
+      ],
+      tasks: [],
+      inbox: [],
+      bindings: [],
+      syncSessionMessages: false,
+    };
+
+    const space = adaptBotSnapshot(snapshot, Date.parse("2026-12-07T01:02:00.000Z"));
+    expect(space.syncSessionMessages).toBe(false);
+    expect(space.messages[0]?.fromSession).toBe("bot:task:abc");
+  });
 });

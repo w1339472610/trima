@@ -815,3 +815,129 @@ it("allows settling and reopening user-initiated plain topics and waiting topics
   await userEvent.click(settleWaitingBtn);
   expect(archiveTopic).toHaveBeenCalledWith(ROOM.id, 40, true);
 });
+
+it("supports multi-select to open a new topic directly or merge-forward, and opens forwarded record cards", async () => {
+  const forwardMessages = vi.fn(async () => null);
+  const actions: MxActions = {
+    ...makeActions(),
+    forwardMessages,
+  };
+  const root: MxMessage = {
+    seq: 50,
+    roomId: ROOM.id,
+    by: ME,
+    at: 1_000,
+    text: "现在切房间全量拉 snapshot 有点慢",
+    kind: "text",
+  };
+  const reply1: MxMessage = {
+    seq: 51,
+    roomId: ROOM.id,
+    by: CODER.id,
+    at: 2_000,
+    text: "有两个方向：增量游标或者按房间懒加载",
+    kind: "answer",
+    thread: 50,
+  };
+  const reply2: MxMessage = {
+    seq: 52,
+    roomId: ROOM.id,
+    by: ME,
+    at: 3_000,
+    text: "那我们先评估下方案 2",
+    kind: "text",
+    thread: 50,
+  };
+  const space: MxSpace = {
+    now: 4_000,
+    assistants: [LEAD, CODER],
+    rooms: [
+      ROOM,
+      {
+        id: "dm-coder",
+        kind: "dm",
+        title: CODER.name,
+        assistantId: CODER.id,
+        members: [ME, CODER.id],
+        lastAt: 1_000,
+        unread: 0,
+      },
+    ],
+    messages: [root, reply1, reply2],
+  };
+
+  await using screen = await render(
+    <div className="mx-root" style={{ width: 640, height: 600 }}>
+      <ThreadPanel
+        space={space}
+        room={ROOM}
+        sessions={[]}
+        root={root}
+        now={4_000}
+        userName="你"
+        actions={actions}
+      />
+    </div>,
+    { router: false },
+  );
+
+  // Enter multi-select via header toggle button.
+  await userEvent.click(screen.getByRole("button", { name: "多选消息" }));
+  await expect.element(screen.getByText("已选 0 条")).toBeVisible();
+
+  // Select two messages and click "开新话题" (one-click, no modal).
+  await userEvent.click(screen.getByText("现在切房间全量拉 snapshot 有点慢"));
+  await userEvent.click(screen.getByText("有两个方向：增量游标或者按房间懒加载"));
+  await expect.element(screen.getByText("已选 2 条")).toBeVisible();
+
+  await userEvent.click(screen.getByRole("button", { name: "开新话题" }));
+  expect(forwardMessages).toHaveBeenCalledWith({
+    mode: "new_topic",
+    sourceChannelId: ROOM.id,
+    sourceThread: 50,
+    messageSeqs: [50, 51],
+  });
+
+  // Render a forwarded-bundle topic root and verify record card + viewer modal.
+  const bundleRoot: MxMessage = {
+    seq: 60,
+    roomId: ROOM.id,
+    by: ME,
+    at: 5_000,
+    text: "",
+    kind: "text",
+    forwardedBundle: {
+      title: "来自「重构同步方案」的聊天记录",
+      sourceChannelId: ROOM.id,
+      sourceThread: 50,
+      items: [
+        { seq: 50, by: "user", text: root.text, createdAt: "2026-12-23T14:02:00.000Z" },
+        { seq: 51, by: CODER.id, text: reply1.text, createdAt: "2026-12-23T14:03:00.000Z" },
+      ],
+      forked: true,
+    },
+  };
+  await using bundleScreen = await render(
+    <div className="mx-root" style={{ width: 640, height: 600 }}>
+      <ThreadPanel
+        space={{ ...space, messages: [...space.messages, bundleRoot] }}
+        room={ROOM}
+        sessions={[]}
+        root={bundleRoot}
+        now={5_000}
+        userName="你"
+        actions={actions}
+      />
+    </div>,
+    { router: false },
+  );
+
+  await expect
+    .element(bundleScreen.getByText("已带入聊天记录，直接 @ 任意助手即可接力"))
+    .toBeVisible();
+  await expect.element(bundleScreen.getByText("已复用原会话")).toBeVisible();
+  await userEvent.click(bundleScreen.getByText("来自「重构同步方案」的聊天记录"));
+  await expect
+    .element(page.getByRole("dialog", { name: "来自「重构同步方案」的聊天记录" }))
+    .toBeVisible();
+});

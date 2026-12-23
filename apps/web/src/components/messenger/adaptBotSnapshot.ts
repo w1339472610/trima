@@ -193,6 +193,7 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
         : { state: card.state }),
       ...(card?.queued === true ? { queued: true } : {}),
       ...(message.joinedInto === undefined ? {} : { joinedInto: message.joinedInto }),
+      ...(message.fromSession === undefined ? {} : { fromSession: message.fromSession }),
       ...(card?.startedAt === undefined ? {} : { startedAt: parseTime(card.startedAt, now) }),
       ...(card !== undefined && card.notes.length > 0 ? { notes: [...card.notes] } : {}),
       ...(card?.trail !== undefined && card.trail.length > 0
@@ -201,6 +202,10 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
               k: step.k,
               ...(step.target === undefined ? {} : { target: step.target }),
               ...(step.failed === undefined ? {} : { failed: step.failed }),
+              ...(step.driver === undefined ? {} : { driver: step.driver }),
+              ...(step.providerInstanceId === undefined
+                ? {}
+                : { providerInstanceId: step.providerInstanceId }),
             })),
           }
         : {}),
@@ -226,6 +231,9 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
       ...(message.assistantProposal === undefined
         ? {}
         : { assistantProposal: message.assistantProposal }),
+      ...(message.forwardedBundle === undefined
+        ? {}
+        : { forwardedBundle: message.forwardedBundle }),
       ...(message.digest === undefined
         ? {}
         : {
@@ -346,7 +354,6 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
           ? [ME, channel.assistantId]
           : [ME, ...channelMemberIds],
       ...(autoReplyAssistantId === undefined ? {} : { autoReplyAssistantId }),
-      ...(kind === "channel" && channel.autoFollowUp === false ? { autoFollowUp: false } : {}),
       ...(channel.avatar === undefined ? {} : { avatar: channel.avatar }),
       ...(kind === "channel" && channel.notice !== undefined ? { notice: channel.notice } : {}),
       ...(kind === "channel" && channel.noticeUpdatedAt !== undefined
@@ -355,6 +362,7 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
       ...(kind === "channel" && channel.noticeUpdatedBy !== undefined
         ? { noticeUpdatedBy: channel.noticeUpdatedBy }
         : {}),
+      ...(channel.temporary === true ? { temporary: true } : {}),
       lastAt: lastAtByRoom.get(channel.id) ?? parseTime(channel.createdAt, now),
       unread: unreadByRoom.get(channel.id) ?? 0,
       ...((unreadMentionsByRoom.get(channel.id) ?? 0) > 0
@@ -396,6 +404,7 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
       ? { topicSubscriptions: snapshot.topicSubscriptions }
       : {}),
     ...(snapshot.archivedTopics !== undefined ? { archivedTopics: snapshot.archivedTopics } : {}),
+    ...(snapshot.syncSessionMessages === false ? { syncSessionMessages: false } : {}),
     ...(snapshot.remotePeers !== undefined ? { remotePeers: snapshot.remotePeers } : {}),
     now,
   };

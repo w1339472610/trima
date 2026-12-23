@@ -30,6 +30,11 @@ export interface BotSpaceConnection {
   readonly error: string | null;
   /** Sends a change to the server; resolves to an error message or null. */
   readonly command: (input: BotCommand) => Promise<string | null>;
+  /** Sends a change to the server and also returns the updated snapshot on success. */
+  readonly commandWithSnapshot?: (input: BotCommand) => Promise<{
+    readonly snapshot: BotSnapshot | null;
+    readonly error: string | null;
+  }>;
   /** Loads an older page of messages for a channel from the server beyond the live snapshot cap. */
   readonly loadEarlierMessages?: (
     input: BotEarlierMessagesInput,
@@ -122,10 +127,14 @@ export function useBotSpace(enabled: boolean): BotSpaceConnection {
     reportFailure: false,
   });
 
-  const command = async (input: BotCommand): Promise<string | null> => {
-    if (environmentId === null) return "还没连上服务，稍等一下再试。";
+  const commandWithSnapshot = async (
+    input: BotCommand,
+  ): Promise<{ readonly snapshot: BotSnapshot | null; readonly error: string | null }> => {
+    if (environmentId === null) {
+      return { snapshot: null, error: "还没连上服务，稍等一下再试。" };
+    }
     const result = await run({ environmentId, input });
-    if (result._tag === "Success" || isAtomCommandInterrupted(result)) {
+    if (result._tag === "Success") {
       if (input.type === "clearChannelHistory" || input.type === "deleteChannel") {
         const cacheKey = `${environmentId}:${input.channelId}`;
         setEarlierByKey((prev) => {
@@ -135,10 +144,21 @@ export function useBotSpace(enabled: boolean): BotSpaceConnection {
           return next;
         });
       }
-      return null;
+      return { snapshot: result.value, error: null };
+    }
+    if (isAtomCommandInterrupted(result)) {
+      return { snapshot: null, error: null };
     }
     const failure = squashAtomCommandFailure(result);
-    return failure instanceof Error ? failure.message : "没有改成，再试一次。";
+    return {
+      snapshot: null,
+      error: failure instanceof Error ? failure.message : "没有改成，再试一次。",
+    };
+  };
+
+  const command = async (input: BotCommand): Promise<string | null> => {
+    const { error } = await commandWithSnapshot(input);
+    return error;
   };
 
   const loadEarlierMessages = async (
@@ -188,6 +208,7 @@ export function useBotSpace(enabled: boolean): BotSpaceConnection {
     snapshot,
     error: live.error,
     command,
+    commandWithSnapshot,
     loadEarlierMessages,
     searchMessages,
     loadingEarlierChannelId,

@@ -1,5 +1,5 @@
 import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { ArrowUpRightIcon, ChevronLeftIcon, XIcon } from "lucide-react";
+import { ArrowUpRightIcon, ChevronLeftIcon, RefreshCwIcon, XIcon } from "lucide-react";
 
 import ChatView from "~/components/ChatView";
 import { BackgroundThreadContext } from "~/components/chat/backgroundThread";
@@ -18,6 +18,8 @@ export function SessionDrawer(props: {
   readonly title?: string | undefined;
   readonly subtitle?: string | undefined;
   readonly canBack: boolean;
+  readonly syncEnabled?: boolean | undefined;
+  readonly onToggleSync?: ((enabled: boolean) => void) | undefined;
   readonly onBack: () => void;
   readonly onPopOut: () => void;
   readonly onClose: () => void;
@@ -73,6 +75,25 @@ export function SessionDrawer(props: {
           <span className="mx-session-state" data-s={archived ? undefined : task.status}>
             {archived ? "已收尾" : TASK_WORDS[task.status]}
           </span>
+        )}
+        {props.onToggleSync !== undefined && (
+          <button
+            type="button"
+            className="mx-session-sync-btn"
+            aria-pressed={props.syncEnabled !== false}
+            aria-label={props.syncEnabled !== false ? "关闭会话消息同步" : "开启会话消息同步"}
+            data-on={props.syncEnabled !== false || undefined}
+            data-tip={
+              props.syncEnabled !== false
+                ? "对话会自动同步回话题，点击关闭"
+                : "已关闭同步回话题，点击开启"
+            }
+            data-tip-pos="below"
+            onClick={() => props.onToggleSync?.(props.syncEnabled === false)}
+          >
+            <RefreshCwIcon className="size-3" />
+            <span>{props.syncEnabled !== false ? "同步中" : "不同步"}</span>
+          </button>
         )}
         <button
           type="button"

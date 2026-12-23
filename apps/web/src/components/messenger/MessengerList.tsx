@@ -4,6 +4,7 @@ import {
   AtSignIcon,
   BellOffIcon,
   BotIcon,
+  CheckCircle2Icon,
   CheckIcon,
   ChevronRightIcon,
   CircleDotIcon,
@@ -49,6 +50,7 @@ import {
 import {
   clearMarkUnreadTopic,
   setGroupRailOpen,
+  solveRoom,
   toggleFlagRoom,
   toggleFlagTopic,
   toggleMarkUnreadRoom,
@@ -57,6 +59,7 @@ import {
   toggleMuteTopic,
   togglePinRoom,
   toggleVisibleTab,
+  unsolveRoom,
   useMessengerUiState,
   type BotSidebarTabKey,
 } from "./messengerUiStore";
@@ -87,7 +90,13 @@ type ContextMenuState =
     };
 
 const PRIMARY_GROUP_KEYS: ReadonlyArray<BotSidebarTabKey> = ["unread", "waiting", "mention"];
-const CATEGORY_GROUP_KEYS: ReadonlyArray<BotSidebarTabKey> = ["dm", "channel", "topic", "settled"];
+const CATEGORY_GROUP_KEYS: ReadonlyArray<BotSidebarTabKey> = [
+  "dm",
+  "channel",
+  "topic",
+  "settled",
+  "solved",
+];
 
 const GROUP_LABELS: Readonly<Record<ScopeTab, string>> = {
   all: "消息",
@@ -98,6 +107,7 @@ const GROUP_LABELS: Readonly<Record<ScopeTab, string>> = {
   channel: "频道",
   topic: "话题",
   settled: "已收尾",
+  solved: "已完成",
 };
 
 const CUSTOMIZABLE_TABS: ReadonlyArray<{ readonly key: BotSidebarTabKey; readonly label: string }> =
@@ -248,9 +258,13 @@ export function MessengerList(props: {
 
   const sortedRooms = [...space.rooms].toSorted((left, right) => latest(right) - latest(left));
 
-  const allActiveRooms = sortedRooms.filter(
-    (room) => matches(room.title) || matches(roomPreview(space, room)),
-  );
+  const allActiveRooms = sortedRooms.filter((room) => {
+    const isSolved = ui.solvedRoomIds.includes(room.id);
+    if (needle === "") {
+      return !isSolved;
+    }
+    return matches(room.title) || matches(roomPreview(space, room));
+  });
 
   const talkedTo = new Set(
     space.rooms.filter((room) => room.kind === "dm").map((room) => room.assistantId),
@@ -273,6 +287,7 @@ export function MessengerList(props: {
 
   const unreadRooms = sortedRooms.filter(
     (room) =>
+      !ui.solvedRoomIds.includes(room.id) &&
       (room.unread > 0 || ui.markedUnreadRoomIds.includes(room.id)) &&
       (matches(room.title) || matches(roomPreview(space, room))),
   );
@@ -285,7 +300,15 @@ export function MessengerList(props: {
 
   const mentionRooms = sortedRooms.filter(
     (room) =>
-      (room.unreadMentions ?? 0) > 0 && (matches(room.title) || matches(roomPreview(space, room))),
+      !ui.solvedRoomIds.includes(room.id) &&
+      (room.unreadMentions ?? 0) > 0 &&
+      (matches(room.title) || matches(roomPreview(space, room))),
+  );
+
+  const solvedRooms = sortedRooms.filter(
+    (room) =>
+      ui.solvedRoomIds.includes(room.id) &&
+      (matches(room.title) || matches(roomPreview(space, room))),
   );
 
   const allTopics = spaceAllTopics(space);
@@ -384,8 +407,9 @@ export function MessengerList(props: {
     }
   };
 
-  const renderRoomRow = (room: MxRoom) => {
+  const renderRoomRow = (room: MxRoom, options: { readonly allowSolve: boolean }) => {
     const isSelected = room.id === props.roomId;
+    const isSolved = ui.solvedRoomIds.includes(room.id);
     const isFlagged = ui.flaggedRoomIds.includes(room.id);
     const isMuted = ui.mutedRoomIds.includes(room.id);
     const isMarkedUnread = ui.markedUnreadRoomIds.includes(room.id);
@@ -446,10 +470,51 @@ export function MessengerList(props: {
           <div className="mx-v2-row-top">
             <span className="mx-v2-row-title">
               {room.title}
+              {isSolved && <span className="mx-v2-solved-tag">已收起</span>}
               {isFlagged && <FlagIcon className="mx-v2-flagged-ico" aria-label="已标记" />}
               {isMuted && <BellOffIcon className="mx-v2-muted-ico" aria-label="免打扰" />}
             </span>
             <span className="mx-v2-row-time">{listTime(latest(room), now)}</span>
+            {options.allowSolve && !isSolved && (
+              <SharedTooltipTrigger
+                side="right"
+                label="收尾会话"
+                render={
+                  <button
+                    type="button"
+                    className="mx-v2-solve-btn"
+                    aria-label="收尾会话"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      solveRoom(room.id);
+                    }}
+                  >
+                    <CheckIcon className="size-3.5" />
+                    <span>收尾</span>
+                  </button>
+                }
+              />
+            )}
+            {isSolved && (
+              <SharedTooltipTrigger
+                side="right"
+                label="重新打开会话"
+                render={
+                  <button
+                    type="button"
+                    className="mx-v2-solve-btn"
+                    aria-label="重新打开会话"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      unsolveRoom(room.id);
+                    }}
+                  >
+                    <RotateCcwIcon className="size-3.5" />
+                    <span>恢复</span>
+                  </button>
+                }
+              />
+            )}
           </div>
           <div className="mx-v2-row-preview">
             {hasUnreadMentionMe && <span className="mx-v2-mention-me">[有人@我]</span>}
@@ -636,17 +701,23 @@ export function MessengerList(props: {
   const groupCounts: Readonly<Record<ScopeTab, number>> = {
     all: allMessageRows.length,
     unread:
-      sortedRooms.filter((room) => room.unread > 0 || ui.markedUnreadRoomIds.includes(room.id))
-        .length +
+      sortedRooms.filter(
+        (room) =>
+          !ui.solvedRoomIds.includes(room.id) &&
+          (room.unread > 0 || ui.markedUnreadRoomIds.includes(room.id)),
+      ).length +
       allMessageTopics.filter((topic) => ui.markedUnreadTopicKeys.includes(topic.key)).length,
     waiting:
       sortedRooms.filter((room) => ui.flaggedRoomIds.includes(room.id)).length +
       allFlaggedTopics.length,
-    mention: sortedRooms.filter((room) => (room.unreadMentions ?? 0) > 0).length,
+    mention: sortedRooms.filter(
+      (room) => !ui.solvedRoomIds.includes(room.id) && (room.unreadMentions ?? 0) > 0,
+    ).length,
     dm: sortedRooms.filter((room) => room.kind === "dm").length + freshAssistants.length,
     channel: sortedRooms.filter((room) => room.kind === "channel").length,
     topic: allOpenTopics.length,
     settled: allSettledTopics.length,
+    solved: sortedRooms.filter((room) => ui.solvedRoomIds.includes(room.id)).length,
   };
 
   const renderGroupIcon = (key: ScopeTab) => {
@@ -667,6 +738,8 @@ export function MessengerList(props: {
         return <MessageCircleIcon className="mx-v2-group-ico" />;
       case "settled":
         return <ArchiveIcon className="mx-v2-group-ico" />;
+      case "solved":
+        return <CheckCircle2Icon className="mx-v2-group-ico" />;
     }
   };
 
@@ -1021,11 +1094,17 @@ export function MessengerList(props: {
           {effectiveScope === "all" && (
             <>
               {allMessageRows.map((row) =>
-                row.kind === "room" ? renderRoomRow(row.room) : renderTopicRow(row.topic),
+                row.kind === "room"
+                  ? renderRoomRow(row.room, { allowSolve: true })
+                  : renderTopicRow(row.topic),
               )}
               {allMessageRows.length === 0 && (
                 <div className="mx-v2-empty-hint">
-                  {needle !== "" ? "没有匹配的对话" : "暂无消息"}
+                  {needle !== ""
+                    ? "没有匹配的对话"
+                    : sortedRooms.length > 0
+                      ? "当前活跃对话已全部收起"
+                      : "暂无消息"}
                 </div>
               )}
               {freshAssistants.length > 0 && needle === "" && (
@@ -1040,7 +1119,9 @@ export function MessengerList(props: {
           {effectiveScope === "unread" && (
             <>
               {unreadMessageRows.map((row) =>
-                row.kind === "room" ? renderRoomRow(row.room) : renderTopicRow(row.topic),
+                row.kind === "room"
+                  ? renderRoomRow(row.room, { allowSolve: true })
+                  : renderTopicRow(row.topic),
               )}
               {unreadMessageRows.length === 0 && (
                 <div className="mx-v2-empty-hint">暂无未读会话</div>
@@ -1051,7 +1132,9 @@ export function MessengerList(props: {
           {effectiveScope === "waiting" && (
             <>
               {flaggedMessageRows.map((row) =>
-                row.kind === "room" ? renderRoomRow(row.room) : renderTopicRow(row.topic),
+                row.kind === "room"
+                  ? renderRoomRow(row.room, { allowSolve: true })
+                  : renderTopicRow(row.topic),
               )}
               {flaggedMessageRows.length === 0 && (
                 <div className="mx-v2-empty-hint">暂无标记会话</div>
@@ -1061,7 +1144,7 @@ export function MessengerList(props: {
 
           {effectiveScope === "mention" && (
             <>
-              {mentionRooms.map(renderRoomRow)}
+              {mentionRooms.map((room) => renderRoomRow(room, { allowSolve: true }))}
               {mentionRooms.length === 0 && (
                 <div className="mx-v2-empty-hint">暂无 @我 的未读会话</div>
               )}
@@ -1070,7 +1153,7 @@ export function MessengerList(props: {
 
           {effectiveScope === "dm" && (
             <>
-              {dmRooms.map(renderRoomRow)}
+              {dmRooms.map((room) => renderRoomRow(room, { allowSolve: false }))}
               {dmFresh.map(renderFreshAssistantRow)}
               {dmRooms.length === 0 && dmFresh.length === 0 && (
                 <div className="mx-v2-empty-hint">没有匹配的助手</div>
@@ -1080,7 +1163,7 @@ export function MessengerList(props: {
 
           {effectiveScope === "channel" && (
             <>
-              {channelRooms.map(renderRoomRow)}
+              {channelRooms.map((room) => renderRoomRow(room, { allowSolve: false }))}
               {channelRooms.length === 0 && <div className="mx-v2-empty-hint">没有匹配的频道</div>}
             </>
           )}
@@ -1098,6 +1181,13 @@ export function MessengerList(props: {
               {settledTopics.length === 0 && <div className="mx-v2-empty-hint">暂无已收尾话题</div>}
             </>
           )}
+
+          {effectiveScope === "solved" && (
+            <>
+              {solvedRooms.map((room) => renderRoomRow(room, { allowSolve: false }))}
+              {solvedRooms.length === 0 && <div className="mx-v2-empty-hint">暂无已完成会话</div>}
+            </>
+          )}
         </div>
       </div>
 
@@ -1113,6 +1203,7 @@ export function MessengerList(props: {
               ? (() => {
                   const r = contextMenu.room;
                   const isPinned = ui.pinnedRoomIds.includes(r.id);
+                  const isSolved = ui.solvedRoomIds.includes(r.id);
                   const isFlagged = ui.flaggedRoomIds.includes(r.id);
                   const isMuted = ui.mutedRoomIds.includes(r.id);
                   const isUnread = r.unread > 0 || ui.markedUnreadRoomIds.includes(r.id);
@@ -1145,6 +1236,22 @@ export function MessengerList(props: {
                           className={isFlagged ? "size-3.5 mx-v2-ctx-flagged-ico" : "size-3.5"}
                         />
                         <span>{isFlagged ? "取消标记" : "标记"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="mx-v2-ctx-item"
+                        onClick={() => {
+                          if (isSolved) unsolveRoom(r.id);
+                          else solveRoom(r.id);
+                          setContextMenu(null);
+                        }}
+                      >
+                        {isSolved ? (
+                          <RotateCcwIcon className="size-3.5" />
+                        ) : (
+                          <CheckIcon className="size-3.5" />
+                        )}
+                        <span>{isSolved ? "重新打开" : "完成并收起"}</span>
                       </button>
                       <button
                         type="button"

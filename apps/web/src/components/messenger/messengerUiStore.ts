@@ -10,7 +10,8 @@ export type BotSidebarTabKey =
   | "dm"
   | "channel"
   | "topic"
-  | "settled";
+  | "settled"
+  | "solved";
 
 export type ModeSlideDirection = "to-bot" | "to-sessions";
 
@@ -73,6 +74,7 @@ const DEFAULT_VISIBLE_TABS: Record<BotSidebarTabKey, boolean> = {
   channel: true,
   topic: true,
   settled: true,
+  solved: true,
 };
 
 function defaultPersisted(): MessengerUiPersisted {
@@ -168,6 +170,10 @@ function readPersisted(): MessengerUiPersisted {
           typeof parsed.visibleTabs?.settled === "boolean"
             ? parsed.visibleTabs.settled
             : DEFAULT_VISIBLE_TABS.settled,
+        solved:
+          typeof parsed.visibleTabs?.solved === "boolean"
+            ? parsed.visibleTabs.solved
+            : DEFAULT_VISIBLE_TABS.solved,
       },
       pinnedMessageSeqs:
         parsed.pinnedMessageSeqs && typeof parsed.pinnedMessageSeqs === "object"

@@ -11,6 +11,7 @@ import type {
   BotTask,
   BotWorkStep,
 } from "@t3tools/contracts";
+import { BOT_REF_KEYWORDS, botRefKey, botRefTitle } from "@t3tools/shared/botMentions";
 
 import { defaultChannelInk } from "./botLook";
 
@@ -51,7 +52,6 @@ export interface SpaceRoomItem {
   readonly unread: number;
   readonly unreadMentions: number;
   readonly activeTaskCount: number;
-  readonly autoFollowUp: boolean;
   readonly memberCount: number;
 }
 
@@ -136,6 +136,9 @@ function parseTimeMs(iso: string | undefined): number {
 }
 
 function formatWorkStep(step: BotWorkStep): string {
+  if (step.k === "subagent") {
+    return step.target ? `子代理 ${step.target}` : "子代理";
+  }
   return step.target ? `${step.k} ${step.target}` : step.k;
 }
 
@@ -377,7 +380,6 @@ export function deriveSpaceRooms(snapshot: BotSnapshot, query = ""): SpaceRoomSh
       unread,
       unreadMentions,
       activeTaskCount: runningTasks.length + waitingTasks.length,
-      autoFollowUp: channel.autoFollowUp !== false,
       memberCount: kind === "dm" ? 1 : (channel.memberIds?.length ?? snapshot.assistants.length),
     };
 
@@ -635,6 +637,80 @@ export function deriveSpaceMessages(
         topicRefs,
       };
     });
+}
+
+export interface SpaceMentionTopic {
+  readonly id: string;
+  readonly recordSeq: number;
+  readonly title: string;
+  readonly note: string;
+  readonly insert: string;
+}
+
+const MOBILE_TASK_STATUS_LABEL: Record<BotTask["status"], string> = {
+  queued: "Queued",
+  waiting_dependency: "Waiting",
+  running: "Running",
+  waiting: "Waiting",
+  done: "Done",
+  failed: "Failed",
+  stopped: "Stopped",
+};
+
+/**
+ * Recent task topics in the given channel, newest first, deduplicated by title (preferring the
+ * newest open task to match server-side `taskOfReference`).
+ */
+export function deriveSpaceMentionTopics(
+  snapshot: BotSnapshot,
+  channelId: string,
+): ReadonlyArray<SpaceMentionTopic> {
+  const sorted = snapshot.tasks
+    .filter((task) => task.channelId === channelId && botRefTitle(task.title) !== "")
+    .sort((left, right) => {
+      const rightAt = parseTimeMs(right.endedAt ?? right.createdAt);
+      const leftAt = parseTimeMs(left.endedAt ?? left.createdAt);
+      if (rightAt !== leftAt) return rightAt - leftAt;
+      return right.recordSeq - left.recordSeq;
+    });
+
+  const pickedByKey = new Map<string, BotTask>();
+  for (const task of sorted) {
+    const key = botRefKey(task.title);
+    const existing = pickedByKey.get(key);
+    if (existing === undefined || (existing.archived === true && task.archived !== true)) {
+      pickedByKey.set(key, task);
+    }
+  }
+
+  return [...pickedByKey.values()]
+    .sort((left, right) => {
+      const rightAt = parseTimeMs(right.endedAt ?? right.createdAt);
+      const leftAt = parseTimeMs(left.endedAt ?? left.createdAt);
+      if (rightAt !== leftAt) return rightAt - leftAt;
+      return right.recordSeq - left.recordSeq;
+    })
+    .map((task) => {
+      const title = botRefTitle(task.title);
+      const state = task.archived === true ? "Archived" : MOBILE_TASK_STATUS_LABEL[task.status];
+      return {
+        id: task.id,
+        recordSeq: task.recordSeq,
+        title,
+        note: `#${task.recordSeq} · ${state}`,
+        insert: `@${BOT_REF_KEYWORDS.topic}[${title}]`,
+      };
+    });
+}
+
+/** Trailing `@query` at the end of a mobile composer draft, if any. */
+export function spaceMentionQueryAtEnd(
+  text: string,
+): { readonly from: number; readonly query: string } | null {
+  const match = /(^|[^\w@＠])[@＠]([^\s@＠[\]]*)$/.exec(text);
+  if (match === null) return null;
+  const query = match[2] ?? "";
+  return { from: text.length - query.length - 1, query };
 }
 
 export function latestChannelSeq(snapshot: BotSnapshot, channelId: string): number {

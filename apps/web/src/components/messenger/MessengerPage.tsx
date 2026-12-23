@@ -912,6 +912,139 @@ export function MessengerPage(props: {
           if (err !== null) flash(err);
         });
     },
+    setSessionSync(enabled) {
+      if (isMock) {
+        updateMockSpace((current) => ({
+          ...current,
+          syncSessionMessages: enabled,
+        }));
+        return;
+      }
+      void botSpace.command({ type: "setSessionSync", enabled }).then((err) => {
+        if (err !== null) flash(err);
+      });
+    },
+    async forwardMessages(input) {
+      const clientRef = `fwd-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      if (isMock) {
+        const sourceRoom = space.rooms.find((room) => room.id === input.sourceChannelId);
+        const seqSet = new Set(input.messageSeqs);
+        const picked = space.messages
+          .filter(
+            (message) =>
+              message.roomId === input.sourceChannelId &&
+              seqSet.has(message.seq) &&
+              (input.sourceThread === undefined
+                ? message.thread === undefined
+                : message.seq === input.sourceThread || message.thread === input.sourceThread),
+          )
+          .sort((a, b) => a.seq - b.seq);
+        if (picked.length === 0) return "选中的消息已经不在了。";
+        const bundleTitle =
+          input.title?.trim() || `来自「${sourceRoom?.title ?? input.sourceChannelId}」的聊天记录`;
+        const bundle = {
+          title: bundleTitle,
+          sourceChannelId: input.sourceChannelId,
+          ...(input.sourceThread === undefined ? {} : { sourceThread: input.sourceThread }),
+          items: picked.map((message) => ({
+            seq: message.seq,
+            by: message.by === ME ? "user" : message.by,
+            ...(message.via === undefined ? {} : { via: message.via }),
+            text: message.text,
+            createdAt: new Date(message.at).toISOString(),
+          })),
+        };
+        let targetRoomId =
+          input.mode === "new_topic"
+            ? input.sourceChannelId
+            : input.mode === "channel"
+              ? (input.targetChannelId ?? input.sourceChannelId)
+              : `c-${Date.now().toString(36)}`;
+        let createdSeq = 1;
+        updateMockSpace((current) => {
+          const nextRooms =
+            input.mode === "temp_channel"
+              ? [
+                  {
+                    id: targetRoomId,
+                    kind: "channel" as const,
+                    title: input.title?.trim() || "临时讨论",
+                    members: [
+                      ME,
+                      ...(input.memberIds && input.memberIds.length > 0
+                        ? input.memberIds
+                        : current.assistants.map((assistant) => assistant.id)),
+                    ],
+                    temporary: true,
+                    lastAt: Date.now(),
+                    unread: 0,
+                  },
+                  ...current.rooms,
+                ]
+              : current.rooms;
+          const maxSeq = current.messages
+            .filter((message) => message.roomId === targetRoomId)
+            .reduce((max, message) => Math.max(max, message.seq), 0);
+          createdSeq = maxSeq + 1;
+          return {
+            ...current,
+            rooms: nextRooms,
+            messages: [
+              ...current.messages,
+              {
+                seq: createdSeq,
+                roomId: targetRoomId,
+                by: ME,
+                at: Date.now(),
+                text: input.note?.trim() ?? "",
+                kind: "text",
+                forwardedBundle: bundle,
+              },
+            ],
+          };
+        });
+        if (input.mode === "new_topic") {
+          go({ channel: targetRoomId, thread: createdSeq }, { replace: false });
+          flash("已开新话题，直接 @ 任意助手即可接力");
+        } else {
+          go({ channel: targetRoomId }, { replace: false });
+          flash(input.mode === "temp_channel" ? "已创建临时群并转发" : "已合并转发");
+        }
+        return null;
+      }
+      const commandInput = {
+        type: "forwardMessages" as const,
+        mode: input.mode,
+        sourceChannelId: input.sourceChannelId,
+        ...(input.sourceThread === undefined ? {} : { sourceThread: input.sourceThread }),
+        messageSeqs: [...input.messageSeqs],
+        ...(input.targetChannelId === undefined ? {} : { targetChannelId: input.targetChannelId }),
+        ...(input.title === undefined ? {} : { title: input.title }),
+        ...(input.memberIds === undefined ? {} : { memberIds: [...input.memberIds] }),
+        ...(input.note === undefined ? {} : { note: input.note }),
+        clientRef,
+      };
+      const result =
+        botSpace.commandWithSnapshot !== undefined
+          ? await botSpace.commandWithSnapshot(commandInput)
+          : { snapshot: null, error: await botSpace.command(commandInput) };
+      if (result.error !== null) {
+        flash(result.error);
+        return result.error;
+      }
+      const created = result.snapshot?.messages.find((message) => message.clientRef === clientRef);
+      if (input.mode === "new_topic" && created !== undefined) {
+        go({ channel: created.channelId, thread: created.seq }, { replace: false });
+        flash("已开新话题，直接 @ 任意助手即可接力");
+      } else if (created !== undefined) {
+        go({ channel: created.channelId }, { replace: false });
+        flash(input.mode === "temp_channel" ? "已创建临时群并转发" : "已合并转发");
+      } else if (input.mode === "channel" && input.targetChannelId !== undefined) {
+        go({ channel: input.targetChannelId }, { replace: false });
+        flash("已合并转发");
+      }
+      return null;
+    },
     async send(roomId, text, thread, attachments, delivery, explicitReplyToSeq) {
       const targetReplySeq =
         thread !== undefined
@@ -1206,25 +1339,17 @@ export function MessengerPage(props: {
         patch.notice !== undefined &&
         patch.name === undefined &&
         patch.avatar === undefined &&
-        patch.autoReplyAssistantId === undefined &&
-        patch.autoFollowUp === undefined
+        patch.autoReplyAssistantId === undefined
           ? patch.notice === null || patch.notice.trim() === ""
             ? "已清空群公告"
             : "已保存群公告"
-          : patch.autoFollowUp !== undefined &&
+          : patch.autoReplyAssistantId !== undefined &&
               patch.name === undefined &&
-              patch.avatar === undefined &&
-              patch.autoReplyAssistantId === undefined
-            ? patch.autoFollowUp
-              ? "已开启任务自动推进"
-              : "已关闭任务自动推进"
-            : patch.autoReplyAssistantId !== undefined &&
-                patch.name === undefined &&
-                patch.avatar === undefined
-              ? patch.autoReplyAssistantId === null
-                ? "已关闭主动应答"
-                : "已更新主动应答助手"
-              : "已更新频道设置";
+              patch.avatar === undefined
+            ? patch.autoReplyAssistantId === null
+              ? "已关闭主动应答"
+              : "已更新主动应答助手"
+            : "已更新频道设置";
       if (isMock) {
         updateMockSpace((current) => ({
           ...current,
@@ -1233,7 +1358,6 @@ export function MessengerPage(props: {
             const {
               avatar: prevAvatar,
               autoReplyAssistantId: prevAutoReply,
-              autoFollowUp: prevAutoFollowUp,
               notice: prevNotice,
               noticeUpdatedAt: prevNoticeUpdatedAt,
               noticeUpdatedBy: prevNoticeUpdatedBy,
@@ -1251,8 +1375,6 @@ export function MessengerPage(props: {
                 : patch.autoReplyAssistantId === null
                   ? undefined
                   : patch.autoReplyAssistantId;
-            const resolvedAutoFollowUp =
-              patch.autoFollowUp === undefined ? prevAutoFollowUp : patch.autoFollowUp;
             const nextNoticeTrimmed =
               patch.notice === undefined
                 ? undefined
@@ -1284,7 +1406,6 @@ export function MessengerPage(props: {
               ...(resolvedAutoReply !== undefined
                 ? { autoReplyAssistantId: resolvedAutoReply }
                 : {}),
-              ...(resolvedAutoFollowUp === false ? { autoFollowUp: false } : {}),
               ...(resolvedNotice !== undefined ? { notice: resolvedNotice } : {}),
               ...(resolvedNoticeUpdatedAt !== undefined
                 ? { noticeUpdatedAt: resolvedNoticeUpdatedAt }
@@ -1307,7 +1428,6 @@ export function MessengerPage(props: {
           ...(patch.autoReplyAssistantId !== undefined
             ? { autoReplyAssistantId: patch.autoReplyAssistantId }
             : {}),
-          ...(patch.autoFollowUp !== undefined ? { autoFollowUp: patch.autoFollowUp } : {}),
           ...(patch.notice !== undefined ? { notice: patch.notice } : {}),
         })
         .then((err) => {
@@ -1618,6 +1738,11 @@ export function MessengerPage(props: {
                   title={sessionTarget?.kind === "thread" ? sessionTarget.title : undefined}
                   subtitle={sessionTarget?.kind === "thread" ? sessionTarget.subtitle : undefined}
                   canBack={hasThread && !topicSessionSplit}
+                  syncEnabled={space.syncSessionMessages !== false}
+                  onToggleSync={(enabled) => {
+                    actions.setSessionSync?.(enabled);
+                    flash(enabled ? "已开启会话消息同步" : "已关闭会话消息同步");
+                  }}
                   onBack={() => setSessionTarget(null)}
                   onPopOut={() => {
                     setLastBotReturn({

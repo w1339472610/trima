@@ -2302,3 +2302,102 @@ it("omits the redundant user name in meta header for own messages while keeping 
   expect(assistantEl.querySelector(".mx-meta .mx-name")?.textContent).toBe("主管");
   expect(assistantEl.querySelector(".mx-meta .mx-time")).not.toBeNull();
 });
+
+it("renders active subagent live status and folded subagent process in assistant bubbles", async () => {
+  const liveMsg: MxMessage = {
+    seq: 50,
+    roomId: "dm-lead",
+    by: "lead",
+    at: 10_000,
+    startedAt: 10_000,
+    text: "",
+    kind: "answer",
+    state: "working",
+    statusText: "子代理「代码审查」：正在检查 liveProgress.ts",
+    trail: [{ k: "subagent", target: "代码审查", driver: "codex", providerInstanceId: "codex" }],
+    process: [
+      {
+        kind: "step",
+        step: { k: "subagent", target: "代码审查", driver: "codex", providerInstanceId: "codex" },
+        active: true,
+      },
+    ],
+  };
+  const doneMsg: MxMessage = {
+    seq: 51,
+    roomId: "dm-lead",
+    by: "lead",
+    at: 20_000,
+    text: "子代理已完成审查，未发现问题。",
+    kind: "answer",
+    state: "done",
+    tookMs: 12_000,
+    trail: [
+      { k: "subagent", target: "代码审查", driver: "claudeAgent", providerInstanceId: "claude" },
+    ],
+    process: [
+      {
+        kind: "step",
+        step: {
+          k: "subagent",
+          target: "代码审查",
+          driver: "claudeAgent",
+          providerInstanceId: "claude",
+        },
+      },
+      { kind: "message", text: "已启动代码审查子代理，请稍候。" },
+    ],
+  };
+
+  await using screen = await render(
+    <div className="mx-root">
+      <style>{appStyles}</style>
+      <div className="mx-scroll-inner">
+        <MessageItem
+          space={{ ...space, messages: [liveMsg, doneMsg] }}
+          message={liveMsg}
+          now={15_000}
+          userName="你"
+          actions={makeActions()}
+          onOpenThread={vi.fn()}
+        />
+        <MessageItem
+          space={{ ...space, messages: [liveMsg, doneMsg] }}
+          message={doneMsg}
+          now={32_000}
+          userName="你"
+          actions={makeActions()}
+          onOpenThread={vi.fn()}
+        />
+      </div>
+    </div>,
+    { router: false },
+  );
+
+  const liveEl = screen.container.querySelector<HTMLElement>('[data-chat-msg="50"]')!;
+  expect(liveEl.querySelector(".mx-live-text")?.textContent).toBe(
+    "子代理「代码审查」：正在检查 liveProgress.ts",
+  );
+  const liveIcon = liveEl.querySelector(".mx-live-icon");
+  expect(liveIcon?.getAttribute("data-action")).toBe("subagent");
+  expect(liveIcon?.getAttribute("data-provider-driver")).toBe("codex");
+  expect(liveIcon?.querySelector("svg")).not.toBeNull();
+  await userEvent.click(liveEl.querySelector<HTMLButtonElement>(".mx-live-head")!);
+  expect(liveEl.querySelector(".mx-work-body")?.textContent).toContain("调用了子代理 代码审查");
+  expect(
+    liveEl.querySelector(".mx-work-body .mx-subagent-icon")?.getAttribute("data-provider-driver"),
+  ).toBe("codex");
+
+  const doneEl = screen.container.querySelector<HTMLElement>('[data-chat-msg="51"]')!;
+  expect(doneEl.textContent).toContain("子代理已完成审查，未发现问题。");
+  await userEvent.click(doneEl.querySelector<HTMLButtonElement>(".mx-work-head")!);
+  expect(doneEl.querySelector(".mx-work-body")?.textContent).toContain("调用了子代理 代码审查");
+  expect(
+    doneEl
+      .querySelector(".mx-work-body .mx-proc-subagent-icon")
+      ?.getAttribute("data-provider-driver"),
+  ).toBe("claudeAgent");
+  expect(doneEl.querySelector(".mx-work-body")?.textContent).toContain(
+    "已启动代码审查子代理，请稍候。",
+  );
+});

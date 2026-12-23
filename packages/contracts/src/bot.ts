@@ -176,8 +176,6 @@ export const BotAssistant = Schema.Struct({
   rules: Schema.optionalKey(Schema.Array(Schema.String)),
   /** What it may need to know before starting (开工前会问). */
   needs: Schema.optionalKey(Schema.String),
-  /** Optional allowlist of assistant ids this one may hand work to. */
-  allowCall: Schema.optionalKey(Schema.Array(BotAssistantId)),
   /** MCP server names explicitly hidden from this assistant's threads. */
   disabledMcpServers: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
   /** Optional max concurrent running tasks before queuing new ones. Omitted or 0 means unlimited parallel. */
@@ -271,8 +269,6 @@ export const BotChannel = Schema.Struct({
   memberIds: Schema.optionalKey(Schema.Array(BotParticipantId)),
   /** Optional assistant that replies automatically to unmentioned messages in this channel (off when omitted). */
   autoReplyAssistantId: Schema.optionalKey(BotAssistantId),
-  /** Whether completed tasks wake the supervisor and `@mentions` hand off in this channel (defaults to true). */
-  autoFollowUp: Schema.optionalKey(Schema.Boolean),
   /** Custom channel avatar; omitted uses the default (cluster for lobby, first-char tile otherwise). */
   avatar: Schema.optionalKey(BotChannelAvatar),
   /** Highest message `seq` the person has read in this channel. */
@@ -285,6 +281,8 @@ export const BotChannel = Schema.Struct({
   noticeUpdatedAt: Schema.optionalKey(IsoDateTime),
   /** Who last updated the channel notice (`"user"` or an assistant id). */
   noticeUpdatedBy: Schema.optionalKey(Schema.String),
+  /** Optional flag for temporary channels created via merge-forward. */
+  temporary: Schema.optionalKey(Schema.Boolean),
   createdAt: IsoDateTime,
 });
 export type BotChannel = typeof BotChannel.Type;
@@ -301,6 +299,7 @@ export const BotWorkStepKind = Schema.Literals([
   "commit",
   "git",
   "write",
+  "subagent",
   "tool",
 ]);
 export type BotWorkStepKind = typeof BotWorkStepKind.Type;
@@ -310,6 +309,8 @@ export const BotWorkStep = Schema.Struct({
   k: BotWorkStepKind,
   target: Schema.optionalKey(Schema.String),
   failed: Schema.optionalKey(Schema.Boolean),
+  driver: Schema.optionalKey(Schema.String),
+  providerInstanceId: Schema.optionalKey(Schema.String),
 });
 export type BotWorkStep = typeof BotWorkStep.Type;
 
@@ -489,6 +490,33 @@ export const BotTopicRef = Schema.Struct({
 });
 export type BotTopicRef = typeof BotTopicRef.Type;
 
+export const BotForwardedBundleItem = Schema.Struct({
+  seq: Schema.Number,
+  by: Schema.String,
+  via: Schema.optionalKey(Schema.String),
+  text: Schema.String,
+  createdAt: IsoDateTime,
+});
+export type BotForwardedBundleItem = typeof BotForwardedBundleItem.Type;
+
+export const BotForwardedBundle = Schema.Struct({
+  title: TrimmedNonEmptyString,
+  sourceChannelId: Schema.String,
+  sourceThread: Schema.optionalKey(Schema.Number),
+  items: Schema.Array(BotForwardedBundleItem),
+  /** True when the bundled items form a contiguous prefix of the source topic/room. */
+  contiguousPrefix: Schema.optionalKey(Schema.Boolean),
+  /** Assistant id eligible for silent native session fork when mentioned in the new topic. */
+  sourceAssistantId: Schema.optionalKey(BotParticipantId),
+  /** Source T3 thread id for silent native session fork. */
+  sourceThreadId: Schema.optionalKey(Schema.String),
+  /** Source T3 run id at the cutoff message for silent native session fork. */
+  sourceRunId: Schema.optionalKey(Schema.String),
+  /** Marked true once the new topic's session silently forked from `sourceThreadId`. */
+  forked: Schema.optionalKey(Schema.Boolean),
+});
+export type BotForwardedBundle = typeof BotForwardedBundle.Type;
+
 export const BotMessage = Schema.Struct({
   seq: Schema.Number,
   channelId: Schema.String,
@@ -505,6 +533,10 @@ export const BotMessage = Schema.Struct({
   htmlRenders: Schema.optionalKey(Schema.Array(BotHtmlRenderRef)),
   /** Previous or reused topics referenced by this reply, for quick topic-jump links below the bubble. */
   topicRefs: Schema.optionalKey(Schema.Array(BotTopicRef)),
+  /** Bundled chat history card created via multi-select "开新话题" or "合并转发". */
+  forwardedBundle: Schema.optionalKey(BotForwardedBundle),
+  /** Underlying T3 run id that produced this assistant message, enabling silent native session fork. */
+  sourceRunId: Schema.optionalKey(Schema.String),
   /** The message this one answers. */
   replyTo: Schema.optionalKey(Schema.Number),
   /** All request seqs answered together when multiple consecutive messages were batched in one turn. */
@@ -519,7 +551,11 @@ export const BotMessage = Schema.Struct({
   reacts: Schema.optionalKey(Schema.Array(BotReaction)),
   /** Several messages reached the assistant in one turn; the answer is on the first. */
   joinedInto: Schema.optionalKey(Schema.Number),
+  /** Set when this message was mirrored back from a native assistant session (`threadId`). */
+  fromSession: Schema.optionalKey(Schema.String),
   clientRef: Schema.optionalKey(Schema.String),
+  /** Optional flag for temporary channels created via merge-forward. */
+  temporary: Schema.optionalKey(Schema.Boolean),
   createdAt: IsoDateTime,
 });
 export type BotMessage = typeof BotMessage.Type;
@@ -815,6 +851,8 @@ export const BotSnapshot = Schema.Struct({
   topicSubscriptions: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
   /** Explicit per-topic archived flags keyed by `${channelId}:${rootSeq}`. */
   archivedTopics: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
+  /** Whether direct turns in a topic/DM assistant session mirror back into the topic or DM (defaults to true). */
+  syncSessionMessages: Schema.optionalKey(Schema.Boolean),
   /** Read-only assistants discovered from linked peer environments. */
   remoteAssistants: Schema.optionalKey(Schema.Array(BotRemoteAssistant)),
   /** Linked peer environments last probed for remote bots (including unreachable ones). */
@@ -902,7 +940,6 @@ export const BotCommand = Schema.Union([
     memberIds: Schema.optionalKey(Schema.Array(BotParticipantId)),
     avatar: Schema.optionalKey(Schema.NullOr(BotChannelAvatar)),
     autoReplyAssistantId: Schema.optionalKey(Schema.NullOr(BotAssistantId)),
-    autoFollowUp: Schema.optionalKey(Schema.Boolean),
     notice: Schema.optionalKey(Schema.NullOr(Schema.String)),
   }),
   Schema.Struct({
@@ -1072,6 +1109,27 @@ export const BotCommand = Schema.Union([
     channelId: Schema.String,
     thread: Schema.Number,
     archived: Schema.Boolean,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("setSessionSync"),
+    enabled: Schema.Boolean,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("forwardMessages"),
+    mode: Schema.Literals(["new_topic", "channel", "temp_channel"]),
+    sourceChannelId: Schema.String,
+    sourceThread: Schema.optionalKey(Schema.Number),
+    messageSeqs: Schema.Array(Schema.Number),
+    /** Target channel/DM id when `mode === "channel"`. */
+    targetChannelId: Schema.optionalKey(Schema.String),
+    /** Optional title for `mode === "new_topic"` or `mode === "temp_channel"`. */
+    title: Schema.optionalKey(Schema.String),
+    /** Assistant member ids when `mode === "temp_channel"`. */
+    memberIds: Schema.optionalKey(Schema.Array(BotParticipantId)),
+    /** Optional accompanying message posted alongside the forwarded bundle card. */
+    note: Schema.optionalKey(Schema.String),
+    /** Client-generated ref so the UI can jump directly into the newly created topic or channel. */
+    clientRef: Schema.optionalKey(Schema.String),
   }),
 ]);
 export type BotCommand = typeof BotCommand.Type;
