@@ -543,6 +543,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("hide fold running monitoring threads inbox sidebar shelf")],
   },
   {
+    id: "hide-assistant-threads",
+    title: msg("Hide assistant threads"),
+    to: "/settings/general",
+    searchTerms: [msg("assistant bot tasks routines workspaces folders filter sidebar show hide")],
+  },
+  {
     id: "boring-sidebar",
     title: msg("Boring sidebar (group by project)"),
     to: "/settings/labs",

@@ -48,6 +48,11 @@ function SpaceMessageRow(props: {
   readonly item: SpaceMessageItem;
   readonly environmentId: EnvironmentId;
   readonly onAnswerChoice: (seq: number, answer: string) => void;
+  readonly onResolveAssistantProposal: (
+    seq: number,
+    action: "confirm" | "cancel" | "reopen",
+  ) => void;
+  readonly onOpenAssistant: (assistantId: string) => void;
   readonly onStopTurn: (seq: number) => void;
   readonly onOpenThread: (threadId: string) => void;
   readonly onLongPress: (item: SpaceMessageItem) => void;
@@ -247,6 +252,85 @@ function SpaceMessageRow(props: {
         </View>
       ) : null}
 
+      {item.assistantProposal ? (
+        item.assistantProposal.state === "cancelled" ? (
+          <View className="flex-row items-center gap-2 pt-0.5">
+            <Text className="text-[12.5px] text-foreground-tertiary">
+              {gt`Cancelled, no assistant was added.`}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => props.onResolveAssistantProposal(item.seq, "reopen")}
+              className="active:opacity-70"
+            >
+              <Text className="text-[12.5px] font-t3-medium text-primary">{gt`Review again`}</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <View className="gap-2 pt-1">
+            {item.assistantProposal.assistants.map((assistant) => {
+              const confirmed = item.assistantProposal?.state === "confirmed";
+              return (
+                <Pressable
+                  key={assistant.id}
+                  disabled={!confirmed}
+                  accessibilityRole={confirmed ? "button" : undefined}
+                  onPress={confirmed ? () => props.onOpenAssistant(assistant.id) : undefined}
+                  className="flex-row items-start gap-2.5 rounded-xl px-1 py-1 active:opacity-75"
+                >
+                  <BotFaceIcon
+                    seed={assistant.id}
+                    shape={assistant.avatarShape ?? null}
+                    eyes={confirmed ? "happy" : (assistant.avatarEyes ?? null)}
+                    color={assistant.avatarInk ?? null}
+                    size={34}
+                  />
+                  <View className="min-w-0 flex-1">
+                    <View className="flex-row items-center gap-2">
+                      <Text className="text-[14px] font-t3-semibold text-foreground">
+                        {assistant.name}
+                      </Text>
+                      {confirmed ? (
+                        <Text className="text-[12px] font-t3-medium text-primary">
+                          {gt`Chat →`}
+                        </Text>
+                      ) : null}
+                    </View>
+                    {assistant.job || assistant.tagline ? (
+                      <Text className="text-[12.5px] leading-[18px] text-foreground-secondary">
+                        {assistant.job || assistant.tagline}
+                      </Text>
+                    ) : null}
+                  </View>
+                </Pressable>
+              );
+            })}
+            {item.assistantProposal.state === "pending" ? (
+              <View className="flex-row items-center gap-2 pt-0.5">
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => props.onResolveAssistantProposal(item.seq, "confirm")}
+                  className="rounded-full bg-primary px-3.5 py-2 active:opacity-75"
+                >
+                  <Text className="text-[13px] font-t3-semibold text-primary-foreground">
+                    {item.assistantProposal.assistants.length > 1
+                      ? gt`Add ${{ count: item.assistantProposal.assistants.length }} assistants`
+                      : gt`Confirm & add`}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => props.onResolveAssistantProposal(item.seq, "cancel")}
+                  className="rounded-full border border-border bg-grouped-card px-3.5 py-2 active:opacity-75"
+                >
+                  <Text className="text-[13px] font-t3-medium text-foreground">{gt`Cancel`}</Text>
+                </Pressable>
+              </View>
+            ) : null}
+          </View>
+        )
+      ) : null}
+
       {item.choice ? (
         item.choice.answer ? (
           <Text className="text-[12px] text-foreground-tertiary">
@@ -358,6 +442,35 @@ export function SpaceRoomRouteScreen({ route }: StaticScreenProps<SpaceRoomParam
     setActionError(null);
     const err = await space.command({ type: "answerCard", channelId, seq, answer });
     if (err !== null) setActionError(err);
+  };
+
+  const handleResolveAssistantProposal = async (
+    seq: number,
+    action: "confirm" | "cancel" | "reopen",
+  ) => {
+    setActionError(null);
+    const err = await space.command({
+      type: "resolveAssistantProposal",
+      channelId,
+      seq,
+      action,
+    });
+    if (err !== null) setActionError(err);
+  };
+
+  const handleOpenAssistant = async (assistantId: string) => {
+    setActionError(null);
+    const err = await space.command({ type: "openDm", assistantId });
+    if (err !== null) {
+      setActionError(err);
+      return;
+    }
+    navigation.dispatch(
+      StackActions.push("SpaceRoom", {
+        environmentId: String(environmentId),
+        channelId: `dm-${assistantId}`,
+      }),
+    );
   };
 
   const handleStopTurn = async (seq: number) => {
@@ -540,6 +653,10 @@ export function SpaceRoomRouteScreen({ route }: StaticScreenProps<SpaceRoomParam
                 item={item}
                 environmentId={environmentId}
                 onAnswerChoice={(seq, answer) => void handleAnswerChoice(seq, answer)}
+                onResolveAssistantProposal={(seq, action) =>
+                  void handleResolveAssistantProposal(seq, action)
+                }
+                onOpenAssistant={(assistantId) => void handleOpenAssistant(assistantId)}
                 onStopTurn={(seq) => void handleStopTurn(seq)}
                 onOpenThread={handleOpenThread}
                 onLongPress={handleMessageLongPress}

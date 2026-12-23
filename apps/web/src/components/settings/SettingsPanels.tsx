@@ -564,6 +564,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.sidebarWorkingShelfEnabled !== DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled
       ? [gt`Working section`]
       : []),
+    ...(settings.hideAssistantThreads !== DEFAULT_UNIFIED_SETTINGS.hideAssistantThreads
+      ? [gt`Hide assistant threads`]
+      : []),
     ...(settings.sidebarAutoSettleAfterDays !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays
       ? [gt`Auto-settle inactive threads`]
       : []),
@@ -764,6 +767,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
       sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
       sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
+      hideAssistantThreads: DEFAULT_UNIFIED_SETTINGS.hideAssistantThreads,
       sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
       sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
@@ -1001,6 +1005,7 @@ export function GeneralSettingsPanel() {
                 onClick={() =>
                   updateSettings({
                     sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
+                    hideAssistantThreads: DEFAULT_UNIFIED_SETTINGS.hideAssistantThreads,
                   })
                 }
               />
@@ -1013,6 +1018,36 @@ export function GeneralSettingsPanel() {
                 updateSettings({ sidebarWorkingShelfEnabled: Boolean(checked) })
               }
               aria-label={gt`Working section`}
+            />
+          }
+        />
+        <SettingsRow
+          {...setting("hide-assistant-threads")}
+          description={
+            <T>
+              Hide tasks, routines, and working folders created by assistants from the sidebar and
+              project pickers.
+            </T>
+          }
+          resetAction={
+            settings.hideAssistantThreads !== DEFAULT_UNIFIED_SETTINGS.hideAssistantThreads ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset hide assistant threads to default`}
+                onClick={() =>
+                  updateSettings({
+                    hideAssistantThreads: DEFAULT_UNIFIED_SETTINGS.hideAssistantThreads,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.hideAssistantThreads}
+              onCheckedChange={(checked) =>
+                updateSettings({ hideAssistantThreads: Boolean(checked) })
+              }
+              aria-label={gt`Hide assistant threads`}
             />
           }
         />

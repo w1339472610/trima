@@ -1,4 +1,10 @@
-import type { BotAssistant, BotTask, BotTaskMode } from "@t3tools/contracts";
+import {
+  DEFAULT_BRIEFING_AUTO_CLOSE_PROMPT,
+  DEFAULT_NEEDS_YOU_PROMPT,
+  type BotAssistant,
+  type BotTask,
+  type BotTaskMode,
+} from "@t3tools/contracts";
 
 export const MAX_FOLLOW_UP_DEPTH = 6;
 export const MAX_TOPIC_HANDOFFS = 3;
@@ -155,6 +161,9 @@ export function formatRequesterWakeText(input: {
   }>;
   readonly blockedDownstream?: ReadonlyArray<BlockedDownstreamSummary>;
   readonly nextDepth: number;
+  readonly autoCloseEnabled?: boolean;
+  readonly autoClosePrompt?: string;
+  readonly needsYouPrompt?: string;
 }): string {
   const lines: string[] = [
     input.settled.length === 1
@@ -200,11 +209,17 @@ export function formatRequesterWakeText(input: {
       `注意：本次自动接力已达到最大深度上限（${MAX_FOLLOW_UP_DEPTH} 轮），请不要继续自动派发新任务，直接向用户汇总当前进度与下一步建议。`,
     );
   } else {
+    const autoCloseEnabled = input.autoCloseEnabled === true;
+    const needsYouCriteria = input.needsYouPrompt?.trim() || DEFAULT_NEEDS_YOU_PROMPT;
+    const autoCloseCriteria = input.autoClosePrompt?.trim() || DEFAULT_BRIEFING_AUTO_CLOSE_PROMPT;
+    const settleGuidance = autoCloseEnabled
+      ? `- 如果所有协作步骤均已结束，请按以下空间规则分流，再向用户汇总 1 条简明结论：\n  · 「需要你」判定标准（符合时调用 \`chat_archive_task(tasks: [...], needsYou: true, reason: "简短原因")\`；审批、授权与失败报错始终属于此类）：${needsYouCriteria}\n  · 自动收尾标准（仅当不需要人工介入且符合以下标准时，调用 \`chat_archive_task(tasks: [...], archived: true)\` 收尾；否则保留在「已完成」列表待用户确认）：${autoCloseCriteria}`
+      : `- 如果所有协作步骤均已结束，请按以下「需要你」判定标准决定是否提醒用户处理（当前已关闭 Agent 自动收尾，不要调用 \`chat_archive_task(archived: true)\`，未标「需要你」的事项保留在「已完成」列表待用户手动收尾），再向用户汇总 1 条简明结论：\n  · 「需要你」判定标准（符合时调用 \`chat_archive_task(tasks: [...], needsYou: true, reason: "简短原因")\`；审批、授权与失败报错始终属于此类）：${needsYouCriteria}`;
     lines.push(
       "请根据以上结果决定下一步（各协作步骤进度已在主线流程卡内原地更新，无需机械复述单步原文）：",
       "- 如果工作流还有下一阶段：若继续由同一助手在当前话题推进（含失败后调整要求继续），必须调用 `chat_tell_task` 复用原任务会话；仅当需要换其他未在该话题建过会话的助手接力时，才调用 `chat_start_task` 继续推进，无需先发过渡寒暄；",
       "- 如果同频道还有其他关联任务在跑或等待前置、暂未到最终收口时机，请仅回复 `[silent]`；",
-      '- 如果所有协作步骤均已结束，请主动判断该事项是否需要用户参与：需要用户拍板/确认/补充时，调用 `chat_archive_task(tasks: [...], needsYou: true, reason: "简短原因")` 标为「需要你」并向用户汇报；若已闭环无需人工介入，调用 `chat_archive_task(tasks: [...], archived: true)` 直接收尾，再向用户汇总 1 条简明结论。',
+      settleGuidance,
     );
   }
   return lines.join("\n");

@@ -14,12 +14,12 @@ import {
   ListChecksIcon,
   MegaphoneIcon,
   MessageSquareIcon,
-  MessagesSquareIcon,
   PanelRightIcon,
   PinIcon,
   PinOffIcon,
   SearchIcon,
   SlidersHorizontalIcon,
+  SquareMenuIcon,
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
@@ -735,7 +735,7 @@ export function MessengerConversation(props: {
                       data-tip={focusPopoverVisible ? undefined : focusSummaryTip}
                       data-tip-pos="below"
                     >
-                      <MessagesSquareIcon className="size-4" />
+                      <SquareMenuIcon className="size-4" />
                     </Toggle>
                   );
                 return focusMode === "popover" ? (

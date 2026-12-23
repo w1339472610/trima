@@ -77,8 +77,8 @@ const ChatStartTaskTool = Tool.make("chat_start_task", {
     "Tasks run in parallel unless constrained by `dependsOn` or the assistant's concurrency cap.",
     'Infer `mode` from intent (not user-visible). Prefer `"handoff"` (transfers ownership directly without waking you); use `"collaborate"` when you need the result back to take further action (wakes you when done; default if omitted).',
     "Inside an existing task topic (dispatching supervisors only), `chat_start_task` does not create a new independent task or topic: it pulls another assistant who has not joined the topic yet into the current topic to collaborate in their own session and reply directly there.",
-    "In topic mode, do not pass `channel`, `topic`, `dependsOn`, `workspaceRoot`, `modelSelection`, or `environmentId`, do not re-dispatch to an assistant already in the topic (use `chat_tell_task` for the existing task doer or `@Name` for an already-joined collaborator), and stay within the per-topic handoff limit (max 3).",
-    "Non-dispatching assistants cannot call `chat_start_task` and should `@Name` teammates in their reply instead.",
+    "In topic mode, do not pass `channel`, `topic`, `dependsOn`, `workspaceRoot`, `modelSelection`, or `environmentId`, do not re-dispatch to an assistant already in the topic (use `chat_tell_task` for the existing task doer or `chat_mention` for an already-joined collaborator), and stay within the per-topic handoff limit (max 3).",
+    "Non-dispatching assistants cannot call `chat_start_task` and should call `chat_mention` instead.",
     '`dependsOn`: optional upstream task ids (`["t-12345678"]`) that must finish before starting (upstream results auto-injected; failure/stop cancels wait and wakes you).',
     "`title`: one line. `brief`: background, goal, and verification. `say`: task card message naming the assignee. `assistant`: target assistant id.",
     "`channel`: optional public channel id/name (`chat_channels`); DMs rejected.",
@@ -304,7 +304,7 @@ const ChatAssistantsTool = Tool.make("chat_assistants", {
 const ChatSaveAssistantTool = Tool.make("chat_save_assistant", {
   ...shared,
   description:
-    "Create or update an assistant. Existing assistant keeps its id; omit optional fields to clear them. `workspaceRoot`: leave empty for an auto folder. `modelSelection`: leave null for the project default. `allowCall`: empty means this assistant may hand work to anyone. `maxConcurrency`: omit or 0 for unlimited parallel tasks (default); set a positive integer only when the user asks to cap concurrency. Use `chat_assistants` first to check what exists.",
+    "Create or update an assistant. Updating an existing assistant (same id) applies immediately; creating a new assistant sends a flat confirmation list to the user (multiple calls in the same turn automatically merge into one list). Omit optional fields to clear them. `workspaceRoot`: leave empty for an auto folder. `modelSelection`: leave null for the project default. `allowCall`: empty means this assistant may hand work to anyone. `maxConcurrency`: omit or 0 for unlimited parallel tasks (default); set a positive integer only when the user asks to cap concurrency. Use `chat_assistants` first to check what exists.",
   parameters: Schema.Struct({
     id: Schema.String,
     name: Schema.String,
@@ -360,6 +360,21 @@ const ChatChannelsTool = Tool.make("chat_channels", {
 })
   .annotate(Tool.Title, "List channels")
   .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, insideSpace);
+
+const ChatMentionTool = Tool.make("chat_mention", {
+  ...shared,
+  description:
+    "Explicitly mention and wake another assistant in the current topic or public channel to hand off or continue collaboration. Plain `@Name` text in your reply does NOT wake other assistants; always call `chat_mention` when another assistant should respond. `assistant`: target assistant id or name (from `chat_assistants`; returns the available roster if not found or ambiguous). `text`: concise instructions or context for what the target assistant should do.",
+  parameters: Schema.Struct({
+    assistant: Schema.String,
+    text: Schema.String,
+  }),
+  success: Schema.String,
+})
+  .annotate(Tool.Title, "Mention an assistant")
+  .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, insideSpace);
 
@@ -466,6 +481,7 @@ export const ChatToolkit = Toolkit.make(
   ChatDeleteAssistantTool,
   ChatCreateChannelTool,
   ChatChannelsTool,
+  ChatMentionTool,
   ChatPostTool,
   ChatUpdateChannelNoticeTool,
   ChatRoutinesTool,

@@ -3,7 +3,6 @@ import { useComposerDraftStore } from "~/composerDraftStore";
 import { resolveEnvironmentMachineKind, type ScopedProjectRef } from "@t3tools/contracts";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
-import * as Schema from "effect/Schema";
 import { T, useGT, Var } from "gt-react";
 import { FolderPlusIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
@@ -16,7 +15,6 @@ import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useOrderWhileOpen } from "~/hooks/useOrderWhileOpen";
 import { moveDraftToProject } from "~/lib/moveDraftToProject";
 import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
-import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useScratchProject } from "~/hooks/useScratchProject";
 import { useClientSettings } from "~/hooks/useSettings";
 import { isTriagePrompt } from "@t3tools/shared/triagePrompt";
@@ -30,10 +28,6 @@ import {
   buildSidebarProjectPickerEntries,
   projectGroupsSpanEnvironments,
 } from "~/sidebarProjectGrouping";
-import {
-  parseSidebarBotWorkspacesFilter,
-  SIDEBAR_BOT_WORKSPACES_FILTER_STORAGE_KEY,
-} from "../sidebar/sidebarViewOptions";
 import { useProjects } from "~/state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { ProjectEnvironmentBadge } from "../ProjectEnvironmentBadge";
@@ -98,11 +92,7 @@ export function DraftHeroHeadline({
     environments.map((environment) => [environment.environmentId, environment.label] as const),
   );
   const projectGroups = useSortedProjectGroups(environmentLabelById);
-  const [storedBotWorkspacesFilter] = useLocalStorage(
-    SIDEBAR_BOT_WORKSPACES_FILTER_STORAGE_KEY,
-    "hide-bot",
-    Schema.String,
-  );
+  const hideAssistantThreads = useClientSettings((s) => s.hideAssistantThreads);
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
   const environmentMachineById = new Map(
     environments.map(
@@ -115,7 +105,7 @@ export function DraftHeroHeadline({
   );
   const projectPickerEntries = buildSidebarProjectPickerEntries({
     groups: pickableProjectGroups(projectGroups, {
-      includeBotWorkspaces: parseSidebarBotWorkspacesFilter(storedBotWorkspacesFilter) === "all",
+      includeBotWorkspaces: !hideAssistantThreads,
     }),
     preferredProjectRef: activeProjectRef,
   });

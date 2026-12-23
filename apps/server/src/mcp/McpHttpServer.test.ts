@@ -2836,6 +2836,12 @@ it.effect("McpToolExposure matches Chinese channel and dispatch queries to chat 
           inputSchema: { type: "object" },
         },
         {
+          name: "chat_mention",
+          description:
+            "Explicitly mention and wake another assistant in the current topic or channel.",
+          inputSchema: { type: "object" },
+        },
+        {
           name: "chat_start_task",
           description: "Hand work to another assistant in a separate topic and session.",
           inputSchema: { type: "object" },
@@ -2853,5 +2859,10 @@ it.effect("McpToolExposure matches Chinese channel and dispatch queries to chat 
       mode: "deferred-proxy",
     });
     expect(dispatchMatches.map((tool) => tool.name)).toContain("chat_start_task");
+
+    const mentionMatches = yield* exposure.search("sess-bot", "艾特助手协作接力", {
+      mode: "deferred-proxy",
+    });
+    expect(mentionMatches.map((tool) => tool.name)).toContain("chat_mention");
   }),
 );

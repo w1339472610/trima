@@ -1,14 +1,16 @@
-import type {
-  BotAssistantId,
-  BotChannel,
-  BotProactiveBriefingDays,
-  BotProactiveConfig,
-  BotProactiveInterruptedAction,
-  BotProactiveStallAction,
-  BotRoutine,
-  BotRoutineDelivery,
-  BotRoutineScheduleKind,
-  ServerProvider,
+import {
+  DEFAULT_BRIEFING_AUTO_CLOSE_PROMPT,
+  DEFAULT_NEEDS_YOU_PROMPT,
+  type BotAssistantId,
+  type BotChannel,
+  type BotProactiveBriefingDays,
+  type BotProactiveConfig,
+  type BotProactiveInterruptedAction,
+  type BotProactiveStallAction,
+  type BotRoutine,
+  type BotRoutineDelivery,
+  type BotRoutineScheduleKind,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import { PencilIcon, PlayIcon, PlusIcon, SaveIcon, TrashIcon } from "lucide-react";
 import { useState } from "react";
@@ -25,6 +27,7 @@ const DEFAULT_PROACTIVE_CONFIG: BotProactiveConfig = {
   briefingEnabled: true,
   briefingTime: "09:00",
   briefingDays: "weekdays",
+  briefingAutoClose: false,
   onInterrupted: "auto_resume",
   onStall: "notify",
   stallMinutes: 60,
@@ -75,6 +78,10 @@ export function ProactiveSubpage(props: {
   const cfg = props.botSpace.snapshot?.proactive ?? DEFAULT_PROACTIVE_CONFIG;
   const usable = props.providers.filter((p) => p.enabled && p.installed);
   const [sendingBriefing, setSendingBriefing] = useState(false);
+  const [promptDraft, setPromptDraft] = useState<string | null>(null);
+  const [savingPrompt, setSavingPrompt] = useState(false);
+  const [needsYouDraft, setNeedsYouDraft] = useState<string | null>(null);
+  const [savingNeedsYou, setSavingNeedsYou] = useState(false);
 
   const update = async (patch: Partial<BotProactiveConfig>) => {
     const next: BotProactiveConfig = { ...cfg, ...patch };
@@ -90,6 +97,86 @@ export function ProactiveSubpage(props: {
     else flash("已触发每日简报（结果将发至主管私信）");
   };
 
+  const autoCloseEnabled = cfg.briefingAutoClose === true;
+  const savedAutoClosePrompt =
+    cfg.briefingAutoClosePrompt?.trim() || DEFAULT_BRIEFING_AUTO_CLOSE_PROMPT;
+  const activeAutoClosePrompt = promptDraft ?? savedAutoClosePrompt;
+  const isPromptDirty = promptDraft !== null && promptDraft.trim() !== savedAutoClosePrompt;
+  const isCustomPrompt =
+    (cfg.briefingAutoClosePrompt?.trim() ?? "") !== "" &&
+    cfg.briefingAutoClosePrompt?.trim() !== DEFAULT_BRIEFING_AUTO_CLOSE_PROMPT;
+
+  const savedNeedsYouPrompt = cfg.needsYouPrompt?.trim() || DEFAULT_NEEDS_YOU_PROMPT;
+  const activeNeedsYouPrompt = needsYouDraft ?? savedNeedsYouPrompt;
+  const isNeedsYouDirty = needsYouDraft !== null && needsYouDraft.trim() !== savedNeedsYouPrompt;
+  const isCustomNeedsYou =
+    (cfg.needsYouPrompt?.trim() ?? "") !== "" &&
+    cfg.needsYouPrompt?.trim() !== DEFAULT_NEEDS_YOU_PROMPT;
+
+  const saveAutoClosePrompt = async () => {
+    if (promptDraft === null) return;
+    const trimmed = promptDraft.trim();
+    const { briefingAutoClosePrompt: _prev, ...rest } = cfg;
+    const next: BotProactiveConfig =
+      trimmed !== "" && trimmed !== DEFAULT_BRIEFING_AUTO_CLOSE_PROMPT
+        ? { ...rest, briefingAutoClosePrompt: trimmed }
+        : rest;
+    setSavingPrompt(true);
+    const err = await props.botSpace.command({ type: "saveProactive", config: next });
+    setSavingPrompt(false);
+    if (err !== null) {
+      flash(`保存失败：${err}`);
+      return;
+    }
+    setPromptDraft(null);
+    flash("已保存自动收尾提词");
+  };
+
+  const resetAutoClosePrompt = async () => {
+    const { briefingAutoClosePrompt: _prev, ...rest } = cfg;
+    setSavingPrompt(true);
+    const err = await props.botSpace.command({ type: "saveProactive", config: rest });
+    setSavingPrompt(false);
+    if (err !== null) {
+      flash(`恢复默认失败：${err}`);
+      return;
+    }
+    setPromptDraft(null);
+    flash("已恢复默认自动收尾提词");
+  };
+
+  const saveNeedsYouPrompt = async () => {
+    if (needsYouDraft === null) return;
+    const trimmed = needsYouDraft.trim();
+    const { needsYouPrompt: _prev, ...rest } = cfg;
+    const next: BotProactiveConfig =
+      trimmed !== "" && trimmed !== DEFAULT_NEEDS_YOU_PROMPT
+        ? { ...rest, needsYouPrompt: trimmed }
+        : rest;
+    setSavingNeedsYou(true);
+    const err = await props.botSpace.command({ type: "saveProactive", config: next });
+    setSavingNeedsYou(false);
+    if (err !== null) {
+      flash(`保存失败：${err}`);
+      return;
+    }
+    setNeedsYouDraft(null);
+    flash("已保存需要人工处理提词");
+  };
+
+  const resetNeedsYouPrompt = async () => {
+    const { needsYouPrompt: _prev, ...rest } = cfg;
+    setSavingNeedsYou(true);
+    const err = await props.botSpace.command({ type: "saveProactive", config: rest });
+    setSavingNeedsYou(false);
+    if (err !== null) {
+      flash(`恢复默认失败：${err}`);
+      return;
+    }
+    setNeedsYouDraft(null);
+    flash("已恢复默认需要人工处理提词");
+  };
+
   const bgSelection = cfg.backgroundModel;
   const bgProvider =
     bgSelection === null
@@ -101,6 +188,129 @@ export function ProactiveSubpage(props: {
   return (
     <div className="mx-pro-page">
       <div className="mx-botset-subtitle">主动提醒与任务接管</div>
+
+      <section className="mx-pro-section">
+        <div className="mx-pro-section-label">事项分流与收尾</div>
+        <div className="mx-pro-group">
+          <div className="mx-pro-item">
+            <div className="mx-botset-pro-row">
+              <div className="mx-botset-pro-info">
+                <div className="mx-botset-pro-title">Agent 自动收尾</div>
+                <div className="mx-botset-pro-desc">
+                  移交完成、协作结束与每日简报时，允许 Agent
+                  自动归档收尾；关闭后已完成事项留待你手动收尾
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-label="Agent 自动收尾"
+                aria-checked={autoCloseEnabled}
+                className="mx-botset-switch"
+                data-on={autoCloseEnabled}
+                onClick={() => void update({ briefingAutoClose: !autoCloseEnabled })}
+              />
+            </div>
+            {autoCloseEnabled && (
+              <div className="mx-pro-prompt-box">
+                <div className="mx-pro-prompt-head">
+                  <span className="mx-pro-subbar-label">自动收尾提词</span>
+                  <div className="mx-pro-prompt-actions">
+                    {(isCustomPrompt ||
+                      (promptDraft !== null &&
+                        promptDraft.trim() !== DEFAULT_BRIEFING_AUTO_CLOSE_PROMPT)) && (
+                      <button
+                        type="button"
+                        aria-label="恢复默认自动收尾提词"
+                        className="mx-botset-mini-btn"
+                        disabled={savingPrompt}
+                        onClick={() => void resetAutoClosePrompt()}
+                      >
+                        恢复默认
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      aria-label="保存自动收尾提词"
+                      className="mx-botset-mini-btn"
+                      data-on={isPromptDirty || undefined}
+                      disabled={!isPromptDirty || savingPrompt}
+                      onClick={() => void saveAutoClosePrompt()}
+                    >
+                      <SaveIcon style={{ width: 11, height: 11 }} />
+                      {savingPrompt ? "保存中…" : "保存"}
+                    </button>
+                  </div>
+                </div>
+                <textarea
+                  aria-label="自动收尾提词"
+                  className="mx-pro-prompt-textarea"
+                  rows={3}
+                  value={activeAutoClosePrompt}
+                  placeholder={DEFAULT_BRIEFING_AUTO_CLOSE_PROMPT}
+                  onChange={(event) => setPromptDraft(event.target.value)}
+                />
+                <div className="mx-pro-prompt-hint">
+                  审批、授权、失败报错与运行中任务始终不会自动收尾；留空保存可恢复默认提词
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="mx-pro-item">
+            <div className="mx-botset-pro-row">
+              <div className="mx-botset-pro-info">
+                <div className="mx-botset-pro-title">需要人工处理判定</div>
+                <div className="mx-botset-pro-desc">
+                  协作任务结束与每日简报时，Agent 据此判断是否标为「需要你 / 去处理」
+                </div>
+              </div>
+            </div>
+            <div className="mx-pro-prompt-box">
+              <div className="mx-pro-prompt-head">
+                <span className="mx-pro-subbar-label">需要人工处理提词</span>
+                <div className="mx-pro-prompt-actions">
+                  {(isCustomNeedsYou ||
+                    (needsYouDraft !== null &&
+                      needsYouDraft.trim() !== DEFAULT_NEEDS_YOU_PROMPT)) && (
+                    <button
+                      type="button"
+                      aria-label="恢复默认需要人工处理提词"
+                      className="mx-botset-mini-btn"
+                      disabled={savingNeedsYou}
+                      onClick={() => void resetNeedsYouPrompt()}
+                    >
+                      恢复默认
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    aria-label="保存需要人工处理提词"
+                    className="mx-botset-mini-btn"
+                    data-on={isNeedsYouDirty || undefined}
+                    disabled={!isNeedsYouDirty || savingNeedsYou}
+                    onClick={() => void saveNeedsYouPrompt()}
+                  >
+                    <SaveIcon style={{ width: 11, height: 11 }} />
+                    {savingNeedsYou ? "保存中…" : "保存"}
+                  </button>
+                </div>
+              </div>
+              <textarea
+                aria-label="需要人工处理提词"
+                className="mx-pro-prompt-textarea"
+                rows={3}
+                value={activeNeedsYouPrompt}
+                placeholder={DEFAULT_NEEDS_YOU_PROMPT}
+                onChange={(event) => setNeedsYouDraft(event.target.value)}
+              />
+              <div className="mx-pro-prompt-hint">
+                任务失败、等待审批或授权始终标为「需要你」；留空保存可恢复默认提词
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
 
       <div className="mx-pro-group">
         <div className="mx-pro-item">

@@ -507,7 +507,7 @@ export function NewTaskDraftScreen(props: {
       selectedProjectKey,
       projects,
       pickableProjectGroups(projectScopes, {
-        includeBotWorkspaces: saved?.hideBotWorkspaces !== false,
+        includeBotWorkspaces: saved?.hideAssistantThreads === false,
       }),
       {
         incomingShareId: props.incomingShareId,

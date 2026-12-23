@@ -10,11 +10,10 @@ import {
   dismissUndoToast,
   getMessengerUiState,
   setGroupRailOpen,
-  solveRoom,
+  toggleFlagRoom,
   toggleFlagTopic,
   toggleMuteTopic,
   togglePinRoom,
-  unsolveRoom,
 } from "./messengerUiStore";
 
 const assistant: MxAssistant = {
@@ -112,13 +111,14 @@ it("shows a live unsubscribed topic beside conversations in Messages", async () 
   expect(onOpenThread).toHaveBeenCalledExactlyOnceWith(room.id, 1);
 });
 
-it("keeps collapsing and pinning a room independent", async () => {
-  togglePinRoom(room.id);
-  using _unpin = {
+it("pins and flags rooms via context menu without room solve controls", async () => {
+  setGroupRailOpen(false);
+  using _cleanup = {
     [Symbol.dispose]: () => {
+      setGroupRailOpen(false);
       dismissUndoToast();
       if (getMessengerUiState().pinnedRoomIds.includes(room.id)) togglePinRoom(room.id);
-      unsolveRoom(room.id);
+      if (getMessengerUiState().flaggedRoomIds.includes(room.id)) toggleFlagRoom(room.id);
     },
   };
 
@@ -138,28 +138,24 @@ it("keeps collapsing and pinning a room independent", async () => {
     { router: false },
   );
 
-  await expect.element(screen.getByRole("button", { name: room.title })).toBeInTheDocument();
-  await expect.element(screen.getByRole("button", { name: "收尾会话" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "收尾会话" }).query()).toBeNull();
 
   const row = screen.container.querySelector(".mx-v2-row");
   expect(row).toBeInstanceOf(HTMLElement);
   row!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
-  await userEvent.click(page.getByRole("menu").getByRole("button", { name: "完成并收起" }));
-
-  await expect.element(screen.getByRole("button", { name: "完成并收起" })).not.toBeInTheDocument();
-  await expect.element(screen.getByRole("button", { name: room.title })).toBeInTheDocument();
+  const menu = page.getByRole("menu");
+  expect(menu.getByRole("button", { name: "完成并收起" }).query()).toBeNull();
+  await userEvent.click(menu.getByRole("button", { name: "置顶" }));
   expect(getMessengerUiState().pinnedRoomIds).toContain(room.id);
 
-  const tile = screen.container.querySelector(".mx-v2-pinned-tile");
-  expect(tile).toBeInstanceOf(HTMLElement);
-  tile!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
-  await userEvent.click(page.getByRole("menu").getByRole("button", { name: "重新打开" }));
-  await expect.element(screen.getByRole("button", { name: "收尾会话" })).toBeInTheDocument();
+  row!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  await userEvent.click(menu.getByRole("button", { name: "标记" }));
+  expect(getMessengerUiState().flaggedRoomIds).toContain(room.id);
+  expect(row!.hasAttribute("data-flagged")).toBe(true);
 
-  solveRoom(room.id);
-  togglePinRoom(room.id);
-  expect(getMessengerUiState().solvedRoomIds).toContain(room.id);
-  expect(getMessengerUiState().pinnedRoomIds).not.toContain(room.id);
+  await userEvent.click(screen.getByRole("button", { name: "展开分组" }));
+  await userEvent.click(screen.getByRole("tab", { name: /标记/ }));
+  await expect.element(screen.getByText(room.title)).toBeVisible();
 });
 
 it("creates a channel with the default assistant and picked assistants from the modal", async () => {
@@ -257,10 +253,15 @@ it("hides the filter group rail by default and reveals scope groups when expande
   await userEvent.click(expandBtn);
 
   expect(screen.getByRole("tab", { name: "收件箱" }).query()).toBeNull();
+  expect(screen.getByRole("tab", { name: /待处理/ }).query()).toBeNull();
+  expect(screen.getByRole("tab", { name: /已完成/ }).query()).toBeNull();
   await expect.element(screen.getByRole("tab", { name: "消息" })).toBeVisible();
   await expect.element(screen.getByRole("tab", { name: /未读/ })).toBeVisible();
+  await expect.element(screen.getByRole("tab", { name: /标记/ })).toBeVisible();
   await expect.element(screen.getByRole("tab", { name: /助手/ })).toBeVisible();
-  await expect.element(screen.getByRole("tab", { name: /已完成/ })).toBeVisible();
+  await expect.element(screen.getByRole("tab", { name: /频道/ })).toBeVisible();
+  await expect.element(screen.getByRole("tab", { name: /话题/ })).toBeVisible();
+  await expect.element(screen.getByRole("tab", { name: /已收尾/ })).toBeVisible();
 
   // Switch to 助手, collapse the rail, and verify the header reflects the active filter with a reset button.
   await userEvent.click(screen.getByRole("tab", { name: /助手/ }));
@@ -855,7 +856,7 @@ it("supports right-click context menu on topics for unread, flag, mute, and sett
   expect(topicRow!.hasAttribute("data-unread")).toBe(true);
   expect(topicRow!.querySelector(".mx-felt-unread")?.textContent).toBe("1");
 
-  // 2. Flag -> shows flag icon and appears in 待处理 tab.
+  // 2. Flag -> shows flag icon and appears in 标记 tab.
   topicRow!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
   await expect.element(menu.getByRole("button", { name: "标为已读" })).toBeVisible();
   await userEvent.click(menu.getByRole("button", { name: "标记" }));
@@ -870,12 +871,27 @@ it("supports right-click context menu on topics for unread, flag, mute, and sett
   expect(topicRow!.querySelector(".mx-v2-muted-ico")).not.toBeNull();
   expect(topicRow!.querySelector(".mx-felt-unread")?.textContent).toBe("");
 
-  // Verify topic shows up in 未读 and 待处理 tabs.
+  // Verify topic shows up in 未读 and 标记 tabs.
   await userEvent.click(screen.getByRole("button", { name: "展开分组" }));
   await userEvent.click(screen.getByRole("tab", { name: /未读/ }));
   await expect.element(screen.getByText("右键菜单测试话题")).toBeVisible();
-  await userEvent.click(screen.getByRole("tab", { name: /待处理/ }));
+  await userEvent.click(screen.getByRole("tab", { name: /标记/ }));
   await expect.element(screen.getByText("右键菜单测试话题")).toBeVisible();
+
+  // Flagging a settled topic keeps it visible in the 标记 tab.
+  const settledKey = `${room.id}:10`;
+  toggleFlagTopic(settledKey);
+  try {
+    await expect.element(screen.getByText("已收尾的右键话题")).toBeVisible();
+  } finally {
+    if (getMessengerUiState().flaggedTopicKeys.includes(settledKey)) toggleFlagTopic(settledKey);
+  }
+
+  // 话题 tab lists all un-settled topics and excludes settled topics.
+  await userEvent.click(screen.getByRole("tab", { name: /话题/ }));
+  await expect.element(screen.getByText("右键菜单测试话题")).toBeVisible();
+  await expect.element(screen.getByText("执行中的右键话题")).toBeVisible();
+  expect(screen.getByText("已收尾的右键话题").query()).toBeNull();
 
   // Switch back to 消息 and test 标为已收尾 (clears unread and calls onArchiveTopic).
   await userEvent.click(screen.getByRole("tab", { name: "消息" }));

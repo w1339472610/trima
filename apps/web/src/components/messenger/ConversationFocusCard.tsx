@@ -1074,6 +1074,25 @@ export function ConversationFocusCard(props: ConversationFocusCardProps) {
                                   {entry.title}
                                 </span>
                               </button>
+                              <span className="mx-fc-hover-acts">
+                                <SharedTooltipTrigger
+                                  side="top"
+                                  label="收尾"
+                                  render={
+                                    <button
+                                      type="button"
+                                      className="mx-fc-hover-btn mx-fc-hover-btn-icon"
+                                      aria-label="收尾"
+                                      onClick={(event) => {
+                                        event.stopPropagation();
+                                        archiveTopic(entry, true);
+                                      }}
+                                    >
+                                      <ArchiveIcon className="size-3" aria-hidden="true" />
+                                    </button>
+                                  }
+                                />
+                              </span>
                               <button
                                 type="button"
                                 className="mx-fc-action"

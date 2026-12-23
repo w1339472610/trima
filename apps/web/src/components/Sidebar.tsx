@@ -145,7 +145,7 @@ import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { registerSettleAndAdvance } from "../settleAndAdvance";
 import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
-import { useClientSettings } from "../hooks/useSettings";
+import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useNowMinute } from "../hooks/useNowMinute";
@@ -269,16 +269,7 @@ import { SidebarChromeFooter } from "./sidebar/SidebarChrome";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
-import { SidebarViewOptionsMenu } from "./sidebar/SidebarViewOptionsMenu";
-import {
-  filterSidebarBotThreads,
-  parseSidebarBotFilter,
-  SIDEBAR_BOT_FILTER_STORAGE_KEY,
-  type SidebarBotFilter,
-  parseSidebarBotWorkspacesFilter,
-  SIDEBAR_BOT_WORKSPACES_FILTER_STORAGE_KEY,
-  type SidebarBotWorkspacesFilter,
-} from "./sidebar/sidebarViewOptions";
+import { filterSidebarBotThreads } from "./sidebar/sidebarViewOptions";
 import { TooltipScrollDismissArea } from "./ui/tooltip";
 import {
   composerDraftHasUserContent,
@@ -831,7 +822,7 @@ function isOptimisticDropReleased(input: {
 }
 
 // Build maps in a hook so the compiler can prove they are frozen and cache them.
-function useSidebarLookups(botWorkspacesFilter: SidebarBotWorkspacesFilter) {
+function useSidebarLookups(hideAssistantThreads: boolean) {
   const gt = useGT();
   const projects = useProjects();
   const environments = useEnvironmentIdentities();
@@ -878,7 +869,7 @@ function useSidebarLookups(botWorkspacesFilter: SidebarBotWorkspacesFilter) {
     { value: ADD_PROJECT_SCOPE_ITEM_VALUE, label: gt`Add project` },
     { value: "all", label: gt`All projects` },
     ...pickableProjectGroups(projectGroups, {
-      includeBotWorkspaces: botWorkspacesFilter === "all",
+      includeBotWorkspaces: !hideAssistantThreads,
     }).map((project) => ({
       value: project.projectKey,
       label: project.displayName,
@@ -974,12 +965,7 @@ export default function Sidebar({
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const [storedBotWorkspacesFilter, setStoredBotWorkspacesFilter] = useLocalStorage(
-    SIDEBAR_BOT_WORKSPACES_FILTER_STORAGE_KEY,
-    "hide-bot",
-    Schema.String,
-  );
-  const botWorkspacesFilter = parseSidebarBotWorkspacesFilter(storedBotWorkspacesFilter);
+  const hideAssistantThreads = useClientSettings((s) => s.hideAssistantThreads);
   const {
     projects,
     serverConfigs,
@@ -991,7 +977,7 @@ export default function Sidebar({
     projectGroupByScopeKey,
     projectIconFallbacksByKey,
     projectScopeItems: lookupProjectScopeItems,
-  } = useSidebarLookups(botWorkspacesFilter);
+  } = useSidebarLookups(hideAssistantThreads);
   const delegatedUnderParent = useDelegatedUnderParent();
   const router = useRouter();
   const { isMobile, setOpenMobile } = useSidebarMobile();
@@ -1171,7 +1157,7 @@ export default function Sidebar({
   // loaded. The stored keys are left alone, so the scope returns with its project.
   // An archived project's scope reads as all projects, matching the menu.
   const scopeGroups = pickableProjectGroups(projectGroups, {
-    includeBotWorkspaces: botWorkspacesFilter === "all",
+    includeBotWorkspaces: !hideAssistantThreads,
   });
   const archivedProjectKeys = new Set(
     projectGroups.filter((project) => project.archived).map((project) => project.projectKey),
@@ -1195,16 +1181,6 @@ export default function Sidebar({
             ),
           ),
         );
-  const [storedBotFilter, setStoredBotFilter] = useLocalStorage(
-    SIDEBAR_BOT_FILTER_STORAGE_KEY,
-    "all",
-    Schema.String,
-  );
-  const botFilter = parseSidebarBotFilter(storedBotFilter);
-  const setBotFilter = (next: SidebarBotFilter) => {
-    restartThreadListView();
-    setStoredBotFilter(next);
-  };
   const threads = useQuietThreadShells();
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =
@@ -1215,7 +1191,7 @@ export default function Sidebar({
             ? asLaunchingThread(thread)
             : thread,
         );
-  const filteredListedThreads = filterSidebarBotThreads(listedThreads, botFilter);
+  const filteredListedThreads = filterSidebarBotThreads(listedThreads, hideAssistantThreads);
   const routeRowThreadKey =
     routeThreadRef === null
       ? null
@@ -1427,8 +1403,9 @@ export default function Sidebar({
   );
 
   // The settled shelf pages again from the start under another filter, as under another scope.
-  const threadListScopeKey =
-    botFilter === "all" ? projectScopeKey : `${projectScopeKey ?? ""}\0${botFilter}`;
+  const threadListScopeKey = !hideAssistantThreads
+    ? projectScopeKey
+    : `${projectScopeKey ?? ""}\0hide-bot`;
 
   const {
     workingShelfEnabled,
@@ -3519,14 +3496,6 @@ export default function Sidebar({
                   </ComboboxPopup>
                 </Combobox>
               }
-              viewOptions={
-                <SidebarViewOptionsMenu
-                  botFilter={botFilter}
-                  onBotFilterChange={setBotFilter}
-                  botWorkspacesFilter={botWorkspacesFilter}
-                  onBotWorkspacesFilterChange={setStoredBotWorkspacesFilter}
-                />
-              }
               onNewThread={handleNewThreadClick}
               newThreadDisabled={projects.length === 0}
               newThreadShortcutLabel={newThreadShortcutLabel}
@@ -3660,12 +3629,17 @@ export default function Sidebar({
                     <T>Add project</T>
                   </SidebarEmptyStateButton>
                 </>
-              ) : botFilter !== "all" ? (
+              ) : hideAssistantThreads && listedThreads.length > 0 ? (
                 <>
                   <span>
                     <T>No threads match the current filter</T>
                   </span>
-                  <SidebarEmptyStateButton onClick={() => setBotFilter("all")}>
+                  <SidebarEmptyStateButton
+                    onClick={() => {
+                      restartThreadListView();
+                      updateClientSettings({ hideAssistantThreads: false });
+                    }}
+                  >
                     <T>Show all threads</T>
                   </SidebarEmptyStateButton>
                 </>

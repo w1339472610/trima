@@ -666,4 +666,130 @@ describe("adaptBotSnapshot", () => {
     expect(space.rooms[0]?.unread).toBe(2);
     expect(space.rooms[0]?.unreadMentions).toBe(1);
   });
+
+  it("adapts discovered remote assistants, keeps default channel members local, and preserves remote task/binding environmentId", () => {
+    const remoteId = "remote:env-mac-studio:ops" as const;
+    const snapshot: BotSnapshot = {
+      seq: 5,
+      assistants: [
+        {
+          id: "lead",
+          name: "主管",
+          tagline: "协调与派活",
+          job: "主管",
+          canDispatch: true,
+          workspaceRoot: "",
+          modelSelection: null,
+          runtimeMode: "full-access",
+          builtin: true,
+        },
+      ],
+      remoteAssistants: [
+        {
+          id: remoteId,
+          remoteAssistantId: "ops",
+          environmentId: "env-mac-studio" as never,
+          environmentLabel: "Mac Studio",
+          status: "reachable",
+          name: "运维助手",
+          tagline: "负责远端部署",
+          canDispatch: false,
+          workspaceRoot: "/srv/app",
+          runtimeMode: "auto",
+        },
+      ],
+      remotePeers: [
+        {
+          environmentId: "env-mac-studio" as never,
+          label: "Mac Studio",
+          status: "reachable",
+          assistantCount: 1,
+        },
+      ],
+      channels: [
+        {
+          id: "general",
+          name: "大厅",
+          kind: "channel",
+          createdAt: "2026-12-07T01:00:00.000Z",
+        },
+        {
+          id: `dm-${remoteId}`,
+          name: "运维助手 · Mac Studio",
+          kind: "dm",
+          assistantId: remoteId,
+          createdAt: "2026-12-07T01:01:00.000Z",
+        },
+      ],
+      messages: [
+        {
+          seq: 1,
+          channelId: "general",
+          by: "lead",
+          text: "派给远端运维助手",
+          mentions: [remoteId],
+          card: {
+            kind: "task",
+            state: "working",
+            notes: [],
+            taskId: "t-remote-1",
+            title: "检查远端服务",
+          },
+          createdAt: "2026-12-07T01:02:00.000Z",
+        },
+      ],
+      tasks: [
+        {
+          id: "t-remote-1",
+          title: "检查远端服务",
+          brief: "检查 systemd 状态",
+          requesterId: "lead",
+          doerId: remoteId,
+          channelId: "general",
+          environmentId: "env-mac-studio",
+          requestSeq: 1,
+          recordSeq: 1,
+          threadId: "thread:remote-1",
+          projectId: "project:remote-1",
+          status: "running",
+          createdAt: "2026-12-07T01:02:00.000Z",
+        },
+      ],
+      inbox: [],
+      bindings: [
+        {
+          channelId: `dm-${remoteId}`,
+          assistantId: remoteId,
+          environmentId: "env-mac-studio" as never,
+          threadId: "thread:remote-dm-1",
+          projectId: "project:remote-1",
+        },
+      ],
+    };
+
+    const space = adaptBotSnapshot(snapshot, Date.parse("2026-12-07T01:05:00.000Z"));
+    const remoteAssistant = space.assistants.find((assistant) => assistant.id === remoteId);
+    expect(remoteAssistant).toMatchObject({
+      id: remoteId,
+      name: "运维助手",
+      canDispatch: false,
+      remote: {
+        environmentId: "env-mac-studio",
+        environmentLabel: "Mac Studio",
+        status: "reachable",
+        remoteAssistantId: "ops",
+      },
+    });
+    // Default public channels without explicit memberIds only include local assistants.
+    const general = space.rooms.find((room) => room.id === "general");
+    expect(general?.members).toEqual([ME, "lead"]);
+    // Remote DM includes the remote assistant.
+    const dm = space.rooms.find((room) => room.id === `dm-${remoteId}`);
+    expect(dm?.members).toEqual([ME, remoteId]);
+    // Task & binding keep their remote environmentId for linked-thread navigation.
+    const tasks = spaceTasks(space);
+    expect(tasks[0]?.task.environmentId).toBe("env-mac-studio");
+    expect(space.bindings?.[0]?.environmentId).toBe("env-mac-studio");
+    expect(space.remotePeers).toHaveLength(1);
+  });
 });

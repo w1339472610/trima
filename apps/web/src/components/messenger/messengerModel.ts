@@ -1,4 +1,6 @@
 import type {
+  BotAssistantProposal,
+  BotAssistantProposalOverride,
   BotAvatarEyes,
   BotAvatarShape,
   BotChannelAvatar,
@@ -8,10 +10,13 @@ import type {
   BotMessageDeliveryMode,
   BotModelSelection,
   BotProcessItem,
+  BotRemotePeer,
+  BotRemotePeerState,
   BotTaskMode,
   BotWorkStep,
   ChatAttachment,
   ChatImageAttachment,
+  EnvironmentId,
   ServerProvider,
 } from "@t3tools/contracts";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
@@ -48,6 +53,15 @@ export interface MxAssistant {
   avatarEyes?: BotAvatarEyes | undefined;
   avatarEmoji?: string | undefined;
   avatarImage?: string | undefined;
+  /** Present when this assistant was discovered from a linked remote environment. */
+  remote?:
+    | {
+        readonly environmentId: EnvironmentId;
+        readonly environmentLabel: string;
+        readonly status: BotRemotePeerState;
+        readonly remoteAssistantId: string;
+      }
+    | undefined;
 }
 
 export interface MxRoom {
@@ -127,6 +141,8 @@ export interface MxTask {
   recordSeq?: number;
   /** The underlying T3 thread id for opening the native thread view. */
   threadId?: string | null;
+  /** Target environment id when the task runs on a linked remote machine. */
+  environmentId?: string;
   /** Optional task-specific working directory overriding the assistant's default workspace. */
   workspaceRoot?: string;
   /** Optional task-specific model override; omitted when using the assistant or project default. */
@@ -264,6 +280,7 @@ export interface MxMessage {
   htmlRenders?: ReadonlyArray<HtmlRenderReference>;
   topicRefs?: ReadonlyArray<MxTopicRef>;
   choice?: MxChoice;
+  assistantProposal?: BotAssistantProposal;
   digest?: MxDigest;
   /** True when a newer main-flow `task-report` for the same task replaced this report. */
   superseded?: boolean;
@@ -277,6 +294,7 @@ export interface MxBinding {
   roomId: string;
   assistantId: string;
   thread?: number;
+  environmentId?: EnvironmentId;
   threadId: string;
 }
 
@@ -303,6 +321,8 @@ export interface MxSpace {
   topicSubscriptions?: Readonly<Record<string, boolean>>;
   /** Explicit per-topic archived flags keyed by `${roomId}:${rootSeq}`. */
   archivedTopics?: Readonly<Record<string, boolean>>;
+  /** Linked remote peer environments probed for remote bots. */
+  remotePeers?: ReadonlyArray<BotRemotePeer>;
   /** Milliseconds after the epoch the page treats as now, fixed when it loads. */
   now: number;
 }
@@ -318,6 +338,12 @@ export interface MxActions {
   replyTo(roomId: string, seq: number | null): void;
   toggleReaction(roomId: string, seq: number, word: string): void;
   answer(roomId: string, seq: number, label: string): void;
+  resolveAssistantProposal?: (
+    roomId: string,
+    seq: number,
+    action: "confirm" | "cancel" | "reopen",
+    assistants?: ReadonlyArray<BotAssistantProposalOverride>,
+  ) => Promise<string | null> | void;
   archiveTask(taskId: string, archived: boolean): void;
   setTaskAttention?: (taskId: string, needsYou: boolean, reason?: string) => void;
   snoozeTask?: (taskId: string, snoozedUntil: string | null, label?: string) => void;
@@ -467,7 +493,8 @@ function messageHasWaitingSignal(message: MxMessage | undefined): boolean {
   if (message === undefined) return false;
   return (
     message.waiting === true ||
-    (message.choice !== undefined && message.choice.answer === undefined)
+    (message.choice !== undefined && message.choice.answer === undefined) ||
+    message.assistantProposal?.state === "pending"
   );
 }
 
@@ -885,6 +912,11 @@ export function spaceMessageTopics(space: MxSpace): Array<MxSubscribedTopic> {
     }
     return topic.topicState.live;
   });
+}
+
+/** All topics across the space (both open and settled), newest first. */
+export function spaceAllTopics(space: MxSpace): Array<MxSubscribedTopic> {
+  return spaceTopicViews(space);
 }
 
 /** Topics that have been settled (all tasks archived and no live reply), newest first. */

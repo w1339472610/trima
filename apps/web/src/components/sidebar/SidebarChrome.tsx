@@ -41,6 +41,12 @@ import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPr
 import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { isSidebarUtilityPage, useIsBotMode, useNavigateToMainApp } from "./mainAppLocation";
+import {
+  useBotModeIndicator,
+  useSessionsModeIndicator,
+  type BotModeIndicator,
+  type SessionsModeIndicator,
+} from "./workspaceModeIndicators";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
@@ -178,6 +184,8 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   const routeMode = routeIsBotMode ? "bot" : "sessions";
   const pendingMode = optimisticMode === routeMode ? null : optimisticMode;
   const isBotMode = pendingMode ? pendingMode === "bot" : routeIsBotMode;
+  const botIndicator = useBotModeIndicator(!isBotMode);
+  const sessionsIndicator = useSessionsModeIndicator(isBotMode);
   const navigationIntentRef = useRef(0);
 
   const trackNavigation = (navigation: Promise<unknown>, target: "bot" | "sessions") => {
@@ -234,22 +242,53 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
         isBotMode={isBotMode}
         onBackdrop={onBackdrop}
         onSelectMode={handleSelectMode}
+        botIndicator={botIndicator}
+        sessionsIndicator={sessionsIndicator}
       />
     </div>
   );
 }
 
-function WorkspaceModeRoller({
+const BOT_INDICATOR_CLASS_NAME = {
+  attention: "bg-warning",
+  unread: "bg-primary",
+} as const;
+
+const SESSIONS_INDICATOR_CLASS_NAME = {
+  attention: "bg-warning",
+  failed: "bg-error",
+  unread: "bg-success",
+} as const;
+
+export function WorkspaceModeRoller({
   isBotMode,
   onBackdrop,
   onSelectMode,
+  botIndicator = null,
+  sessionsIndicator = null,
 }: {
   isBotMode: boolean;
   onBackdrop: boolean;
   onSelectMode?: (target: "bot" | "sessions") => void;
+  botIndicator?: BotModeIndicator;
+  sessionsIndicator?: SessionsModeIndicator;
 }) {
   const gt = useGT();
-  const label = isBotMode ? gt`Switch to Sessions` : gt`Switch to Assistants`;
+  const activeBotIndicator = isBotMode ? null : botIndicator;
+  const activeSessionsIndicator = isBotMode ? sessionsIndicator : null;
+  const label = isBotMode
+    ? activeSessionsIndicator === "attention"
+      ? gt`Switch to Sessions (needs attention)`
+      : activeSessionsIndicator === "failed"
+        ? gt`Switch to Sessions (failed)`
+        : activeSessionsIndicator === "unread"
+          ? gt`Switch to Sessions (new updates)`
+          : gt`Switch to Sessions`
+    : activeBotIndicator === "attention"
+      ? gt`Switch to Assistants (needs attention)`
+      : activeBotIndicator === "unread"
+        ? gt`Switch to Assistants (new messages)`
+        : gt`Switch to Assistants`;
 
   const button = (
     <button
@@ -277,18 +316,28 @@ function WorkspaceModeRoller({
       />
       <span
         aria-hidden="true"
-        className={cn(
-          "pointer-events-none relative z-10 inline-flex h-5.5 w-6.5 items-center justify-center transition-[color,opacity] duration-200 motion-reduce:transition-none",
-          onBackdrop
-            ? isBotMode
-              ? "text-black opacity-100"
-              : "text-white opacity-50 group-hover/switch:opacity-85"
-            : isBotMode
-              ? "text-background opacity-100"
-              : "text-foreground opacity-50 group-hover/switch:opacity-85",
-        )}
+        className="pointer-events-none relative z-10 inline-flex h-5.5 w-6.5 items-center justify-center"
       >
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 16 16"
+          fill="none"
+          className={cn(
+            "transition-[color,opacity] duration-200 motion-reduce:transition-none",
+            onBackdrop
+              ? isBotMode
+                ? "text-black opacity-100"
+                : activeBotIndicator !== null
+                  ? "text-white opacity-75 group-hover/switch:opacity-95"
+                  : "text-white opacity-50 group-hover/switch:opacity-85"
+              : isBotMode
+                ? "text-background opacity-100"
+                : activeBotIndicator !== null
+                  ? "text-foreground opacity-75 group-hover/switch:opacity-95"
+                  : "text-foreground opacity-50 group-hover/switch:opacity-85",
+          )}
+        >
           <rect
             x="1.5"
             y="3.1"
@@ -322,21 +371,42 @@ function WorkspaceModeRoller({
             />
           </g>
         </svg>
+        {activeBotIndicator !== null ? (
+          <span
+            data-mode-indicator="bot"
+            data-indicator-tone={activeBotIndicator}
+            className={cn(
+              "absolute top-0.5 right-0.5 size-1.75 rounded-full ring-1",
+              onBackdrop ? "ring-black/60" : "ring-sidebar",
+              BOT_INDICATOR_CLASS_NAME[activeBotIndicator],
+            )}
+          />
+        ) : null}
       </span>
       <span
         aria-hidden="true"
-        className={cn(
-          "pointer-events-none relative z-10 inline-flex h-5.5 w-6.5 items-center justify-center transition-[color,opacity] duration-200 motion-reduce:transition-none",
-          onBackdrop
-            ? !isBotMode
-              ? "text-black opacity-100"
-              : "text-white opacity-45 group-hover/switch:opacity-85"
-            : !isBotMode
-              ? "text-background opacity-100"
-              : "text-foreground opacity-45 group-hover/switch:opacity-85",
-        )}
+        className="pointer-events-none relative z-10 inline-flex h-5.5 w-6.5 items-center justify-center"
       >
-        <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+        <svg
+          width="14"
+          height="14"
+          viewBox="0 0 16 16"
+          fill="none"
+          className={cn(
+            "transition-[color,opacity] duration-200 motion-reduce:transition-none",
+            onBackdrop
+              ? !isBotMode
+                ? "text-black opacity-100"
+                : activeSessionsIndicator !== null
+                  ? "text-white opacity-75 group-hover/switch:opacity-95"
+                  : "text-white opacity-45 group-hover/switch:opacity-85"
+              : !isBotMode
+                ? "text-background opacity-100"
+                : activeSessionsIndicator !== null
+                  ? "text-foreground opacity-75 group-hover/switch:opacity-95"
+                  : "text-foreground opacity-45 group-hover/switch:opacity-85",
+          )}
+        >
           <circle cx="3.3" cy="4.6" r="1.25" fill="currentColor" />
           <line
             x1="6.3"
@@ -370,6 +440,17 @@ function WorkspaceModeRoller({
             className="transition-transform duration-200 group-hover/switch:-translate-x-px motion-reduce:transition-none"
           />
         </svg>
+        {activeSessionsIndicator !== null ? (
+          <span
+            data-mode-indicator="sessions"
+            data-indicator-tone={activeSessionsIndicator}
+            className={cn(
+              "absolute top-0.5 right-0.5 size-1.75 rounded-full ring-1",
+              onBackdrop ? "ring-black/60" : "ring-sidebar",
+              SESSIONS_INDICATOR_CLASS_NAME[activeSessionsIndicator],
+            )}
+          />
+        ) : null}
       </span>
     </button>
   );

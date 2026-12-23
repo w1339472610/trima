@@ -40,7 +40,6 @@ import {
   CheckIcon,
   ChevronDownIcon,
   FolderIcon,
-  FolderXIcon,
   ListFilterIcon,
   MenuIcon,
   MessageSquareTextIcon,
@@ -54,7 +53,7 @@ import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useNowMinute } from "~/hooks/useNowMinute";
-import { useClientSettings } from "~/hooks/useSettings";
+import { updateClientSettings, useClientSettings } from "~/hooks/useSettings";
 import { useAcknowledgeThreadWoke, useThreadActions } from "~/hooks/useThreadActions";
 import { cn } from "~/lib/utils";
 import {
@@ -74,12 +73,7 @@ import { useThreadSearch } from "~/state/queries";
 import { sidebarProviderEntriesAtom } from "../Sidebar";
 import { useSnoozeWakeClock } from "../Sidebar.logic";
 import type { SidebarProviderEntry } from "../sidebar/SidebarThreadRow";
-import {
-  filterSidebarBotThreads,
-  parseSidebarBotFilter,
-  type SidebarBotFilter,
-  parseSidebarBotWorkspacesFilter,
-} from "../sidebar/sidebarViewOptions";
+import { filterSidebarBotThreads } from "../sidebar/sidebarViewOptions";
 import { SidebarInset } from "../ui/sidebar";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
@@ -92,14 +86,7 @@ import { MobileThreadRow } from "./MobileThreadRow";
 import { MobileThreadUndoNotice } from "./MobileThreadUndoNotice";
 import { setMobileDockStatus } from "./mobileNavStore";
 
-import {
-  SIDEBAR_BOT_FILTER_STORAGE_KEY,
-  SIDEBAR_BOT_WORKSPACES_FILTER_STORAGE_KEY,
-} from "../sidebar/sidebarViewOptions";
-
 const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
-const MOBILE_BOT_FILTER_KEY = SIDEBAR_BOT_FILTER_STORAGE_KEY;
-const MOBILE_BOT_WORKSPACES_FILTER_KEY = SIDEBAR_BOT_WORKSPACES_FILTER_STORAGE_KEY;
 const EMPTY_PROVIDER_ENTRIES: ReadonlyMap<string, SidebarProviderEntry> = new Map();
 
 const mobileInboxReturns = createInboxReturnTracker();
@@ -176,24 +163,13 @@ export function MobileSessionsList(props?: {
     false,
     Schema.Boolean,
   );
-  const [storedBotFilter, setStoredBotFilter] = useLocalStorage(
-    MOBILE_BOT_FILTER_KEY,
-    "hide-bot",
-    Schema.String,
-  );
-  const botFilter: SidebarBotFilter = parseSidebarBotFilter(storedBotFilter);
-  const filteredThreads = filterSidebarBotThreads(threads, botFilter);
-  const [storedBotWorkspacesFilter, setStoredBotWorkspacesFilter] = useLocalStorage(
-    MOBILE_BOT_WORKSPACES_FILTER_KEY,
-    "hide-bot",
-    Schema.String,
-  );
+  const hideAssistantThreads = useClientSettings((settings) => settings.hideAssistantThreads);
+  const filteredThreads = filterSidebarBotThreads(threads, hideAssistantThreads);
   const [completedShelfExpanded, setCompletedShelfExpanded] = useState(true);
   const [workingShelfExpanded, setWorkingShelfExpanded] = useState(true);
   const [settledShelfExpanded, setSettledShelfExpanded] = useState(false);
-  const botWorkspacesFilter = parseSidebarBotWorkspacesFilter(storedBotWorkspacesFilter);
 
-  const scopeResetKey = `${selectedEnvironmentId ?? "all"}:${selectedProjectKey ?? "all"}:${botFilter}:${botWorkspacesFilter}:${query.trim()}`;
+  const scopeResetKey = `${selectedEnvironmentId ?? "all"}:${selectedProjectKey ?? "all"}:${hideAssistantThreads ? "hide-bot" : "all"}:${query.trim()}`;
   const [settledTail, setSettledTail] = useState({
     scopeKey: scopeResetKey,
     count: THREAD_LIST_SETTLED_INITIAL_COUNT,
@@ -232,7 +208,7 @@ export function MobileSessionsList(props?: {
       pendingTasks: [],
       projectSortOrder: "updated_at",
     }),
-    { includeBotWorkspaces: botWorkspacesFilter === "all" },
+    { includeBotWorkspaces: !hideAssistantThreads },
   );
   const selectedProjectScope = findHomeProjectScope(sortedProjectScopes, selectedProjectKey);
   const scopedProjectKeys =
@@ -713,7 +689,7 @@ export function MobileSessionsList(props?: {
                 className="relative flex size-9 items-center justify-center rounded-full text-foreground transition-colors active:bg-foreground/[0.06]"
               >
                 <ListFilterIcon className="size-[19px]" strokeWidth={1.9} />
-                {hasFilters || botFilter === "all" || botWorkspacesFilter === "all" ? (
+                {hasFilters || !hideAssistantThreads ? (
                   <span className="absolute top-1.5 right-1.5 size-2 rounded-full bg-primary" />
                 ) : null}
               </button>
@@ -1047,29 +1023,12 @@ export function MobileSessionsList(props?: {
         >
           <MobileBottomSheetItem
             icon={<BotIcon className="size-4.5" />}
-            label={<T>Hide assistant chats</T>}
-            description={<T>Show only your own coding chats</T>}
-            selected={botFilter === "hide-bot"}
-            trailing={
-              botFilter === "hide-bot" ? <CheckIcon className="size-4 text-primary" /> : null
-            }
+            label={gt`Hide assistant threads`}
+            description={<T>Hide assistant tasks, routines, and working folders</T>}
+            selected={hideAssistantThreads}
+            trailing={hideAssistantThreads ? <CheckIcon className="size-4 text-primary" /> : null}
             onClick={() => {
-              setStoredBotFilter(botFilter === "hide-bot" ? "all" : "hide-bot");
-              setFilterSheetOpen(false);
-            }}
-          />
-          <MobileBottomSheetItem
-            icon={<FolderXIcon className="size-4.5" />}
-            label={gt`Hide assistant workspaces`}
-            description={<T>Show only your own projects</T>}
-            selected={botWorkspacesFilter === "hide-bot"}
-            trailing={
-              botWorkspacesFilter === "hide-bot" ? (
-                <CheckIcon className="size-4 text-primary" />
-              ) : null
-            }
-            onClick={() => {
-              setStoredBotWorkspacesFilter(botWorkspacesFilter === "hide-bot" ? "all" : "hide-bot");
+              updateClientSettings({ hideAssistantThreads: !hideAssistantThreads });
               setFilterSheetOpen(false);
             }}
           />

@@ -216,10 +216,10 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   const projectEmptyState = deriveProjectEmptyState(catalogState, m);
   const serverConfigs = useServerConfigs();
   const preferences = useAtomValue(mobilePreferencesAtom);
-  const hideBotWorkspaces =
-    !AsyncResult.isSuccess(preferences) || preferences.value.hideBotWorkspaces !== false;
+  const hideAssistantThreads =
+    !AsyncResult.isSuccess(preferences) || preferences.value.hideAssistantThreads !== false;
   const listScopes = pickableProjectGroups(projectScopes, {
-    includeBotWorkspaces: !hideBotWorkspaces,
+    includeBotWorkspaces: !hideAssistantThreads,
   }).filter(
     (scope) =>
       !scope.projects.every((project) =>

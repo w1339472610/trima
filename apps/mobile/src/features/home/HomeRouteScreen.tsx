@@ -67,8 +67,6 @@ export function HomeRouteScreen() {
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const hideAssistantThreads =
     !AsyncResult.isSuccess(preferences) || preferences.value.hideAssistantThreads !== false;
-  const hideBotWorkspaces =
-    !AsyncResult.isSuccess(preferences) || preferences.value.hideBotWorkspaces !== false;
   const threads = hideAssistantThreads
     ? allThreads.filter((thread) => !thread.botOrigin && !String(thread.id).startsWith("bot:"))
     : allThreads;
@@ -160,12 +158,12 @@ export function HomeRouteScreen() {
           pendingTasks: [],
           projectSortOrder: "updated_at",
         }),
-        { includeBotWorkspaces: !hideBotWorkspaces },
+        { includeBotWorkspaces: !hideAssistantThreads },
       ).map((scope) => ({
         key: scope.key,
         label: scope.title,
       })),
-    [hideBotWorkspaces, projectScopes, threads],
+    [hideAssistantThreads, projectScopes, threads],
   );
   const selectedProjectKey =
     resolveHomeProjectFilterScope(projectScopes, projects, listOptions)?.key ?? null;
@@ -201,12 +199,6 @@ export function HomeRouteScreen() {
                 selected: hideAssistantThreads,
                 onPress: () =>
                   void savePreferences({ hideAssistantThreads: !hideAssistantThreads }),
-              },
-              {
-                id: "hide-bot-workspaces",
-                title: gt`Hide assistant workspaces`,
-                selected: hideBotWorkspaces,
-                onPress: () => void savePreferences({ hideBotWorkspaces: !hideBotWorkspaces }),
               },
               ...buildHomeListFilterMenuItems(
                 {
@@ -261,7 +253,7 @@ export function HomeRouteScreen() {
           pendingTasks={pendingTasks}
           projectGroupingMode={listOptions.projectGroupingMode}
           projects={projects}
-          hideBotWorkspaces={hideBotWorkspaces}
+          hideBotWorkspaces={hideAssistantThreads}
           projectSortOrder={listOptions.projectSortOrder}
           savedConnectionsById={savedConnectionsById}
           searchQuery={searchQuery}

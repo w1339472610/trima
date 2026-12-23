@@ -632,6 +632,84 @@ export function MessengerPage(props: {
         ],
       }));
     },
+    resolveAssistantProposal(roomId, seq, action, assistants) {
+      if (!isMock) {
+        return botSpace
+          .command({
+            type: "resolveAssistantProposal",
+            channelId: roomId,
+            seq,
+            action,
+            ...(assistants !== undefined ? { assistants: [...assistants] } : {}),
+          })
+          .then((err) => {
+            if (err !== null) flash(err);
+            return err;
+          });
+      }
+      updateMockSpace((current) => {
+        const target = current.messages.find(
+          (message) => message.roomId === roomId && message.seq === seq,
+        );
+        const proposal = target?.assistantProposal;
+        if (proposal === undefined) return current;
+        if (action === "cancel") {
+          return {
+            ...current,
+            messages: current.messages.map((message) =>
+              message.roomId === roomId && message.seq === seq && message.assistantProposal
+                ? {
+                    ...message,
+                    assistantProposal: { ...message.assistantProposal, state: "cancelled" },
+                  }
+                : message,
+            ),
+          };
+        }
+        if (action === "reopen") {
+          return {
+            ...current,
+            messages: current.messages.map((message) =>
+              message.roomId === roomId && message.seq === seq && message.assistantProposal
+                ? {
+                    ...message,
+                    assistantProposal: { ...message.assistantProposal, state: "pending" },
+                  }
+                : message,
+            ),
+          };
+        }
+        const confirmed = (assistants ?? proposal.assistants)
+          .map((override) => {
+            const base = proposal.assistants.find((item) => item.id === override.id);
+            return base
+              ? {
+                  ...base,
+                  name: override.name,
+                  ...(override.job !== undefined ? { job: override.job } : {}),
+                  ...(override.tagline !== undefined ? { tagline: override.tagline } : {}),
+                  ...(override.avatarInk !== undefined ? { avatarInk: override.avatarInk } : {}),
+                  ...(override.avatarShape !== undefined
+                    ? { avatarShape: override.avatarShape }
+                    : {}),
+                }
+              : null;
+          })
+          .filter((item): item is NonNullable<typeof item> => item !== null);
+        return {
+          ...current,
+          messages: current.messages.map((message) =>
+            message.roomId === roomId && message.seq === seq && message.assistantProposal
+              ? {
+                  ...message,
+                  assistantProposal: { state: "confirmed", assistants: confirmed },
+                }
+              : message,
+          ),
+        };
+      });
+      return Promise.resolve(null);
+    },
     archiveTask(taskId, archived) {
       if (isMock) {
         updateMockSpace((current) => ({
@@ -932,6 +1010,21 @@ export function MessengerPage(props: {
         return;
       }
       if (task?.threadId) {
+        if (
+          task.environmentId !== undefined &&
+          environmentId !== null &&
+          task.environmentId !== environmentId
+        ) {
+          void navigate({
+            to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
+            params: {
+              viaEnvironmentId: environmentId,
+              linkedEnvironmentId: task.environmentId,
+              linkedThreadId: task.threadId,
+            },
+          });
+          return;
+        }
         if (environmentId !== null) {
           setSessionTarget({ kind: "task", taskId: task.id });
         } else {
@@ -952,6 +1045,24 @@ export function MessengerPage(props: {
     openThreadSession(threadId, title, subtitle) {
       if (isMock) {
         flash(`演示：这里会在右侧栏打开「${title}」的会话`);
+        return;
+      }
+      const remoteBinding = space.bindings?.find(
+        (candidate) => candidate.threadId === threadId && candidate.environmentId !== undefined,
+      );
+      if (
+        remoteBinding?.environmentId !== undefined &&
+        environmentId !== null &&
+        remoteBinding.environmentId !== environmentId
+      ) {
+        void navigate({
+          to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
+          params: {
+            viaEnvironmentId: environmentId,
+            linkedEnvironmentId: remoteBinding.environmentId,
+            linkedThreadId: threadId,
+          },
+        });
         return;
       }
       if (environmentId !== null) {

@@ -311,7 +311,7 @@ it("tells a dispatcher who it can hand work to, by name and id", () => {
   expect(botSystemInstructions(false)).toContain("用户能直接看到");
   expect(botSystemInstructions(false)).not.toContain("当成协作的理由");
   expect(botSystemInstructions(false)).not.toContain("默认；协作模式下");
-  expect(botSystemInstructions(true)).toContain("直接在回复正文里 `@助手名` 说明下一步要求");
+  expect(botSystemInstructions(true)).toContain("调用 `chat_mention` 工具");
   expect(botSystemInstructions(true)).toContain("会自动作为新消息发回主线汇报");
   expect(botSystemInstructions(true)).toContain("memory_add");
   expect(Buffer.byteLength(botSystemInstructions(false), "utf8")).toBeLessThan(4_500);
@@ -4485,7 +4485,7 @@ it.effect("does not wake the supervisor for late task completions after stopTurn
 });
 
 it.effect(
-  "hands off channel @mentions outside code blocks while skipping already-dispatched assistants",
+  "wakes teammates only via chat_mention tool (not plain @text), validates targets, and works in both channel and task topic",
   () => {
     const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
     const promptsByThread = new Map<string, string[]>();
@@ -4523,18 +4523,52 @@ it.effect(
       leadThreadIdRef = leadBinding.threadId;
       const leadThread = ThreadId.make(leadBinding.threadId);
 
-      // Lead finishes its reply mentioning @测试助手 (and `@开发助手` inside inline code).
+      // 1. Unknown assistant returns actionable error listing channel members.
+      const unknownRes = yield* bot.mentionAssistant(leadBinding.threadId, {
+        assistant: "不存在的助手",
+        text: "请帮忙看一下",
+      });
+      expect(unknownRes).toContain("找不到可通知的助手");
+      expect(unknownRes).toContain("测试助手(qa)");
+      expect(unknownRes).toContain("开发助手(dev)");
+
+      // 2. Plain text @测试助手 in lead's reply must NOT trigger handoff.
       yield* Queue.offer(events.get(leadThread)!, {
         sequence: 1,
         commandId: null,
         event: {
-          id: EventId.make("lead-mention-done"),
+          id: EventId.make("lead-plain-at-done"),
           occurredAt: at,
           threadId: leadThread,
           type: "run.updated",
           payload: makeBotRun(leadThread, MessageId.make("unused"), "completed"),
         },
       });
+      const afterPlainAt = Option.getOrThrow(
+        yield* Stream.runHead(
+          bot.streamChanges.pipe(
+            Stream.filter((s) =>
+              s.messages.some(
+                (m) =>
+                  m.channelId === channelId &&
+                  m.by === "lead" &&
+                  m.text.includes("@测试助手") &&
+                  m.card?.state === "done",
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(
+        afterPlainAt.bindings.some((b) => b.channelId === channelId && b.assistantId === "qa"),
+      ).toBe(false);
+
+      // 3. Explicit chat_mention wakes qa and records mentions: ["qa"] on the posted message.
+      const mentionRes = yield* bot.mentionAssistant(leadBinding.threadId, {
+        assistant: "测试",
+        text: "请跟进验证这个方案",
+      });
+      expect(mentionRes).toContain("已通知 测试助手（qa）");
 
       const afterHandoff = Option.getOrThrow(
         yield* Stream.runHead(
@@ -4548,6 +4582,73 @@ it.effect(
       expect(
         afterHandoff.bindings.some((b) => b.channelId === channelId && b.assistantId === "dev"),
       ).toBe(false);
+      expect(
+        afterHandoff.messages.some(
+          (m) =>
+            m.channelId === channelId &&
+            m.by === "lead" &&
+            m.mentions.includes("qa") &&
+            m.text.includes("请跟进验证这个方案"),
+        ),
+      ).toBe(true);
+
+      // 4. Inside a task topic, non-dispatching dev can call chat_mention to wake qa in the same topic.
+      const taskDispatch = yield* bot.command({
+        type: "postMessage",
+        channelId,
+        text: "@主管 派开发助手改一下登录校验",
+      });
+      const leadBinding2 = taskDispatch.bindings.find(
+        (b) => b.channelId === channelId && b.assistantId === "lead",
+      )!;
+      yield* bot.startTask(leadBinding2.threadId, {
+        assistant: "dev",
+        title: "补齐身份校验",
+        brief: "补齐身份校验后找测试复核",
+        say: "交给开发助手补齐身份校验",
+      });
+      const withTask = yield* bot.snapshot;
+      const devTask = withTask.tasks.find((t) => t.title === "补齐身份校验")!;
+      expect(devTask.threadId).not.toBeNull();
+
+      const topicMentionRes = yield* bot.mentionAssistant(devTask.threadId!, {
+        assistant: "qa",
+        text: "请只读复核本次补丁",
+      });
+      expect(topicMentionRes).toContain("已通知 测试助手（qa）");
+      expect(topicMentionRes).toContain(`话题 #${devTask.recordSeq}`);
+
+      // Duplicate mention of the same assistant in the same turn is deduped.
+      const dupRes = yield* bot.mentionAssistant(devTask.threadId!, {
+        assistant: "qa",
+        text: "再提醒一次",
+      });
+      expect(dupRes).toContain("本轮已经通知过");
+
+      const afterTopicMention = Option.getOrThrow(
+        yield* Stream.runHead(
+          bot.streamChanges.pipe(
+            Stream.filter((s) =>
+              s.bindings.some(
+                (b) =>
+                  b.channelId === channelId &&
+                  b.assistantId === "qa" &&
+                  b.thread === devTask.recordSeq,
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(
+        afterTopicMention.messages.some(
+          (m) =>
+            m.channelId === channelId &&
+            m.thread === devTask.recordSeq &&
+            m.by === "dev" &&
+            m.mentions.includes("qa") &&
+            m.text.includes("请只读复核本次补丁"),
+        ),
+      ).toBe(true);
     }).pipe(
       Effect.provide(
         makeBotTestLayer(events, {
@@ -4826,7 +4927,7 @@ it.effect(
       expect(taskB.dependsOn).toEqual([taskA.id]);
       expect(taskB.threadId).toBeNull();
 
-      // 3. Inside an existing matter/task topic, chat_start_task is refused in favor of @mention handoff.
+      // 3. Inside an existing matter/task topic, chat_start_task is refused in favor of chat_mention.
       const refusedInTask = yield* bot.startTask(taskA.threadId!, {
         assistant: "qa",
         title: "查测试账号",
@@ -4835,7 +4936,7 @@ it.effect(
         mode: "collaborate",
       });
       expect(refusedInTask).toContain("不要通过 chat_start_task 新建事项");
-      expect(refusedInTask).toContain("@目标助手");
+      expect(refusedInTask).toContain("chat_mention");
 
       // Interim report from taskA wakes requester while running.
       const reportRes = yield* bot.reportTask(taskA.threadId!, "已接单，正在实现回调校验");
@@ -5479,6 +5580,268 @@ it.effect(
               dispatched.push(command);
               return { sequence: 0, storedEvents: [] };
             }),
+          getThreadRecords: (threadId) => {
+            const ans = answersByThread.get(threadId);
+            return Effect.succeed({
+              turnItems: ans === undefined ? [] : [said(1, ans)],
+            } as unknown as OrchestrationV2ThreadProjection);
+          },
+        }),
+      ),
+    );
+  },
+);
+
+it.effect(
+  "gates handoff auto-settle and wake-turn archiving on briefingAutoClose and injects custom needsYouPrompt",
+  () => {
+    const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
+    const promptsByThread = new Map<string, string[]>();
+    const answersByThread = new Map<string, string>();
+    return Effect.gen(function* () {
+      const bot = yield* Bot;
+      const initial = yield* bot.snapshot;
+      const lead = initial.assistants.find((a) => a.canDispatch)!;
+
+      // Save custom needsYouPrompt while keeping briefingAutoClose disabled (default).
+      yield* bot.command({
+        type: "saveProactive",
+        config: {
+          ...initial.proactive!,
+          briefingAutoClose: false,
+          needsYouPrompt: "涉及字段核对或文档交付时一律标为需要你。",
+        },
+      });
+
+      const afterPost = yield* bot.command({
+        type: "postMessage",
+        channelId: "general",
+        text: `@${lead.name} 核对字段`,
+      });
+      const leadBinding = afterPost.bindings.find(
+        (b) => b.channelId === "general" && b.assistantId === lead.id,
+      )!;
+      const leadThread = ThreadId.make(leadBinding.threadId);
+
+      // 1. Handoff task completes while briefingAutoClose=false -> stays open (not auto-archived).
+      yield* bot.startTask(leadBinding.threadId, {
+        assistant: "dev",
+        title: "核对返回字段",
+        brief: "核对返回字段",
+        say: "交给开发核对",
+        mode: "handoff",
+      });
+      const afterHandoffDispatch = yield* bot.snapshot;
+      const handoffTask = afterHandoffDispatch.tasks.find((t) => t.title === "核对返回字段")!;
+      const handoffThread = ThreadId.make(handoffTask.threadId!);
+      answersByThread.set(handoffTask.threadId!, "已核对完毕。");
+      yield* Queue.offer(events.get(handoffThread)!, {
+        sequence: 1,
+        commandId: null,
+        event: {
+          id: EventId.make("handoff-autoclose-off-done"),
+          occurredAt: at,
+          threadId: handoffThread,
+          type: "run.updated",
+          payload: makeBotRun(handoffThread, MessageId.make("unused"), "completed"),
+        },
+      });
+      const afterHandoffOffDone = Option.getOrThrow(
+        yield* Stream.runHead(
+          bot.streamChanges.pipe(
+            Stream.filter((snapshot) =>
+              snapshot.tasks.some((t) => t.id === handoffTask.id && t.status === "done"),
+            ),
+          ),
+        ),
+      );
+      expect(afterHandoffOffDone.tasks.find((t) => t.id === handoffTask.id)?.archived).not.toBe(
+        true,
+      );
+      expect(afterHandoffOffDone.inbox.find((item) => item.taskId === handoffTask.id)?.state).toBe(
+        "pending",
+      );
+
+      // 2. Collaborate task completes while briefingAutoClose=false -> wake turn gets custom needsYouPrompt
+      //    and archiveTasksFromThread(archived: true) is rejected during wake turn, while needsYou: true works.
+      yield* bot.startTask(leadBinding.threadId, {
+        assistant: "dev",
+        title: "梳理奖惩链路",
+        brief: "梳理奖惩链路",
+        say: "交给开发梳理",
+        mode: "collaborate",
+      });
+      // Finish lead's original user turn so the upcoming wake turn starts cleanly.
+      answersByThread.set(leadBinding.threadId, "已派发。");
+      yield* Queue.offer(events.get(leadThread)!, {
+        sequence: 1,
+        commandId: null,
+        event: {
+          id: EventId.make("lead-initial-done"),
+          occurredAt: at,
+          threadId: leadThread,
+          type: "run.updated",
+          payload: makeBotRun(leadThread, MessageId.make("unused"), "completed"),
+        },
+      });
+      yield* Stream.runHead(
+        bot.streamChanges.pipe(
+          Stream.filter((snapshot) =>
+            snapshot.messages.some(
+              (m) =>
+                m.channelId === "general" &&
+                m.by === lead.id &&
+                m.card?.kind === "answer" &&
+                m.card.state === "done",
+            ),
+          ),
+        ),
+      );
+      const afterCollabDispatch = yield* bot.snapshot;
+      const collabTask = afterCollabDispatch.tasks.find((t) => t.title === "梳理奖惩链路")!;
+      const collabThread = ThreadId.make(collabTask.threadId!);
+      answersByThread.set(collabTask.threadId!, "链路已梳理完成。");
+      yield* Queue.offer(events.get(collabThread)!, {
+        sequence: 1,
+        commandId: null,
+        event: {
+          id: EventId.make("collab-autoclose-off-done"),
+          occurredAt: at,
+          threadId: collabThread,
+          type: "run.updated",
+          payload: makeBotRun(collabThread, MessageId.make("unused"), "completed"),
+        },
+      });
+      yield* Stream.runHead(
+        bot.streamChanges.pipe(
+          Stream.filter((snapshot) =>
+            snapshot.tasks.some((t) => t.id === collabTask.id && t.status === "done"),
+          ),
+        ),
+      );
+      yield* TestClock.adjust("300 millis");
+      yield* Stream.runHead(
+        bot.streamChanges.pipe(
+          Stream.filter(
+            (snapshot) =>
+              (promptsByThread.get(leadBinding.threadId)?.length ?? 0) >= 2 &&
+              snapshot.messages.some(
+                (m) =>
+                  m.channelId === "general" &&
+                  m.by === lead.id &&
+                  m.card?.kind === "answer" &&
+                  m.card.state === "working",
+              ),
+          ),
+        ),
+      );
+      yield* Effect.yieldNow;
+      const wakePrompt = promptsByThread.get(leadBinding.threadId)?.at(-1) ?? "";
+      expect(wakePrompt).toContain("当前已关闭 Agent 自动收尾");
+      expect(wakePrompt).toContain("涉及字段核对或文档交付时一律标为需要你。");
+
+      const blockedArchive = yield* bot.archiveTasksFromThread(leadBinding.threadId, {
+        tasks: [collabTask.id],
+        archived: true,
+      });
+      expect(blockedArchive).toContain("当前已关闭「Agent 自动收尾」");
+
+      const allowedNeedsYou = yield* bot.archiveTasksFromThread(leadBinding.threadId, {
+        tasks: [collabTask.id],
+        needsYou: true,
+        reason: "需要核对文档结论",
+      });
+      expect(allowedNeedsYou).toContain("已标记为「需要你」 1 项");
+      const afterNeedsYou = yield* bot.snapshot;
+      expect(afterNeedsYou.tasks.find((t) => t.id === collabTask.id)?.needsYou).toBe(true);
+      expect(afterNeedsYou.tasks.find((t) => t.id === collabTask.id)?.archived).toBe(false);
+
+      // Finish the wake turn before dispatching a fresh handoff task.
+      answersByThread.set(leadBinding.threadId, "已标为需要你。");
+      yield* Queue.offer(events.get(leadThread)!, {
+        sequence: 2,
+        commandId: null,
+        event: {
+          id: EventId.make("lead-wake-done"),
+          occurredAt: at,
+          threadId: leadThread,
+          type: "run.updated",
+          payload: makeBotRun(leadThread, MessageId.make("unused"), "completed"),
+        },
+      });
+      yield* Stream.runHead(
+        bot.streamChanges.pipe(
+          Stream.filter((snapshot) =>
+            snapshot.messages.every(
+              (m) =>
+                m.channelId !== "general" ||
+                m.by !== lead.id ||
+                m.card?.kind !== "answer" ||
+                m.card.state !== "working",
+            ),
+          ),
+        ),
+      );
+      yield* Effect.yieldNow;
+
+      // 3. Turn briefingAutoClose=true -> handoff task auto-archives upon completion.
+      yield* bot.command({
+        type: "saveProactive",
+        config: {
+          ...afterNeedsYou.proactive!,
+          briefingAutoClose: true,
+        },
+      });
+      yield* bot.command({
+        type: "postMessage",
+        channelId: "general",
+        text: `@${lead.name} 格式化文档`,
+      });
+      yield* bot.startTask(leadBinding.threadId, {
+        assistant: "dev",
+        title: "快速格式化文档",
+        brief: "快速格式化文档",
+        say: "交给开发格式化",
+        mode: "handoff",
+      });
+      const afterHandoffOnDispatch = yield* bot.snapshot;
+      const autoTask = afterHandoffOnDispatch.tasks.find((t) => t.title === "快速格式化文档")!;
+      const autoThread = ThreadId.make(autoTask.threadId!);
+      answersByThread.set(autoTask.threadId!, "格式化完成。");
+      yield* Queue.offer(events.get(autoThread)!, {
+        sequence: 1,
+        commandId: null,
+        event: {
+          id: EventId.make("handoff-autoclose-on-done"),
+          occurredAt: at,
+          threadId: autoThread,
+          type: "run.updated",
+          payload: makeBotRun(autoThread, MessageId.make("unused"), "completed"),
+        },
+      });
+      const afterHandoffOnDone = Option.getOrThrow(
+        yield* Stream.runHead(
+          bot.streamChanges.pipe(
+            Stream.filter((snapshot) =>
+              snapshot.tasks.some((t) => t.id === autoTask.id && t.status === "done"),
+            ),
+          ),
+        ),
+      );
+      expect(afterHandoffOnDone.tasks.find((t) => t.id === autoTask.id)?.archived).toBe(true);
+    }).pipe(
+      Effect.provide(
+        makeBotTestLayer(events, {
+          sendToThread: ({ threadId, messageId, text }) => {
+            const list = promptsByThread.get(threadId) ?? [];
+            list.push(text);
+            promptsByThread.set(threadId, list);
+            return Effect.succeed({
+              message: { attachments: [] },
+              delivery: "started",
+              run: makeBotRun(threadId, messageId, "running"),
+            } as unknown as ThreadManagementSendResult);
+          },
           getThreadRecords: (threadId) => {
             const ans = answersByThread.get(threadId);
             return Effect.succeed({
@@ -6303,7 +6666,7 @@ it.effect(
 );
 
 it.effect(
-  "hands off work inside a matter via @mention without creating a new task and refuses chat_start_task from inside the matter",
+  "hands off work inside a matter via chat_mention without creating a new task and refuses chat_start_task from inside the matter",
   () => {
     const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
     const answersByThread = new Map<string, string>();
@@ -6378,8 +6741,13 @@ it.effect(
       });
       expect(refusedFromDoer).toContain("不要通过 chat_start_task 新建事项");
 
-      // 3. Dev completes its turn and @mentions 测试助手 to push the matter forward.
-      answersByThread.set(taskThreadId, "网页已写好，@测试助手 请帮忙验证一下页面效果。");
+      // 3. Dev completes its turn and calls chat_mention to wake 测试助手 inside the same matter.
+      const devMentionRes = yield* bot.mentionAssistant(taskThreadId, {
+        assistant: "qa",
+        text: "网页已写好，请帮忙验证一下页面效果。",
+      });
+      expect(devMentionRes).toContain("已通知 测试助手（qa）");
+      answersByThread.set(taskThreadId, "网页已写好，已通知测试助手验证。");
       yield* Queue.offer(events.get(ThreadId.make(taskThreadId))!, {
         sequence: 1,
         commandId: null,
@@ -6421,8 +6789,13 @@ it.effect(
       });
       expect(refusedFromGuest).toContain("不要通过 chat_start_task 新建事项");
 
-      // 5. QA finishes its turn and @mentions 开发助手 back inside the same matter.
-      answersByThread.set(qaTopicBinding.threadId, "验证发现按钮偏移，@开发助手 请修复一下。");
+      // 5. QA calls chat_mention to wake 开发助手 back inside the same matter.
+      const qaMentionRes = yield* bot.mentionAssistant(qaTopicBinding.threadId, {
+        assistant: "dev",
+        text: "验证发现按钮偏移，请修复一下。",
+      });
+      expect(qaMentionRes).toContain("已通知 开发助手（dev）");
+      answersByThread.set(qaTopicBinding.threadId, "验证发现按钮偏移，已通知开发助手修复。");
       yield* Queue.offer(events.get(ThreadId.make(qaTopicBinding.threadId))!, {
         sequence: 1,
         commandId: null,
@@ -7605,5 +7978,131 @@ it.effect(
         }),
       ),
     );
+  },
+);
+
+it.effect(
+  "proposes new assistants in one merged confirmation list, supports cancel/reopen and edited confirmation, while updating existing assistants immediately",
+  () => {
+    const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
+    return Effect.gen(function* () {
+      const bot = yield* Bot;
+      const withDm = yield* bot.command({ type: "openDm", assistantId: "lead" });
+      const leadDm = withDm.channels.find((c) => c.kind === "dm" && c.assistantId === "lead")!;
+
+      const afterPost = yield* bot.command({
+        type: "postMessage",
+        channelId: leadDm.id,
+        text: "帮我建两个助手：生活管家和健身私教",
+      });
+      const leadBinding = afterPost.bindings.find(
+        (b) => b.channelId === leadDm.id && b.assistantId === "lead" && b.thread === undefined,
+      )!;
+
+      // 1. Proposing two new assistants in the same turn merges them into one pending proposal message.
+      const res1 = yield* bot.saveAssistantFromThread(leadBinding.threadId, {
+        id: "butler",
+        name: "生活管家",
+        tagline: "打理日常琐事",
+        job: "管理日程与采购清单",
+        canDispatch: false,
+        workspaceRoot: "",
+        modelSelection: null,
+        runtimeMode: "approval-required",
+      });
+      expect(res1).toContain("待确认清单");
+
+      const res2 = yield* bot.saveAssistantFromThread(leadBinding.threadId, {
+        id: "coach",
+        name: "健身私教",
+        tagline: "制定训练计划",
+        job: "安排每周力量训练并督促打卡",
+        canDispatch: false,
+        workspaceRoot: "",
+        modelSelection: null,
+        runtimeMode: "approval-required",
+      });
+      expect(res2).toContain("待确认清单");
+
+      const afterPropose = yield* bot.snapshot;
+      expect(afterPropose.assistants.some((a) => a.id === "butler")).toBe(false);
+      expect(afterPropose.assistants.some((a) => a.id === "coach")).toBe(false);
+
+      const proposalMsgs = afterPropose.messages.filter(
+        (m) => m.channelId === leadDm.id && m.assistantProposal !== undefined,
+      );
+      expect(proposalMsgs).toHaveLength(1);
+      const proposalMsg = proposalMsgs[0]!;
+      expect(proposalMsg.assistantProposal?.state).toBe("pending");
+      expect(proposalMsg.assistantProposal?.assistants.map((a) => a.id)).toEqual([
+        "butler",
+        "coach",
+      ]);
+
+      // 2. Cancel and reopen transitions cleanly.
+      const afterCancel = yield* bot.command({
+        type: "resolveAssistantProposal",
+        channelId: leadDm.id,
+        seq: proposalMsg.seq,
+        action: "cancel",
+      });
+      expect(
+        afterCancel.messages.find((m) => m.channelId === leadDm.id && m.seq === proposalMsg.seq)
+          ?.assistantProposal?.state,
+      ).toBe("cancelled");
+
+      const afterReopen = yield* bot.command({
+        type: "resolveAssistantProposal",
+        channelId: leadDm.id,
+        seq: proposalMsg.seq,
+        action: "reopen",
+      });
+      expect(
+        afterReopen.messages.find((m) => m.channelId === leadDm.id && m.seq === proposalMsg.seq)
+          ?.assistantProposal?.state,
+      ).toBe("pending");
+
+      // 3. Confirming only one edited assistant creates only that assistant + DM + intro, and marks proposal confirmed.
+      const afterConfirm = yield* bot.command({
+        type: "resolveAssistantProposal",
+        channelId: leadDm.id,
+        seq: proposalMsg.seq,
+        action: "confirm",
+        assistants: [
+          {
+            id: "butler",
+            name: "小满管家",
+            job: "帮我管理日程、采购清单和水电提醒",
+            avatarInk: "#fbbf24",
+            avatarShape: "cat",
+          },
+        ],
+      });
+      const createdButler = afterConfirm.assistants.find((a) => a.id === "butler");
+      expect(createdButler).toBeDefined();
+      expect(createdButler?.name).toBe("小满管家");
+      expect(createdButler?.job).toBe("帮我管理日程、采购清单和水电提醒");
+      expect(createdButler?.avatarShape).toBe("cat");
+      expect(createdButler?.avatarInk).toBe("#fbbf24");
+      expect(afterConfirm.assistants.some((a) => a.id === "coach")).toBe(false);
+      expect(afterConfirm.channels.some((c) => c.kind === "dm" && c.assistantId === "butler")).toBe(
+        true,
+      );
+
+      const confirmedMsg = afterConfirm.messages.find(
+        (m) => m.channelId === leadDm.id && m.seq === proposalMsg.seq,
+      );
+      expect(confirmedMsg?.assistantProposal?.state).toBe("confirmed");
+      expect(confirmedMsg?.assistantProposal?.assistants.map((a) => a.id)).toEqual(["butler"]);
+
+      // 4. Updating an already-existing assistant applies immediately without a new proposal.
+      const updateRes = yield* bot.saveAssistantFromThread(leadBinding.threadId, {
+        ...createdButler!,
+        tagline: "居家生活小助手",
+      });
+      expect(updateRes).toContain("已保存");
+      const afterUpdate = yield* bot.snapshot;
+      expect(afterUpdate.assistants.find((a) => a.id === "butler")?.tagline).toBe("居家生活小助手");
+    }).pipe(Effect.provide(makeBotTestLayer(events)));
   },
 );

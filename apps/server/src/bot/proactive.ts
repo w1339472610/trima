@@ -1,18 +1,20 @@
 import * as DateTime from "effect/DateTime";
-import type {
-  BotAssistant,
-  BotAssistantId,
-  BotDigestCard,
-  BotDigestItem,
-  BotDigestItemTier,
-  BotInboxItem,
-  BotMessage,
-  BotProactiveConfig,
-  BotRoutine,
-  BotRoutineDelivery,
-  BotRoutineRunStatus,
-  BotRoutineScheduleKind,
-  BotTask,
+import {
+  DEFAULT_BRIEFING_AUTO_CLOSE_PROMPT,
+  DEFAULT_NEEDS_YOU_PROMPT,
+  type BotAssistant,
+  type BotAssistantId,
+  type BotDigestCard,
+  type BotDigestItem,
+  type BotDigestItemTier,
+  type BotInboxItem,
+  type BotMessage,
+  type BotProactiveConfig,
+  type BotRoutine,
+  type BotRoutineDelivery,
+  type BotRoutineRunStatus,
+  type BotRoutineScheduleKind,
+  type BotTask,
 } from "@t3tools/contracts";
 
 export const ROUTINE_NO_UPDATE_MARKER = "[[no-update]]";
@@ -37,6 +39,7 @@ export const DEFAULT_BOT_PROACTIVE_CONFIG: BotProactiveConfig = {
   briefingEnabled: true,
   briefingTime: "09:00",
   briefingDays: "weekdays",
+  briefingAutoClose: false,
   onInterrupted: "auto_resume",
   onStall: "notify",
   stallMinutes: 60,
@@ -52,9 +55,23 @@ export const DEFAULT_BOT_PROACTIVE_CONFIG: BotProactiveConfig = {
 
 export function normalizeProactiveConfig(raw: BotProactiveConfig | undefined): BotProactiveConfig {
   if (raw === undefined) return { ...DEFAULT_BOT_PROACTIVE_CONFIG };
+  const trimmedAutoClosePrompt =
+    typeof raw.briefingAutoClosePrompt === "string"
+      ? raw.briefingAutoClosePrompt.trim().slice(0, 2000)
+      : "";
+  const trimmedNeedsYouPrompt =
+    typeof raw.needsYouPrompt === "string" ? raw.needsYouPrompt.trim().slice(0, 2000) : "";
+  const {
+    briefingAutoClosePrompt: _ignoredPrompt,
+    needsYouPrompt: _ignoredNeedsYouPrompt,
+    ...rest
+  } = raw;
   return {
     ...DEFAULT_BOT_PROACTIVE_CONFIG,
-    ...raw,
+    ...rest,
+    briefingAutoClose: raw.briefingAutoClose ?? false,
+    ...(trimmedAutoClosePrompt !== "" ? { briefingAutoClosePrompt: trimmedAutoClosePrompt } : {}),
+    ...(trimmedNeedsYouPrompt !== "" ? { needsYouPrompt: trimmedNeedsYouPrompt } : {}),
     stallMinutes: Math.max(5, Math.min(24 * 60, Math.round(raw.stallMinutes || 60))),
     dailyRunLimit: Math.max(1, Math.min(500, Math.round(raw.dailyRunLimit || 20))),
   };
@@ -472,6 +489,7 @@ export interface BriefingBuildInput {
   readonly deferredNotes: ReadonlyArray<string>;
   readonly tasks?: ReadonlyArray<BotTask>;
   readonly nowMs?: number;
+  readonly autoCloseEnabled?: boolean;
   readonly triage?: ReadonlyArray<BriefingTriageDecision>;
 }
 
@@ -489,6 +507,7 @@ export function collectBriefingCandidates(
   input: BriefingBuildInput,
 ): ReadonlyArray<BriefingCandidate> {
   const nowMs = input.nowMs;
+  const autoCloseEnabled = input.autoCloseEnabled !== false;
   const taskById = new Map<string, BotTask>();
   for (const task of input.tasks ?? []) {
     taskById.set(task.id, task);
@@ -555,7 +574,7 @@ export function collectBriefingCandidates(
 
     const matchedStall = stallByInboxId.get(item.id) ?? stallByTaskId.get(item.taskId);
     const detail = item.excerpt.trim() !== "" ? truncateText(item.excerpt.trim(), 96) : undefined;
-    const autoClosable = looksLikeCompletedDelivery(item.excerpt, task);
+    const autoClosable = autoCloseEnabled && looksLikeCompletedDelivery(item.excerpt, task);
     const isRunning = task?.status === "running" || task?.status === "queued";
 
     candidates.push({
@@ -575,7 +594,7 @@ export function collectBriefingCandidates(
       defaultReason: autoClosable
         ? "任务已完整交付且无待决问题，自动归档收尾"
         : "等待你确认或拍板后再推进",
-      canAutoClose: !isRunning,
+      canAutoClose: autoCloseEnabled && !isRunning,
     });
   }
 
@@ -611,7 +630,7 @@ export function collectBriefingCandidates(
         : alert.kind === "queued"
           ? "排队等待调度中，可先观察"
           : "后台仍在执行，暂无需人工介入",
-      canAutoClose: !isRunning && alert.kind !== "waiting",
+      canAutoClose: autoCloseEnabled && !isRunning && alert.kind !== "waiting",
     });
   }
 
@@ -672,26 +691,51 @@ export function collectBriefingCandidates(
   return candidates;
 }
 
-export function buildBriefingTriagePrompt(candidates: ReadonlyArray<BriefingCandidate>): string {
+export interface BriefingTriagePromptOptions {
+  readonly autoCloseEnabled?: boolean;
+  readonly autoClosePrompt?: string;
+  readonly needsYouPrompt?: string;
+}
+
+export function buildBriefingTriagePrompt(
+  candidates: ReadonlyArray<BriefingCandidate>,
+  options?: BriefingTriagePromptOptions,
+): string {
+  const autoCloseEnabled = options?.autoCloseEnabled !== false;
+  const autoCloseCriteria = options?.autoClosePrompt?.trim() || DEFAULT_BRIEFING_AUTO_CLOSE_PROMPT;
+  const needsYouCriteria = options?.needsYouPrompt?.trim() || DEFAULT_NEEDS_YOU_PROMPT;
   const payload = candidates.map((c) => ({
     id: c.id,
     source: c.source,
     title: c.title,
     meta: c.meta ?? "",
     detail: c.detail ?? "",
-    canAutoClose: c.canAutoClose,
+    canAutoClose: autoCloseEnabled && c.canAutoClose,
     defaultTier: c.defaultTier,
   }));
+  const needsYouRule = `- "needs_you"：符合以下「需要人工处理」标准时使用（涉及权限/命令审批、失败报错或不可逆决策时务必归入此类，审批/不可逆决策设 "approval": true）：\n  ${needsYouCriteria}`;
+  const tierRules = autoCloseEnabled
+    ? [
+        needsYouRule,
+        `- "auto_closed"：仅当 canAutoClose=true 且符合以下自动收尾标准时使用，由 Agent 自动归档收尾：\n  ${autoCloseCriteria}`,
+        '- "low"：外部等待、可恢复的临时中断、免打扰知会、或非阻塞的低优提醒，默认折叠。',
+      ]
+    : [
+        needsYouRule,
+        '- "low"：外部等待、可恢复的临时中断、免打扰知会、或非阻塞的低优提醒，默认折叠。',
+        '- 当前已关闭 Agent 自动收尾：不要输出 "auto_closed"，所有条目仅归类为 "needs_you" 或 "low"。',
+      ];
+  const outputFormat = autoCloseEnabled
+    ? '[{"id":"...","tier":"needs_you|auto_closed|low","approval":false,"reason":"不超过30字的中文判定依据"}]'
+    : '[{"id":"...","tier":"needs_you|low","approval":false,"reason":"不超过30字的中文判定依据"}]';
   return [
     "你是每日简报的分拣助手。请审阅以下待汇总条目，判断每条是否真正需要人接手，输出严格 JSON 数组，不要输出任何额外解释或 Markdown 之外的废话。",
     "",
     "分类规则：",
-    '- "needs_you"：真正需要人拍板、授权、补充信息或处理不可自动恢复的失败。若涉及权限/命令审批或不可逆决策，设 "approval": true。',
-    '- "auto_closed"：仅当 canAutoClose=true 且条目已完整交付、无待决问题、无需人再看时使用，由 Agent 自动归档收尾。',
-    '- "low"：外部等待、可恢复的临时中断、免打扰知会、或非阻塞的低优提醒，默认折叠。',
+    ...tierRules,
     "",
     "每条输出格式：",
-    '[{"id":"...","tier":"needs_you|auto_closed|low","approval":false,"reason":"不超过30字的中文判定依据"}]',
+    outputFormat,
     "",
     "待分拣条目：",
     JSON.stringify(payload, null, 2),

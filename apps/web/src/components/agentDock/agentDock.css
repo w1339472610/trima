@@ -438,6 +438,39 @@
   line-height: 1.45;
 }
 
+.adock-compact .mx-bubble[data-kind="live"] {
+  width: 100%;
+  padding: 7px 9px;
+}
+
+.adock-compact .mx-thread {
+  max-width: 100%;
+  padding: 6px 9px;
+  border-radius: 10px;
+}
+
+.adock-compact .mx-thread[data-docked],
+.adock-compact .mx-bubble[data-kind="live"] > .mx-thread[data-docked] {
+  width: calc(100% + 18px);
+  max-width: none;
+  margin: 7px -9px -7px;
+  padding: 7px 9px 8px;
+  border-radius: 0 0 12px 12px;
+}
+
+.adock-compact .mx-thread b {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.adock-compact .mx-topic-chip {
+  max-width: 100%;
+  margin: 0;
+}
+
 .adock-chat-empty-rich {
   flex: 1;
   display: flex;

@@ -1,7 +1,16 @@
 import * as Schema from "effect/Schema";
 
 import { AuthEnvironmentScope, AuthMcpClientAccess } from "./auth.ts";
-import { EnvironmentId, ThreadId, TrimmedNonEmptyString, TurnItemId } from "./baseSchemas.ts";
+import {
+  EnvironmentId,
+  ProjectId,
+  RunId,
+  ThreadId,
+  TrimmedNonEmptyString,
+  TurnItemId,
+} from "./baseSchemas.ts";
+import { BotAssistantId, BotAvatarEyes, BotAvatarShape } from "./bot.ts";
+import { RuntimeMode } from "./providerPolicy.ts";
 
 /**
  * A link from this environment to another one (the peer). This environment
@@ -299,3 +308,80 @@ export class ThreadHandoffError extends Schema.TaggedError<ThreadHandoffError>()
     cause: Schema.optionalKey(Schema.Defect()),
   },
 ) {}
+
+/**
+ * Peer-link routes for discovering and invoking a linked environment's local bots.
+ * Each server serves only its own local assistants (never recursing to other peers).
+ */
+const PEER_LINK_BOT_ROUTE_PREFIX = "/api/links/bot";
+export const PEER_LINK_BOT_ROSTER_ROUTE = `${PEER_LINK_BOT_ROUTE_PREFIX}/roster`;
+export const PEER_LINK_BOT_ASK_ROUTE = `${PEER_LINK_BOT_ROUTE_PREFIX}/ask`;
+export const PEER_LINK_BOT_STOP_ROUTE = `${PEER_LINK_BOT_ROUTE_PREFIX}/stop`;
+
+export const PeerBotRosterEntry = Schema.Struct({
+  id: BotAssistantId,
+  name: TrimmedNonEmptyString,
+  tagline: Schema.String,
+  avatarInk: Schema.optionalKey(Schema.String),
+  avatarShape: Schema.optionalKey(BotAvatarShape),
+  avatarEyes: Schema.optionalKey(BotAvatarEyes),
+  avatarEmoji: Schema.optionalKey(Schema.String),
+  avatarImage: Schema.optionalKey(Schema.String),
+  canDispatch: Schema.Boolean,
+  workspaceRoot: Schema.String,
+  runtimeMode: RuntimeMode,
+});
+export type PeerBotRosterEntry = typeof PeerBotRosterEntry.Type;
+
+export const PeerBotRosterResult = Schema.Struct({
+  assistants: Schema.Array(PeerBotRosterEntry),
+});
+export type PeerBotRosterResult = typeof PeerBotRosterResult.Type;
+
+export const PeerBotAskInput = Schema.Struct({
+  assistantId: BotAssistantId,
+  prompt: TrimmedNonEmptyString,
+  title: Schema.optionalKey(TrimmedNonEmptyString),
+  /** Existing remote thread id to continue; omitted starts a new thread on the peer. */
+  threadId: Schema.optionalKey(ThreadId),
+  /** Optional working directory on the peer overriding the assistant's default workspaceRoot. */
+  workspaceRoot: Schema.optionalKey(Schema.String),
+  channelName: Schema.optionalKey(Schema.String),
+  requesterName: Schema.optionalKey(Schema.String),
+});
+export type PeerBotAskInput = typeof PeerBotAskInput.Type;
+
+export const PeerBotAskResult = Schema.Struct({
+  threadId: ThreadId,
+  projectId: ProjectId,
+  runId: RunId,
+  afterSequence: Schema.Number,
+});
+export type PeerBotAskResult = typeof PeerBotAskResult.Type;
+
+export const PeerBotStopInput = Schema.Struct({
+  threadId: ThreadId,
+  runId: Schema.optionalKey(RunId),
+});
+export type PeerBotStopInput = typeof PeerBotStopInput.Type;
+
+export const PeerBotStopResult = Schema.Struct({
+  stopped: Schema.Boolean,
+});
+export type PeerBotStopResult = typeof PeerBotStopResult.Type;
+
+export class PeerLinkBotError extends Schema.TaggedError<PeerLinkBotError>()("PeerLinkBotError", {
+  reason: Schema.Literals([
+    "disabled",
+    "unknown_link",
+    "expired",
+    "rejected",
+    "unreachable",
+    "incompatible",
+    "assistant_not_found",
+    "failed",
+  ]),
+  label: Schema.NullOr(Schema.String),
+  message: Schema.String,
+  cause: Schema.optionalKey(Schema.Defect()),
+}) {}

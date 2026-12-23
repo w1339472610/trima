@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { IsoDateTime, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { EnvironmentId, IsoDateTime, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
 import { ProviderOptionSelections } from "./model.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
@@ -12,6 +12,46 @@ import { RuntimeMode } from "./providerPolicy.ts";
  */
 export const BotAssistantId = Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]{1,64}$/));
 export type BotAssistantId = typeof BotAssistantId.Type;
+
+const BOT_REMOTE_ASSISTANT_PREFIX = "remote:";
+
+export const BotRemoteAssistantId = Schema.String.check(
+  Schema.isPattern(/^remote:[a-zA-Z0-9._-]+:[a-zA-Z0-9_-]{1,64}$/),
+);
+export type BotRemoteAssistantId = typeof BotRemoteAssistantId.Type;
+
+/** Either a local assistant id or a qualified remote assistant id (`remote:<envId>:<assistantId>`). */
+export const BotParticipantId = Schema.Union([BotAssistantId, BotRemoteAssistantId]);
+export type BotParticipantId = typeof BotParticipantId.Type;
+
+export function makeRemoteAssistantId(
+  environmentId: string,
+  remoteAssistantId: string,
+): BotRemoteAssistantId {
+  return `${BOT_REMOTE_ASSISTANT_PREFIX}${environmentId}:${remoteAssistantId}` as BotRemoteAssistantId;
+}
+
+function parseRemoteAssistantId(
+  id: string,
+): { readonly environmentId: EnvironmentId; readonly remoteAssistantId: BotAssistantId } | null {
+  if (!id.startsWith(BOT_REMOTE_ASSISTANT_PREFIX)) return null;
+  const rest = id.slice(BOT_REMOTE_ASSISTANT_PREFIX.length);
+  const sep = rest.indexOf(":");
+  if (sep <= 0 || sep === rest.length - 1) return null;
+  const envPart = rest.slice(0, sep);
+  const assistantPart = rest.slice(sep + 1);
+  if (!/^[a-zA-Z0-9._-]+$/.test(envPart) || !/^[a-zA-Z0-9_-]{1,64}$/.test(assistantPart)) {
+    return null;
+  }
+  return {
+    environmentId: EnvironmentId.make(envPart),
+    remoteAssistantId: assistantPart as BotAssistantId,
+  };
+}
+
+export function isRemoteAssistantId(id: string): boolean {
+  return parseRemoteAssistantId(id) !== null;
+}
 
 export const BotModelSelection = Schema.Struct({
   instanceId: TrimmedNonEmptyString,
@@ -159,6 +199,44 @@ export const BotAssistant = Schema.Struct({
 });
 export type BotAssistant = typeof BotAssistant.Type;
 
+export const BotRemotePeerState = Schema.Literals([
+  "reachable",
+  "unreachable",
+  "expired",
+  "incompatible",
+]);
+export type BotRemotePeerState = typeof BotRemotePeerState.Type;
+
+/** Lightweight read-only mirror of an assistant discovered on a linked peer environment. */
+export const BotRemoteAssistant = Schema.Struct({
+  id: BotRemoteAssistantId,
+  remoteAssistantId: BotAssistantId,
+  environmentId: EnvironmentId,
+  environmentLabel: Schema.String,
+  status: BotRemotePeerState,
+  name: TrimmedNonEmptyString,
+  tagline: Schema.String,
+  avatarInk: Schema.optionalKey(Schema.String),
+  avatarShape: Schema.optionalKey(BotAvatarShape),
+  avatarEyes: Schema.optionalKey(BotAvatarEyes),
+  avatarEmoji: Schema.optionalKey(Schema.String),
+  avatarImage: Schema.optionalKey(Schema.String),
+  canDispatch: Schema.Boolean,
+  workspaceRoot: Schema.String,
+  runtimeMode: RuntimeMode,
+});
+export type BotRemoteAssistant = typeof BotRemoteAssistant.Type;
+
+/** Health summary of a linked peer environment as last probed for its bot roster. */
+export const BotRemotePeer = Schema.Struct({
+  environmentId: EnvironmentId,
+  label: Schema.String,
+  status: BotRemotePeerState,
+  assistantCount: Schema.Number,
+  error: Schema.optionalKey(Schema.String),
+});
+export type BotRemotePeer = typeof BotRemotePeer.Type;
+
 export const BotChannelKind = Schema.Literals(["dm", "channel"]);
 export type BotChannelKind = typeof BotChannelKind.Type;
 
@@ -188,9 +266,9 @@ export const BotChannel = Schema.Struct({
   name: TrimmedNonEmptyString,
   kind: Schema.optionalKey(BotChannelKind),
   /** The assistant this private chat is with, when `kind === "dm"`. */
-  assistantId: Schema.optionalKey(BotAssistantId),
-  /** Assistants in this channel, when `kind === "channel"`. Omitted means all assistants. */
-  memberIds: Schema.optionalKey(Schema.Array(BotAssistantId)),
+  assistantId: Schema.optionalKey(BotParticipantId),
+  /** Assistants in this channel, when `kind === "channel"`. Omitted means all local assistants. */
+  memberIds: Schema.optionalKey(Schema.Array(BotParticipantId)),
   /** Optional assistant that replies automatically to unmentioned messages in this channel (off when omitted). */
   autoReplyAssistantId: Schema.optionalKey(BotAssistantId),
   /** Whether completed tasks wake the supervisor and `@mentions` hand off in this channel (defaults to true). */
@@ -323,6 +401,27 @@ export const BotChoiceCard = Schema.Struct({
 });
 export type BotChoiceCard = typeof BotChoiceCard.Type;
 
+export const BotAssistantProposalState = Schema.Literals(["pending", "confirmed", "cancelled"]);
+export type BotAssistantProposalState = typeof BotAssistantProposalState.Type;
+
+export const BotAssistantProposal = Schema.Struct({
+  state: BotAssistantProposalState,
+  /** Proposed assistants (while pending/cancelled) or the created assistants (once confirmed). */
+  assistants: Schema.Array(BotAssistant),
+});
+export type BotAssistantProposal = typeof BotAssistantProposal.Type;
+
+export const BotAssistantProposalOverride = Schema.Struct({
+  id: BotAssistantId,
+  name: TrimmedNonEmptyString,
+  tagline: Schema.optionalKey(Schema.String),
+  job: Schema.optionalKey(Schema.String),
+  avatarInk: Schema.optionalKey(Schema.String),
+  avatarShape: Schema.optionalKey(BotAvatarShape),
+  avatarEyes: Schema.optionalKey(BotAvatarEyes),
+});
+export type BotAssistantProposalOverride = typeof BotAssistantProposalOverride.Type;
+
 export const BotDigestItemTone = Schema.Literals(["warn", "error", "info"]);
 export type BotDigestItemTone = typeof BotDigestItemTone.Type;
 
@@ -415,6 +514,7 @@ export const BotMessage = Schema.Struct({
   mentions: Schema.Array(Schema.String),
   card: Schema.optionalKey(BotMessageCard),
   choice: Schema.optionalKey(BotChoiceCard),
+  assistantProposal: Schema.optionalKey(BotAssistantProposal),
   digest: Schema.optionalKey(BotDigestCard),
   reacts: Schema.optionalKey(Schema.Array(BotReaction)),
   /** Several messages reached the assistant in one turn; the answer is on the first. */
@@ -443,7 +543,7 @@ export const BotTask = Schema.Struct({
   title: TrimmedNonEmptyString,
   brief: Schema.String,
   requesterId: BotAssistantId,
-  doerId: BotAssistantId,
+  doerId: BotParticipantId,
   channelId: Schema.String,
   /** Origin channel when dispatched from a different channel or DM than `channelId`. */
   originChannelId: Schema.optionalKey(Schema.String),
@@ -519,9 +619,11 @@ export type BotInboxItem = typeof BotInboxItem.Type;
 /** Where an assistant's durable thread for a channel (or one of its topics) is, so the client can open it. */
 export const BotBinding = Schema.Struct({
   channelId: Schema.String,
-  assistantId: BotAssistantId,
+  assistantId: BotParticipantId,
   /** Set when this binding belongs to a non-task topic in the channel; omitted for the main flow. */
   thread: Schema.optionalKey(Schema.Number),
+  /** Set when the underlying thread lives on a linked remote environment (omitted = local). */
+  environmentId: Schema.optionalKey(EnvironmentId),
   threadId: Schema.String,
   projectId: Schema.String,
   /** Highest channel message seq this session has already seen (delta cursor for room history). */
@@ -581,11 +683,20 @@ export type BotProactiveStallAction = typeof BotProactiveStallAction.Type;
 export const BotProactiveBriefingDays = Schema.Literals(["weekdays", "daily"]);
 export type BotProactiveBriefingDays = typeof BotProactiveBriefingDays.Type;
 
+export const DEFAULT_BRIEFING_AUTO_CLOSE_PROMPT =
+  "仅当条目已完整交付、无待决问题、无需人再确认或验收时，自动归档收尾。涉及审批、权限授权、失败报错或需要人拍板的事项不要自动收尾。";
+
+export const DEFAULT_NEEDS_YOU_PROMPT =
+  "需要用户拍板、审批授权、补充信息、验收确认，或任务失败且无法自动恢复时，标为「需要你」（去处理）。";
+
 export const BotProactiveConfig = Schema.Struct({
   enabled: Schema.Boolean,
   briefingEnabled: Schema.Boolean,
   briefingTime: Schema.String,
   briefingDays: BotProactiveBriefingDays,
+  briefingAutoClose: Schema.optionalKey(Schema.Boolean),
+  briefingAutoClosePrompt: Schema.optionalKey(Schema.String),
+  needsYouPrompt: Schema.optionalKey(Schema.String),
   onInterrupted: BotProactiveInterruptedAction,
   onStall: BotProactiveStallAction,
   stallMinutes: Schema.Number,
@@ -704,6 +815,10 @@ export const BotSnapshot = Schema.Struct({
   topicSubscriptions: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
   /** Explicit per-topic archived flags keyed by `${channelId}:${rootSeq}`. */
   archivedTopics: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
+  /** Read-only assistants discovered from linked peer environments. */
+  remoteAssistants: Schema.optionalKey(Schema.Array(BotRemoteAssistant)),
+  /** Linked peer environments last probed for remote bots (including unreachable ones). */
+  remotePeers: Schema.optionalKey(Schema.Array(BotRemotePeer)),
 });
 export type BotSnapshot = typeof BotSnapshot.Type;
 
@@ -778,13 +893,13 @@ export const BotCommand = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("createChannel"),
     name: TrimmedNonEmptyString,
-    memberIds: Schema.optionalKey(Schema.Array(BotAssistantId)),
+    memberIds: Schema.optionalKey(Schema.Array(BotParticipantId)),
   }),
   Schema.Struct({
     type: Schema.Literal("updateChannel"),
     channelId: Schema.String,
     name: Schema.optionalKey(TrimmedNonEmptyString),
-    memberIds: Schema.optionalKey(Schema.Array(BotAssistantId)),
+    memberIds: Schema.optionalKey(Schema.Array(BotParticipantId)),
     avatar: Schema.optionalKey(Schema.NullOr(BotChannelAvatar)),
     autoReplyAssistantId: Schema.optionalKey(Schema.NullOr(BotAssistantId)),
     autoFollowUp: Schema.optionalKey(Schema.Boolean),
@@ -798,7 +913,8 @@ export const BotCommand = Schema.Union([
     type: Schema.Literal("clearChannelHistory"),
     channelId: Schema.String,
   }),
-  Schema.Struct({ type: Schema.Literal("openDm"), assistantId: BotAssistantId }),
+  Schema.Struct({ type: Schema.Literal("openDm"), assistantId: BotParticipantId }),
+  Schema.Struct({ type: Schema.Literal("refreshRemoteAssistants") }),
   Schema.Struct({
     type: Schema.Literal("markRead"),
     channelId: Schema.String,
@@ -863,6 +979,14 @@ export const BotCommand = Schema.Union([
     answer: TrimmedNonEmptyString,
     /** Marks the pick as sent from an external channel, so its reply goes back there. */
     clientRef: Schema.optionalKey(Schema.String),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("resolveAssistantProposal"),
+    channelId: Schema.String,
+    seq: Schema.Number,
+    action: Schema.Literals(["confirm", "cancel", "reopen"]),
+    /** Kept (and optionally edited) assistants to create when `action === "confirm"`. */
+    assistants: Schema.optionalKey(Schema.Array(BotAssistantProposalOverride)),
   }),
   Schema.Struct({
     type: Schema.Literal("saveNotes"),

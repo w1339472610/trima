@@ -197,6 +197,9 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Serves a thread's stream, history pages and item detail to a link's session
       (`PEER_LINK_THREAD_STREAM_ROUTE`), so a client of the linking environment can read it. */
   linkThreadStream: Schema.optionalKey(Schema.Boolean),
+  /** Serves this environment's local bot roster and accepts remote bot asks over a peer link
+      (`PEER_LINK_BOT_ROSTER_ROUTE`, `PEER_LINK_BOT_ASK_ROUTE`, `PEER_LINK_BOT_STOP_ROUTE`). */
+  linkBot: Schema.optionalKey(Schema.Boolean),
   /** A full-access link can ask this server for a one-time pairing credential for a client
       of the linking environment. Absent on servers from before it. */
   linkClientPairing: Schema.optionalKey(Schema.Boolean),

@@ -1,7 +1,6 @@
 import type { BotChannelAvatar, ServerProvider } from "@t3tools/contracts";
 import {
   ChevronLeftIcon,
-  ChevronRightIcon,
   MinusIcon,
   PencilIcon,
   PlusIcon,
@@ -676,34 +675,26 @@ export function ChannelSettingsDrawer(props: {
 
           {(canClear || canDelete) && (
             <div className="mx-chset-section">
-              <div className="mx-chset-group-card">
-                {canClear && (
-                  <button
-                    type="button"
-                    className="mx-chset-action-row"
-                    onClick={() => setConfirmClear(true)}
-                  >
-                    <span className="mx-chset-action-left">
-                      <Trash2Icon className="size-3.5" />
-                      <span>清空聊天记录</span>
-                    </span>
-                    <ChevronRightIcon className="mx-chset-action-chev size-3.5" />
-                  </button>
-                )}
-                {canDelete && (
-                  <button
-                    type="button"
-                    className="mx-chset-action-row"
-                    onClick={() => setConfirmDelete(true)}
-                  >
-                    <span className="mx-chset-action-left">
-                      <Trash2Icon className="size-3.5" />
-                      <span>删除频道</span>
-                    </span>
-                    <ChevronRightIcon className="mx-chset-action-chev size-3.5" />
-                  </button>
-                )}
-              </div>
+              {canClear && (
+                <button
+                  type="button"
+                  className="mx-chset-danger-btn"
+                  onClick={() => setConfirmClear(true)}
+                >
+                  <Trash2Icon className="size-3.5" />
+                  <span>清空聊天记录</span>
+                </button>
+              )}
+              {canDelete && (
+                <button
+                  type="button"
+                  className="mx-chset-danger-btn"
+                  onClick={() => setConfirmDelete(true)}
+                >
+                  <Trash2Icon className="size-3.5" />
+                  <span>删除频道</span>
+                </button>
+              )}
             </div>
           )}
         </div>

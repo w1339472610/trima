@@ -1135,6 +1135,61 @@ it("renders left-rail daily briefing with inline prose, folded auto-closed/low g
   expect(actDigestItem).toHaveBeenCalledWith("dm-lead", 31, "inbox:2", "reopen_auto", undefined);
 });
 
+it("stacks daily briefing section labels above their items on desktop", async () => {
+  const actions = { ...makeActions(), actDigestItem: vi.fn() };
+  const briefingMessage: MxMessage = {
+    seq: 34,
+    roomId: "dm-lead",
+    by: "lead",
+    at: 2_000,
+    text: "【每日简报】",
+    kind: "text",
+    digest: {
+      kind: "briefing",
+      title: "每日简报",
+      summary: "1 项需接手",
+      items: [
+        {
+          id: "inbox:1",
+          title: "制作情人节网页",
+          meta: "停留 3 天 10 小时",
+          detail: "情人节网页已完成",
+          tier: "needs_you",
+          status: "open",
+          tone: "warn",
+          channelId: "dm-lead",
+        },
+      ],
+    },
+  };
+
+  await using screen = await render(
+    <div className="mx-root" style={{ width: 960 }}>
+      <style>{appStyles}</style>
+      <div className="mx-scroll-inner">
+        <MessageItem
+          space={space}
+          message={briefingMessage}
+          now={2_000}
+          userName="你"
+          actions={actions}
+          onOpenThread={vi.fn()}
+        />
+      </div>
+    </div>,
+    { router: false },
+  );
+
+  const railEl = screen.container.querySelector<HTMLElement>(".mx-brief-rail")!;
+  const itemsEl = screen.container.querySelector<HTMLElement>(".mx-brief-band-items")!;
+  const railRect = railEl.getBoundingClientRect();
+  const itemsRect = itemsEl.getBoundingClientRect();
+
+  expect(getComputedStyle(railEl).flexDirection).toBe("row");
+  expect(itemsRect.top).toBeGreaterThanOrEqual(railRect.bottom);
+  expect(Math.abs(itemsRect.left - railRect.left)).toBeLessThanOrEqual(2);
+});
+
 it("collapses a fully handled daily briefing into a single expandable line", async () => {
   const actions = { ...makeActions(), actDigestItem: vi.fn() };
   const settledBriefing: MxMessage = {

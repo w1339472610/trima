@@ -176,6 +176,16 @@ it("renders collapsible active, completed, and settled groups with bot status av
   await expect.element(screen.getByText("OAuth 回调超时修复")).toBeVisible();
   await expect.element(screen.getByText("修复登录按钮对齐")).toBeVisible();
 
+  // Hovering a waiting item exposes the 收尾 action alongside 去处理.
+  const waitingRow = screen.getByText("OAuth 回调超时修复").element().closest(".mx-fc-row-wrap")!;
+  await userEvent.hover(waitingRow);
+  const waitingArchiveBtn = waitingRow.querySelector<HTMLButtonElement>(
+    "button[aria-label='收尾']",
+  )!;
+  await userEvent.click(waitingArchiveBtn);
+  expect(actions.archiveTask).toHaveBeenCalledWith("t-wait", true);
+  expect(actions.openThread).not.toHaveBeenCalled();
+
   // Hovering a completed item exposes the 收尾 action.
   const completedRow = screen.getByText("修复登录按钮对齐").element().closest(".mx-fc-row-wrap")!;
   await userEvent.hover(completedRow);

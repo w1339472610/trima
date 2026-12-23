@@ -56,6 +56,7 @@ function adaptTask(task: BotTask, now: number): MxTask {
     ...(task.threadId !== null ? { sessionTitle: task.title } : {}),
     recordSeq: task.recordSeq,
     threadId: task.threadId,
+    ...(task.environmentId === undefined ? {} : { environmentId: task.environmentId }),
     ...(task.workspaceRoot === undefined ? {} : { workspaceRoot: task.workspaceRoot }),
     ...(task.modelSelection === undefined ? {} : { modelSelection: task.modelSelection }),
   };
@@ -81,7 +82,29 @@ export function adaptBotAssistants(assistants: BotSnapshot["assistants"]): MxAss
 
 /** Projects the server's `BotSnapshot` into the `MxSpace` shape the messenger UI renders. */
 export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
-  const assistants = adaptBotAssistants(snapshot.assistants);
+  const localAssistants = adaptBotAssistants(snapshot.assistants);
+  const remoteAssistants: MxAssistant[] = (snapshot.remoteAssistants ?? []).map((remote) => {
+    const look = botLook(remote.id, remote.avatarInk, remote.avatarShape);
+    return {
+      id: remote.id,
+      name: remote.name,
+      tagline: remote.tagline,
+      canDispatch: false,
+      ink: look.ink,
+      shape: look.shape,
+      ...(remote.avatarShape !== undefined ? { avatarShape: remote.avatarShape } : {}),
+      ...(remote.avatarEyes !== undefined ? { avatarEyes: remote.avatarEyes } : {}),
+      ...(remote.avatarEmoji !== undefined ? { avatarEmoji: remote.avatarEmoji } : {}),
+      ...(remote.avatarImage !== undefined ? { avatarImage: remote.avatarImage } : {}),
+      remote: {
+        environmentId: remote.environmentId,
+        environmentLabel: remote.environmentLabel,
+        status: remote.status,
+        remoteAssistantId: remote.remoteAssistantId,
+      },
+    };
+  });
+  const assistants = [...localAssistants, ...remoteAssistants];
 
   const tasksById = new Map<string, MxTask>();
   for (const task of snapshot.tasks) {
@@ -200,6 +223,9 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
               ...(message.choice.answer === undefined ? {} : { answer: message.choice.answer }),
             },
           }),
+      ...(message.assistantProposal === undefined
+        ? {}
+        : { assistantProposal: message.assistantProposal }),
       ...(message.digest === undefined
         ? {}
         : {
@@ -296,14 +322,14 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
     }
   }
 
-  const allAssistantIds = assistants.map((assistant) => assistant.id);
-  const validAssistantIdSet = new Set(allAssistantIds);
+  const localAssistantIds = localAssistants.map((assistant) => assistant.id);
+  const validAssistantIdSet = new Set(assistants.map((assistant) => assistant.id));
   const rooms: MxRoom[] = snapshot.channels.map((channel) => {
     const kind = channel.kind ?? "channel";
     const channelMemberIds =
       channel.memberIds !== undefined
         ? channel.memberIds.filter((id) => validAssistantIdSet.has(id))
-        : allAssistantIds;
+        : localAssistantIds;
     const autoReplyAssistantId =
       kind === "channel" &&
       channel.autoReplyAssistantId !== undefined &&
@@ -341,6 +367,7 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
     roomId: binding.channelId,
     assistantId: binding.assistantId,
     ...(binding.thread === undefined ? {} : { thread: binding.thread }),
+    ...(binding.environmentId === undefined ? {} : { environmentId: binding.environmentId }),
     threadId: binding.threadId,
   }));
 
@@ -369,6 +396,7 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
       ? { topicSubscriptions: snapshot.topicSubscriptions }
       : {}),
     ...(snapshot.archivedTopics !== undefined ? { archivedTopics: snapshot.archivedTopics } : {}),
+    ...(snapshot.remotePeers !== undefined ? { remotePeers: snapshot.remotePeers } : {}),
     now,
   };
 }

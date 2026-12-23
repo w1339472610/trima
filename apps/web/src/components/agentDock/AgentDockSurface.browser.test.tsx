@@ -480,3 +480,133 @@ it("keeps the floating quick-chat header above focused or hovered scrolled messa
   expect(hit).not.toBeNull();
   expect(headerButton.element().contains(hit)).toBe(true);
 });
+
+it("renders docked topic cards and topic chips in quick chat and jumps to the main window on click", async () => {
+  const onAction = vi.fn();
+  const topicSnapshot: BotSnapshot = {
+    ...sampleSnapshot,
+    messages: [
+      {
+        seq: 1,
+        channelId: "general",
+        by: "lead",
+        text: "已派给开发助手制作情人节网页。",
+        mentions: [],
+        createdAt: "2026-12-06T02:00:00.000Z",
+        card: {
+          kind: "task",
+          taskId: "task-valentine",
+          title: "制作情人节网页",
+          state: "done",
+          notes: [],
+        },
+      },
+      {
+        seq: 2,
+        channelId: "general",
+        thread: 1,
+        by: "dev",
+        text: "网页已经做好了，路径是 valentines-day/index.html。",
+        mentions: [],
+        createdAt: "2026-12-06T02:02:00.000Z",
+      },
+      {
+        seq: 3,
+        channelId: "general",
+        thread: 1,
+        by: "user",
+        text: "辛苦了，我看看。",
+        mentions: [],
+        createdAt: "2026-12-06T02:03:00.000Z",
+      },
+      {
+        seq: 4,
+        channelId: "general",
+        by: "lead",
+        text: "情人节网页已交付。",
+        mentions: [],
+        createdAt: "2026-12-06T02:04:00.000Z",
+        topicRefs: [
+          {
+            channelId: "general",
+            recordSeq: 1,
+            taskId: "task-valentine",
+            title: "制作情人节网页",
+          },
+        ],
+      },
+    ],
+    tasks: [
+      {
+        id: "task-valentine",
+        channelId: "general",
+        requestSeq: 1,
+        recordSeq: 1,
+        threadId: "thread-valentine",
+        projectId: "proj-valentine",
+        requesterId: "lead",
+        doerId: "dev",
+        title: "制作情人节网页",
+        brief: "制作一个情人节网页",
+        status: "done",
+        createdAt: "2026-12-06T02:00:00.000Z",
+        endedAt: "2026-12-06T02:03:00.000Z",
+      },
+    ],
+  };
+
+  await using screen = await render(
+    <AgentDockSurface
+      projection={makeProjection([], undefined, {
+        items: [channelItem],
+        snapshot: topicSnapshot,
+      })}
+      overlay={false}
+      onAction={onAction}
+    />,
+    { router: false },
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "大厅" }));
+  const dialog = screen.getByRole("dialog", { name: "大厅" });
+  expect(dialog).toBeVisible();
+
+  const dockedThreadButton = dialog
+    .element()
+    .querySelector<HTMLButtonElement>(".mx-thread[data-docked]");
+  expect(dockedThreadButton).not.toBeNull();
+  expect(dockedThreadButton?.textContent).toContain("✓ 已完成 · 2 条");
+  expect(dockedThreadButton?.textContent).toContain("网页已经做好了");
+
+  // Docked topic card should align flush with the compact bubble edges.
+  const parentBubble = dockedThreadButton?.closest<HTMLElement>(".mx-bubble");
+  expect(parentBubble).not.toBeNull();
+  const bubbleRect = parentBubble!.getBoundingClientRect();
+  const threadRect = dockedThreadButton!.getBoundingClientRect();
+  expect(Math.abs(threadRect.left - bubbleRect.left)).toBeLessThanOrEqual(1);
+  expect(Math.abs(threadRect.right - bubbleRect.right)).toBeLessThanOrEqual(1);
+  expect(Math.abs(threadRect.bottom - bubbleRect.bottom)).toBeLessThanOrEqual(1);
+
+  await userEvent.click(dockedThreadButton!);
+  expect(onAction).toHaveBeenLastCalledWith({
+    type: "openThread",
+    channelId: "general",
+    seq: 1,
+  });
+  expect(screen.getByRole("dialog", { name: "大厅" }).query()).toBeNull();
+
+  // Re-open quick chat and click the topic chip under the follow-up message.
+  await userEvent.click(screen.getByRole("button", { name: "大厅" }));
+  const reopenedDialog = screen.getByRole("dialog", { name: "大厅" });
+  const topicChip = reopenedDialog.element().querySelector<HTMLButtonElement>(".mx-topic-chip");
+  expect(topicChip).not.toBeNull();
+  expect(topicChip?.textContent).toContain("制作情人节网页");
+
+  await userEvent.click(topicChip!);
+  expect(onAction).toHaveBeenLastCalledWith({
+    type: "openThread",
+    channelId: "general",
+    seq: 1,
+  });
+  expect(screen.getByRole("dialog", { name: "大厅" }).query()).toBeNull();
+});

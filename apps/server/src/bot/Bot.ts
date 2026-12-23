@@ -1,4 +1,5 @@
 import {
+  type AuthMcpClientAccess,
   type BotAssistant,
   type BotBinding,
   type BotChannel,
@@ -10,6 +11,8 @@ import {
   type BotEarlierMessagesInput,
   type BotEarlierMessagesResult,
   BotError,
+  type BotParticipantId,
+  type BotRemoteAssistant,
   type BotSearchMessagesInput,
   type BotSearchMessagesResult,
   type BotTopicSearchHit,
@@ -32,11 +35,20 @@ import {
   type IsoDateTime,
   BOT_PROJECT_ID_PREFIX,
   CommandId,
+  EnvironmentId,
+  isRemoteAssistantId,
+  linkOriginIsFenced,
   MessageId,
   type ModelSelection,
   type OrchestrationV2BotOrigin,
+  type OrchestrationV2LinkOrigin,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
+  type PeerBotAskInput,
+  type PeerBotAskResult,
+  type PeerBotRosterEntry,
+  type PeerBotStopInput,
+  type PeerBotStopResult,
   type Project,
   ProjectId,
   type ProviderApprovalDecision,
@@ -82,6 +94,8 @@ import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts"
 import * as ProjectService from "../project/ProjectService.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as PeerBotClient from "../peer/PeerBotClient.ts";
+import * as PeerThreadRelay from "../peer/PeerThreadRelay.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import {
   applyDomainEvent,
@@ -140,7 +154,6 @@ import {
 import { makeFeishuBridge, type FeishuBridge } from "./feishu/bridge.ts";
 import {
   detectDependencyCycle,
-  findReplyMentionTargets,
   formatRequesterWakeText,
   formatUpstreamResultsBlock,
   isSilentWakeReply,
@@ -254,7 +267,7 @@ interface Turn {
   readonly followUpDepth: number;
   /** True when this turn was triggered by a task-completion wake or mention handoff. */
   readonly isWakeTurn: boolean;
-  /** Assistants already dispatched via `chat_start_task` in this turn (skipped by `@mention` handoff). */
+  /** Assistants already dispatched via `chat_start_task` or `chat_mention` in this turn. */
   readonly dispatchedAssistantIds: Set<string>;
   /** Topic thread root seq when this turn itself runs inside a topic (`undefined` in lobby/DM main timeline). */
   readonly thread: number | undefined;
@@ -266,6 +279,8 @@ interface Turn {
   firstDispatchSaid: string | undefined;
   /** Existing or cross-channel topics reused or acted upon during this turn, shown as quick links below the reply. */
   readonly referencedTopics: Array<BotTopicRef>;
+  /** Set when this turn's thread lives on a linked remote environment. */
+  readonly remoteEnvironmentId?: EnvironmentId | undefined;
 }
 
 interface LiveTurnEntry {
@@ -591,6 +606,40 @@ function resolveAssistant(assistants: ReadonlyArray<BotAssistant>, word: string 
     assistants.find((assistant) => assistant.name === needle) ??
     assistants.find((assistant) => assistant.name.includes(needle))
   );
+}
+
+type MentionTargetResolution =
+  | { readonly ok: true; readonly assistant: BotAssistant }
+  | {
+      readonly ok: false;
+      readonly reason: "empty" | "not_found" | "ambiguous";
+      readonly matches?: ReadonlyArray<BotAssistant>;
+    };
+
+/** Strict-first resolution for `chat_mention`: exact id/name, then unambiguous substring match. */
+function resolveMentionTarget(
+  candidates: ReadonlyArray<BotAssistant>,
+  raw: string,
+): MentionTargetResolution {
+  const needle = raw.trim().replace(/^@/, "");
+  if (needle === "") return { ok: false, reason: "empty" };
+  const exactId = candidates.find((candidate) => candidate.id === needle);
+  if (exactId !== undefined) return { ok: true, assistant: exactId };
+  const exactName = candidates.find((candidate) => candidate.name === needle);
+  if (exactName !== undefined) return { ok: true, assistant: exactName };
+  const lowered = needle.toLowerCase();
+  const ciId = candidates.find((candidate) => candidate.id.toLowerCase() === lowered);
+  if (ciId !== undefined) return { ok: true, assistant: ciId };
+  const ciName = candidates.find((candidate) => candidate.name.toLowerCase() === lowered);
+  if (ciName !== undefined) return { ok: true, assistant: ciName };
+  const partial = candidates.filter(
+    (candidate) =>
+      candidate.name.toLowerCase().includes(lowered) ||
+      candidate.id.toLowerCase().includes(lowered),
+  );
+  if (partial.length === 1) return { ok: true, assistant: partial[0]! };
+  if (partial.length > 1) return { ok: false, reason: "ambiguous", matches: partial };
+  return { ok: false, reason: "not_found" };
 }
 
 type PublicChannelResolution =
@@ -1275,6 +1324,10 @@ export class Bot extends Context.Service<
       threadId: string,
       input: BotPostToChannelInput,
     ) => Effect.Effect<string, BotError>;
+    readonly mentionAssistant: (
+      threadId: string,
+      input: { readonly assistant: string; readonly text: string },
+    ) => Effect.Effect<string, BotError>;
     readonly updateChannelNoticeFromThread: (
       threadId: string,
       input: BotUpdateChannelNoticeInput,
@@ -1296,6 +1349,16 @@ export class Bot extends Context.Service<
       readonly channelId?: string | undefined;
       readonly syncFeishu?: boolean | undefined;
     }) => Effect.Effect<void>;
+    /** Returns only this environment's local assistants for peer-link roster discovery. */
+    readonly getLocalRoster: () => Effect.Effect<ReadonlyArray<PeerBotRosterEntry>>;
+    /** Runs or continues a turn on a local assistant on behalf of a linked peer environment. */
+    readonly runRemoteAsk: (
+      input: PeerBotAskInput & { readonly linkOrigin: OrchestrationV2LinkOrigin },
+    ) => Effect.Effect<PeerBotAskResult, BotError>;
+    /** Interrupts a running remote-ask thread on behalf of a linked peer environment. */
+    readonly stopRemoteAsk: (
+      input: PeerBotStopInput & { readonly linkOrigin: OrchestrationV2LinkOrigin },
+    ) => Effect.Effect<PeerBotStopResult, BotError>;
   }
 >()("t3/bot/Bot") {}
 
@@ -1317,6 +1380,16 @@ const make = Effect.gen(function* () {
   const serverSettings = Option.getOrUndefined(
     yield* Effect.serviceOption(ServerSettings.ServerSettingsService),
   );
+  const peerBotClient = Option.getOrUndefined(
+    yield* Effect.serviceOption(PeerBotClient.PeerBotClient),
+  );
+  const peerThreadRelay = Option.getOrUndefined(
+    yield* Effect.serviceOption(PeerThreadRelay.PeerThreadRelay),
+  );
+  let latestRemoteRosters: PeerBotClient.PeerBotRostersSnapshot = { assistants: [], peers: [] };
+  let lastRemoteRosterRefreshAt = 0;
+  let remoteRosterRefreshInFlight = false;
+  const REMOTE_ROSTER_TTL_MS = 15_000;
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   let feishuBridge: FeishuBridge | undefined;
 
@@ -1620,6 +1693,12 @@ const make = Effect.gen(function* () {
       ...(state.archivedTopics !== undefined && Object.keys(state.archivedTopics).length > 0
         ? { archivedTopics: state.archivedTopics }
         : {}),
+      ...(latestRemoteRosters.assistants.length > 0
+        ? { remoteAssistants: [...latestRemoteRosters.assistants] }
+        : {}),
+      ...(latestRemoteRosters.peers.length > 0
+        ? { remotePeers: [...latestRemoteRosters.peers] }
+        : {}),
     };
   };
 
@@ -1629,9 +1708,80 @@ const make = Effect.gen(function* () {
     return PubSub.publish(changes, snap);
   };
 
+  const sameRemoteRosters = (
+    left: PeerBotClient.PeerBotRostersSnapshot,
+    right: PeerBotClient.PeerBotRostersSnapshot,
+  ): boolean => {
+    if (
+      left.assistants.length !== right.assistants.length ||
+      left.peers.length !== right.peers.length
+    ) {
+      return false;
+    }
+    for (let i = 0; i < left.peers.length; i += 1) {
+      const a = left.peers[i]!;
+      const b = right.peers[i]!;
+      if (
+        a.environmentId !== b.environmentId ||
+        a.label !== b.label ||
+        a.status !== b.status ||
+        a.assistantCount !== b.assistantCount ||
+        a.error !== b.error
+      ) {
+        return false;
+      }
+    }
+    for (let i = 0; i < left.assistants.length; i += 1) {
+      const a = left.assistants[i]!;
+      const b = right.assistants[i]!;
+      if (
+        a.id !== b.id ||
+        a.name !== b.name ||
+        a.tagline !== b.tagline ||
+        a.status !== b.status ||
+        a.environmentLabel !== b.environmentLabel ||
+        a.workspaceRoot !== b.workspaceRoot
+      ) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const refreshRemoteRosters = Effect.fn("Bot.refreshRemoteRosters")(function* (force = false) {
+    if (peerBotClient === undefined) return latestRemoteRosters;
+    const nowMs = yield* Clock.currentTimeMillis;
+    if (
+      !force &&
+      (remoteRosterRefreshInFlight || nowMs - lastRemoteRosterRefreshAt < REMOTE_ROSTER_TTL_MS)
+    ) {
+      return latestRemoteRosters;
+    }
+    remoteRosterRefreshInFlight = true;
+    const next = yield* peerBotClient.readRosters().pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          remoteRosterRefreshInFlight = false;
+        }),
+      ),
+    );
+    lastRemoteRosterRefreshAt = yield* Clock.currentTimeMillis;
+    const changed = !sameRemoteRosters(next, latestRemoteRosters);
+    latestRemoteRosters = next;
+    if (changed) {
+      const state = yield* Ref.get(stateRef);
+      const seq = yield* Ref.updateAndGet(seqRef, (count) => count + 1);
+      yield* publishSnapshot(state, seq);
+    }
+    return next;
+  });
+
   const current = Effect.gen(function* () {
     const [seq, state] = yield* Effect.all([Ref.get(seqRef), Ref.get(stateRef)]);
     yield* refreshDocsCache(state.channels);
+    if (peerBotClient !== undefined) {
+      yield* refreshRemoteRosters(false).pipe(Effect.forkDetach);
+    }
     return toSnapshot(state, seq);
   });
 
@@ -2021,6 +2171,14 @@ const make = Effect.gen(function* () {
     return { provider, selection: { instanceId: provider.instanceId, model } };
   });
 
+  const clampRuntimeModeForLink = (
+    requested: BotAssistant["runtimeMode"],
+    access: AuthMcpClientAccess,
+  ): BotAssistant["runtimeMode"] => {
+    if (access === "read-only") return "approval-required";
+    return RUNTIME_MODE_RANK[requested] <= RUNTIME_MODE_RANK[access] ? requested : access;
+  };
+
   /** A new thread in the assistant's workspace (or a task's override directory), for a task or for a channel. */
   const launch = Effect.fn("Bot.launch")(function* (input: {
     readonly assistant: BotAssistant;
@@ -2031,6 +2189,8 @@ const make = Effect.gen(function* () {
     readonly botOrigin: OrchestrationV2BotOrigin;
     readonly workspaceRoot?: string | undefined;
     readonly modelSelection?: BotModelSelection | undefined;
+    readonly linkOrigin?: OrchestrationV2LinkOrigin | undefined;
+    readonly runtimeModeOverride?: BotAssistant["runtimeMode"] | undefined;
   }) {
     const project = yield* ensureProject(input.assistant, input.workspaceRoot);
     const { provider, selection } = yield* resolveModel(
@@ -2051,10 +2211,14 @@ const make = Effect.gen(function* () {
         projectId: project.id,
         title: input.title,
         modelSelection,
-        runtimeMode: supportedMode(input.assistant.runtimeMode, provider),
+        runtimeMode: supportedMode(
+          input.runtimeModeOverride ?? input.assistant.runtimeMode,
+          provider,
+        ),
         interactionMode: "default",
         workspaceStrategy: { type: "root" },
         ...(toolOverrides === undefined ? {} : { toolOverrides }),
+        ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
         ...(input.prompt === undefined
           ? {}
           : { initialMessage: { messageId, text: input.prompt, attachments: [] } }),
@@ -2254,12 +2418,20 @@ const make = Effect.gen(function* () {
           state.assistants.find((candidate) => candidate.id === task.doerId)?.name ?? task.doerId,
       }));
 
+    const proactive = normalizeProactiveConfig(state.proactive);
     const nextDepth = maxDepth + 1;
     const wakeText = formatRequesterWakeText({
       settled,
       activeSiblings,
       ...(blockedDownstream.length > 0 ? { blockedDownstream } : {}),
       nextDepth,
+      autoCloseEnabled: proactive.briefingAutoClose === true,
+      ...(proactive.briefingAutoClosePrompt !== undefined
+        ? { autoClosePrompt: proactive.briefingAutoClosePrompt }
+        : {}),
+      ...(proactive.needsYouPrompt !== undefined
+        ? { needsYouPrompt: proactive.needsYouPrompt }
+        : {}),
     });
 
     const sharedTopicSeq = settled[0]?.task.recordSeq;
@@ -2552,6 +2724,7 @@ const make = Effect.gen(function* () {
       readonly files?: ReadonlyArray<BotFileRef>;
       readonly htmlRenders?: ReadonlyArray<BotHtmlRenderRef>;
       readonly attachments?: ReadonlyArray<ChatAttachment>;
+      readonly skipAutoArchive?: boolean;
     },
   ): TurnEffect {
     const state = yield* Ref.get(stateRef);
@@ -2684,7 +2857,13 @@ const make = Effect.gen(function* () {
           },
         ]);
       }
-      const autoSettleHandoff = outcome === "done" && resolveEffectiveTaskMode(task) === "handoff";
+      const autoCloseEnabled =
+        normalizeProactiveConfig(latest.proactive).briefingAutoClose === true;
+      const autoSettleHandoff =
+        autoCloseEnabled &&
+        outcome === "done" &&
+        meta?.skipAutoArchive !== true &&
+        resolveEffectiveTaskMode(task) === "handoff";
       const markFailedNeedsYou = outcome === "failed";
       const item: BotInboxItem = {
         id: `inbox:${taskId}:${count + 1}`,
@@ -2796,17 +2975,23 @@ const make = Effect.gen(function* () {
     turn: Turn,
     run: OrchestrationV2Run | null,
     finalTrail: ReadonlyArray<BotWorkStep> = [],
+    overrideItems?: ReadonlyArray<OrchestrationV2TurnItem>,
   ): TurnEffect {
     const endedAtMs = yield* Clock.currentTimeMillis;
     const tookMs = Math.max(0, endedAtMs - turn.startedAtMs);
-    const records = yield* threads
-      .getThreadRecords(
-        ThreadId.make(turn.threadId),
-        ["turnItems"],
-        run === null ? {} : { turnItemRunIds: [run.id] },
-      )
-      .pipe(Effect.option);
-    const allItems = Option.isSome(records) ? records.value.turnItems : [];
+    const allItems =
+      overrideItems !== undefined
+        ? overrideItems
+        : yield* threads
+            .getThreadRecords(
+              ThreadId.make(turn.threadId),
+              ["turnItems"],
+              run === null ? {} : { turnItemRunIds: [run.id] },
+            )
+            .pipe(
+              Effect.map((records) => records.turnItems),
+              Effect.orElseSucceed(() => [] as ReadonlyArray<OrchestrationV2TurnItem>),
+            );
     const segments =
       turn.segments.length > 0
         ? turn.segments
@@ -2914,6 +3099,7 @@ const make = Effect.gen(function* () {
         trail: finalTrail,
         process: finalProcess,
         liveCardSeq: lastSegment.cardSeq,
+        ...(turn.dispatchedAssistantIds.size > 0 ? { skipAutoArchive: true } : {}),
         ...artifactFields,
       });
       return;
@@ -2978,9 +3164,10 @@ const make = Effect.gen(function* () {
         ? `已派发：${turn.crossChannelDispatches.join("；")}`
         : "（这一轮没有留下文字回答，过程在会话里。）";
     const silentWake =
-      turn.isWakeTurn &&
+      ((turn.isWakeTurn && isSilentWakeReply(outcome.text)) ||
+        (turn.dispatchedAssistantIds.size > 0 &&
+          (outcome.text.trim() === "" || isSilentWakeReply(outcome.text)))) &&
       ok &&
-      isSilentWakeReply(outcome.text) &&
       artifactFields.files === undefined &&
       artifactFields.htmlRenders === undefined &&
       artifactFields.attachments === undefined;
@@ -3051,8 +3238,9 @@ const make = Effect.gen(function* () {
     turn: Turn,
     run: OrchestrationV2Run | null,
     finalTrail: ReadonlyArray<BotWorkStep> = [],
+    overrideItems?: ReadonlyArray<OrchestrationV2TurnItem>,
   ) {
-    yield* finishAnswer(turn, run, finalTrail).pipe(
+    yield* finishAnswer(turn, run, finalTrail, overrideItems).pipe(
       Effect.ensuring(
         Effect.sync(() => {
           if (turns.get(turn.threadId) === turn) turns.delete(turn.threadId);
@@ -3068,159 +3256,15 @@ const make = Effect.gen(function* () {
         thread: context.task.recordSeq,
         assistantId: context.task.doerId,
       }).pipe(Effect.forkDetach);
-      if (run !== null && run.status === "completed") {
-        yield* handOffTopicMentions(turn, context.task.recordSeq, context.task.doerId).pipe(
-          Effect.forkDetach,
-        );
-      }
     } else if (context?.thread !== undefined && context.speaker !== undefined) {
       yield* runTopicReply({
         channelId: context.channelId,
         thread: context.thread,
         assistantId: context.speaker.id,
       }).pipe(Effect.forkDetach);
-      if (run !== null && run.status === "completed") {
-        yield* handOffTopicMentions(turn, context.thread, context.speaker.id).pipe(
-          Effect.forkDetach,
-        );
-      }
     } else {
       yield* drainPendingBatch(turn.threadId).pipe(Effect.forkDetach);
-      if (
-        turn.taskId === undefined &&
-        run !== null &&
-        run.status === "completed" &&
-        context?.kind === "channel" &&
-        context.speaker !== undefined
-      ) {
-        yield* handOffChannelMentions(turn, context.speaker.id).pipe(Effect.forkDetach);
-      }
     }
-  });
-
-  const handOffTopicMentions = Effect.fn("Bot.handOffTopicMentions")(function* (
-    turn: Turn,
-    topicThread: number,
-    speakerId: string,
-  ): TurnEffect {
-    if (turn.followUpDepth >= MAX_FOLLOW_UP_DEPTH) return;
-    const state = yield* Ref.get(stateRef);
-    const channel = state.channels.find((candidate) => candidate.id === turn.channelId);
-    if (channel === undefined) return;
-    if (channel.kind !== "dm" && channel.autoFollowUp === false) return;
-    const firstRequestSeq = turn.requests[0] ?? turn.cardSeq;
-    if ((channel.stoppedThroughSeq ?? 0) >= firstRequestSeq) return;
-    const lastCardSeq = turn.segments.at(-1)?.cardSeq ?? turn.cardSeq;
-    const directCard = findMessage(state, turn.channelId, lastCardSeq);
-    const answerMsg =
-      directCard !== undefined && directCard.thread === topicThread && directCard.by === speakerId
-        ? directCard
-        : state.messages.findLast(
-            (candidate) =>
-              candidate.channelId === turn.channelId &&
-              candidate.thread === topicThread &&
-              candidate.by === speakerId &&
-              (candidate.card?.kind === "task-result" || candidate.card?.kind === "answer"),
-          );
-    if (
-      answerMsg === undefined ||
-      answerMsg.text.trim() === "" ||
-      isSilentWakeReply(answerMsg.text)
-    ) {
-      return;
-    }
-    const members = channelAssistants(state, channel);
-    const mentionPool = channel.kind === "dm" ? state.assistants : members;
-    const targets = findReplyMentionTargets(
-      answerMsg.text,
-      mentionPool,
-      speakerId,
-      turn.dispatchedAssistantIds,
-    );
-    if (targets.length === 0) return;
-    const nextDepth = turn.followUpDepth + 1;
-    const createdAt = yield* now();
-    const enqueued = yield* mutate((latest) => {
-      let seq = nextSeq(latest, turn.channelId);
-      const cards: BotMessage[] = [];
-      for (const target of targets) {
-        cards.push({
-          seq,
-          channelId: turn.channelId,
-          by: target.id,
-          thread: topicThread,
-          replyTo: answerMsg.seq,
-          text: "",
-          mentions: [],
-          createdAt,
-          card: { kind: "answer", state: "working", queued: true, notes: [] },
-        });
-        seq += 1;
-      }
-      const withCards = withMessages(latest, cards);
-      const reopenedResult = reopenArchivedTopicTasks(
-        withCards,
-        turn.channelId,
-        topicThread,
-        createdAt,
-      );
-      return [{ cards, reopened: reopenedResult.reopened }, reopenedResult.state] as const;
-    });
-    for (const card of enqueued.cards) {
-      topicReplyFollowUpDepth.set(`${turn.channelId}:${card.seq}`, nextDepth);
-    }
-    for (const reopenedTask of enqueued.reopened) {
-      yield* unarchiveTaskThread(reopenedTask);
-    }
-    yield* Effect.forEach(
-      targets,
-      (target) =>
-        runTopicReply({
-          channelId: turn.channelId,
-          thread: topicThread,
-          assistantId: target.id,
-        }).pipe(Effect.forkDetach),
-      { concurrency: "unbounded", discard: true },
-    );
-  });
-
-  const handOffChannelMentions = Effect.fn("Bot.handOffChannelMentions")(function* (
-    turn: Turn,
-    speakerId: string,
-  ): TurnEffect {
-    if (turn.followUpDepth >= MAX_FOLLOW_UP_DEPTH) return;
-    const state = yield* Ref.get(stateRef);
-    const channel = state.channels.find((candidate) => candidate.id === turn.channelId);
-    if (channel === undefined || channel.kind === "dm" || channel.autoFollowUp === false) return;
-    const firstRequestSeq = turn.requests[0] ?? turn.cardSeq;
-    if ((channel.stoppedThroughSeq ?? 0) >= firstRequestSeq) return;
-    const lastCardSeq = turn.segments.at(-1)?.cardSeq ?? turn.cardSeq;
-    const answerMsg = findMessage(state, turn.channelId, lastCardSeq);
-    if (
-      answerMsg === undefined ||
-      answerMsg.text.trim() === "" ||
-      isSilentWakeReply(answerMsg.text)
-    ) {
-      return;
-    }
-    const members = channelAssistants(state, channel);
-    const targets = findReplyMentionTargets(
-      answerMsg.text,
-      members,
-      speakerId,
-      turn.dispatchedAssistantIds,
-    );
-    if (targets.length === 0) return;
-    const nextDepth = turn.followUpDepth + 1;
-    yield* Effect.forEach(
-      targets,
-      (target) =>
-        answer(answerMsg, target, false, {
-          followUpDepth: nextDepth,
-          isWakeTurn: true,
-        }).pipe(Effect.ignore),
-      { concurrency: "unbounded" },
-    );
   });
 
   /** Follows the turn by subscribing to the thread's stored event stream; live state stays in memory. */
@@ -3297,6 +3341,414 @@ const make = Effect.gen(function* () {
       }
     }
     yield* finish(turn, terminalRun, snapshotTrail(progress));
+  });
+
+  /** Follows a turn running on a linked remote environment via PeerThreadRelay. */
+  const followRemote = Effect.fn("Bot.followRemote")(function* (
+    turn: Turn,
+    environmentId: EnvironmentId,
+    runId: RunId,
+  ): TurnEffect {
+    turn.runId = runId;
+    const progress = createLiveProgress(runId);
+    liveTurns.set(turn.threadId, { turn, progress });
+    let terminalRun: OrchestrationV2Run | null = null;
+    const remoteItemsById = new Map<string, OrchestrationV2TurnItem>();
+    const threadId = ThreadId.make(turn.threadId);
+    if (peerThreadRelay === undefined) {
+      yield* finish(turn, null, [], []);
+      return;
+    }
+    const stream = peerThreadRelay.subscribe({ environmentId, threadId }).pipe(
+      Stream.runForEach((streamItem) =>
+        Effect.gen(function* () {
+          if (streamItem.kind === "snapshot") {
+            for (const item of streamItem.projection.turnItems) {
+              if (item.runId === null || item.runId === runId) {
+                remoteItemsById.set(item.id, item);
+              }
+            }
+            const existingRun = streamItem.projection.runs.find(
+              (candidate) => candidate.id === runId,
+            );
+            if (existingRun !== undefined && !isActiveRun(existingRun)) {
+              terminalRun = existingRun;
+              return yield* Effect.fail("BOT_TURN_DONE" as const);
+            }
+            return;
+          }
+          if (streamItem.kind !== "event") return;
+          const event = streamItem.event;
+          if (event.type === "turn-item.updated") {
+            if (event.payload.runId === null || event.payload.runId === runId) {
+              remoteItemsById.set(event.payload.id, event.payload);
+            }
+          }
+          const applied = applyDomainEvent(progress, event);
+          if (applied.terminalRun !== undefined) {
+            terminalRun = applied.terminalRun;
+            return yield* Effect.fail("BOT_TURN_DONE" as const);
+          }
+          if (applied.changed) {
+            yield* scheduleLiveBroadcast(applied.urgent);
+          }
+        }),
+      ),
+      Effect.catchIf(
+        (error): error is "BOT_TURN_DONE" => error === "BOT_TURN_DONE",
+        () => Effect.void,
+      ),
+      Effect.ignoreCause,
+    );
+    yield* stream.pipe(Effect.timeoutOption(Duration.millis(MAX_TURN_MS)));
+    yield* finish(turn, terminalRun, snapshotTrail(progress), [...remoteItemsById.values()]);
+  });
+
+  const ensureRemoteDmChannel = Effect.fn("Bot.ensureRemoteDmChannel")(function* (
+    remote: BotRemoteAssistant,
+  ) {
+    const id = `dm-${remote.id}`;
+    const state = yield* Ref.get(stateRef);
+    if (state.channels.some((channel) => channel.id === id)) return id;
+    const createdAt = yield* now();
+    yield* mutate((latest) => {
+      if (latest.channels.some((channel) => channel.id === id)) return [undefined, latest];
+      return [
+        undefined,
+        {
+          ...latest,
+          channels: [
+            ...latest.channels,
+            {
+              id,
+              name: `${remote.name} · ${remote.environmentLabel}`,
+              kind: "dm" as const,
+              assistantId: remote.id,
+              createdAt,
+            },
+          ],
+        },
+      ] as const;
+    });
+    return id;
+  });
+
+  /** Sends a user message in a DM or channel mention to a remote assistant on a linked peer. */
+  const answerRemote = Effect.fn("Bot.answerRemote")(function* (
+    remote: BotRemoteAssistant,
+    message: BotMessage,
+    options?: { readonly thread?: number | undefined },
+  ): TurnEffect {
+    if (peerBotClient === undefined || peerThreadRelay === undefined) {
+      return yield* fail("当前服务端未启用互联环境能力。");
+    }
+    if (remote.status !== "reachable") {
+      return yield* fail(
+        `远端环境「${remote.environmentLabel}」当前不可达，无法联系 ${remote.name}。`,
+      );
+    }
+    const state = yield* Ref.get(stateRef);
+    const channel = state.channels.find((candidate) => candidate.id === message.channelId);
+    const key = bindingKey(message.channelId, remote.id, options?.thread);
+    const existingBinding = state.bindings[key];
+    const prompt =
+      channel?.kind === "dm"
+        ? message.text
+        : `来自频道「${channel?.name ?? message.channelId}」的消息：\n\n${message.text}`;
+    const asked = yield* peerBotClient
+      .ask(remote.environmentId, {
+        assistantId: remote.remoteAssistantId,
+        prompt,
+        ...(existingBinding !== undefined
+          ? { threadId: ThreadId.make(existingBinding.threadId) }
+          : {
+              title:
+                channel?.kind === "dm"
+                  ? `与${remote.name}的私信`
+                  : `${channel?.name ?? message.channelId} · ${remote.name}`,
+            }),
+        ...(channel?.name === undefined ? {} : { channelName: channel.name }),
+      })
+      .pipe(Effect.mapError((error) => new BotError({ message: error.message })));
+
+    yield* mutate((latest) => [
+      undefined,
+      {
+        ...latest,
+        bindings: {
+          ...latest.bindings,
+          [key]: {
+            channelId: message.channelId,
+            assistantId: remote.id,
+            ...(options?.thread === undefined ? {} : { thread: options.thread }),
+            environmentId: remote.environmentId,
+            threadId: asked.threadId,
+            projectId: asked.projectId,
+            lastSeenSeq: message.seq,
+          },
+        },
+      },
+    ]);
+    const startedAtMs = yield* Clock.currentTimeMillis;
+    const cardSeq = (yield* post({
+      channelId: message.channelId,
+      by: remote.id,
+      text: "",
+      replyTo: message.seq,
+      ...(options?.thread === undefined ? {} : { thread: options.thread }),
+      mentions: [],
+      card: {
+        kind: "answer",
+        state: "working",
+        startedAt: DateTime.formatIso(DateTime.makeUnsafe(startedAtMs)),
+        notes: [],
+      },
+    })).seq;
+    const remoteTurn: Turn = {
+      threadId: asked.threadId,
+      projectId: asked.projectId,
+      channelId: message.channelId,
+      requests: [message.seq],
+      cardSeq,
+      segments: [{ cardSeq, requests: [message.seq] }],
+      taskId: undefined,
+      startedAtMs,
+      runId: asked.runId,
+      dispatched: false,
+      crossChannelDispatches: [],
+      followUpDepth: 0,
+      isWakeTurn: false,
+      dispatchedAssistantIds: new Set<string>(),
+      thread: options?.thread,
+      topicSeq: options?.thread,
+      reusedTopicFromLobby: false,
+      firstDispatchSaid: undefined,
+      referencedTopics: [],
+      remoteEnvironmentId: remote.environmentId,
+    };
+    turns.set(asked.threadId, remoteTurn);
+    yield* followRemote(remoteTurn, remote.environmentId, asked.runId).pipe(Effect.forkDetach);
+  });
+
+  /** Launches a task whose doer lives on a linked remote environment. */
+  const launchRemoteTaskRun = Effect.fn("Bot.launchRemoteTaskRun")(
+    function* (taskId: string, liveCardSeq: number, remote: BotRemoteAssistant): TurnEffect {
+      if (peerBotClient === undefined || peerThreadRelay === undefined) {
+        yield* finishTask(taskId, "failed", "当前服务端未启用互联环境能力", { liveCardSeq });
+        return;
+      }
+      const state = yield* Ref.get(stateRef);
+      const task = state.tasks.find((candidate) => candidate.id === taskId);
+      if (task?.status !== "running") return;
+      const requester = state.assistants.find((candidate) => candidate.id === task.requesterId);
+      const channel = state.channels.find((candidate) => candidate.id === task.channelId);
+      const channelName = channel?.name ?? task.channelId;
+      const originMessage = findMessage(
+        state,
+        task.originChannelId ?? task.channelId,
+        task.requestSeq,
+      );
+      const promptParts = [
+        `这是来自互联环境的委派任务「${task.title}」（由 ${requester?.name ?? "主管"} 派发，频道：${channelName}）。`,
+        `任务要求：\n${task.brief}`,
+      ];
+      if (originMessage !== undefined && originMessage.text.trim() !== "") {
+        promptParts.push(`用户原始消息：\n${originMessage.text}`);
+      }
+      promptParts.push("请在本机直接完成并回复清晰结果。");
+      const asked = yield* peerBotClient
+        .ask(remote.environmentId, {
+          assistantId: remote.remoteAssistantId,
+          prompt: promptParts.join("\n\n"),
+          title: task.title,
+          ...(task.workspaceRoot === undefined ? {} : { workspaceRoot: task.workspaceRoot }),
+          channelName,
+          ...(requester?.name === undefined ? {} : { requesterName: requester.name }),
+        })
+        .pipe(
+          Effect.catch((error) =>
+            Effect.gen(function* () {
+              yield* finishTask(taskId, "failed", error.message, { liveCardSeq });
+              return yield* fail(error.message);
+            }),
+          ),
+        );
+      yield* mutate(
+        (latest) =>
+          [
+            undefined,
+            {
+              ...latest,
+              tasks: latest.tasks.map((candidate) =>
+                candidate.id === taskId
+                  ? {
+                      ...candidate,
+                      environmentId: remote.environmentId,
+                      threadId: asked.threadId,
+                      projectId: asked.projectId,
+                    }
+                  : candidate,
+              ),
+            },
+          ] as const,
+      );
+      const startedAtMs = yield* Clock.currentTimeMillis;
+      const doerTurn: Turn = {
+        threadId: asked.threadId,
+        projectId: asked.projectId,
+        channelId: task.channelId,
+        requests: [task.recordSeq],
+        cardSeq: liveCardSeq,
+        segments: [{ cardSeq: liveCardSeq, requests: [task.recordSeq] }],
+        taskId,
+        startedAtMs,
+        runId: asked.runId,
+        dispatched: false,
+        crossChannelDispatches: [],
+        followUpDepth: task.followUpDepth ?? 0,
+        isWakeTurn: false,
+        dispatchedAssistantIds: new Set<string>(),
+        thread: task.recordSeq,
+        topicSeq: task.recordSeq,
+        reusedTopicFromLobby: false,
+        firstDispatchSaid: undefined,
+        referencedTopics: [],
+        remoteEnvironmentId: remote.environmentId,
+      };
+      turns.set(asked.threadId, doerTurn);
+      yield* followRemote(doerTurn, remote.environmentId, asked.runId).pipe(Effect.forkDetach);
+    },
+    (effect, taskId) => taskLaunchLock.withLock(taskId, effect),
+  );
+
+  const getLocalRoster = Effect.fn("Bot.getLocalRoster")(function* () {
+    const state = yield* Ref.get(stateRef);
+    return state.assistants.map((assistant): PeerBotRosterEntry => ({
+      id: assistant.id,
+      name: assistant.name,
+      tagline: assistant.tagline,
+      ...(assistant.avatarInk === undefined ? {} : { avatarInk: assistant.avatarInk }),
+      ...(assistant.avatarShape === undefined ? {} : { avatarShape: assistant.avatarShape }),
+      ...(assistant.avatarEyes === undefined ? {} : { avatarEyes: assistant.avatarEyes }),
+      ...(assistant.avatarEmoji === undefined ? {} : { avatarEmoji: assistant.avatarEmoji }),
+      ...(assistant.avatarImage === undefined ? {} : { avatarImage: assistant.avatarImage }),
+      canDispatch: assistant.canDispatch,
+      workspaceRoot: assistant.workspaceRoot,
+      runtimeMode: assistant.runtimeMode,
+    }));
+  });
+
+  const runRemoteAsk = Effect.fn("Bot.runRemoteAsk")(function* (
+    input: PeerBotAskInput & { readonly linkOrigin: OrchestrationV2LinkOrigin },
+  ): Effect.fn.Return<PeerBotAskResult, BotError> {
+    const state = yield* Ref.get(stateRef);
+    const assistant = state.assistants.find((candidate) => candidate.id === input.assistantId);
+    if (assistant === undefined) return yield* fail("找不到这个助手。");
+    const effectiveRuntimeMode = clampRuntimeModeForLink(
+      assistant.runtimeMode,
+      input.linkOrigin.access ?? "approval-required",
+    );
+    if (input.threadId !== undefined) {
+      const shell = yield* threads
+        .getThreadShell(input.threadId)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (shell === null || shell.deletedAt !== null) {
+        return yield* fail("远程会话已不存在。");
+      }
+      if (
+        linkOriginIsFenced(input.linkOrigin) &&
+        shell.linkOrigin?.sessionId !== input.linkOrigin.sessionId
+      ) {
+        return yield* fail("不能继续非本链接创建的会话。");
+      }
+      const sent = yield* send(
+        { threadId: shell.id, projectId: shell.projectId },
+        input.prompt,
+        undefined,
+        [],
+        false,
+      );
+      if (sent.run === null) {
+        return yield* fail("远程会话没有启动执行。");
+      }
+      return {
+        threadId: shell.id,
+        projectId: shell.projectId,
+        runId: sent.run.id,
+        afterSequence: sent.dispatch.sequence ?? 0,
+      };
+    }
+    const notes = assistant.memoryEnabled === false ? undefined : yield* memory.read(assistant.id);
+    const basePersona = persona({
+      assistant,
+      assistants: state.assistants,
+      channelName: input.channelName ?? input.linkOrigin.label,
+      channelKind: "channel",
+      ...(notes === undefined ? {} : { notesPath: notes.path }),
+      notesBlock: notes === undefined ? "" : formatMemoryForPrompt(notes.raw),
+      roomsDir: store.roomsDir,
+      inTask: true,
+    });
+    const remotePersona = `${basePersona}\n\n## 远端协作上下文\n这是来自互联环境「${input.linkOrigin.label}」的远程协作请求。请在本机完成工作并直接回复清晰结论，不要反向跨机器派活。`;
+    const launched = yield* launch({
+      assistant,
+      title: input.title ?? `来自 ${input.linkOrigin.label} · ${assistant.name}`,
+      threadId: undefined,
+      ...(input.workspaceRoot === undefined ? {} : { workspaceRoot: input.workspaceRoot }),
+      prompt: input.prompt,
+      linkOrigin: input.linkOrigin,
+      runtimeModeOverride: effectiveRuntimeMode,
+      botOrigin: {
+        channelId: `remote:${input.linkOrigin.sessionId}`,
+        assistantId: assistant.id,
+        kind: "task",
+        personaText: remotePersona,
+      },
+    });
+    if (launched.runId === null) {
+      return yield* fail("远程助手会话开了，但没有开始跑。");
+    }
+    return {
+      threadId: ThreadId.make(launched.threadId),
+      projectId: ProjectId.make(launched.projectId),
+      runId: launched.runId,
+      afterSequence: 0,
+    };
+  });
+
+  const stopRemoteAsk = Effect.fn("Bot.stopRemoteAsk")(function* (
+    input: PeerBotStopInput & { readonly linkOrigin: OrchestrationV2LinkOrigin },
+  ): Effect.fn.Return<PeerBotStopResult, BotError> {
+    const shell = yield* threads
+      .getThreadShell(input.threadId)
+      .pipe(Effect.orElseSucceed(() => null));
+    if (shell === null || shell.deletedAt !== null) {
+      return { stopped: false };
+    }
+    if (
+      linkOriginIsFenced(input.linkOrigin) &&
+      shell.linkOrigin?.sessionId !== input.linkOrigin.sessionId
+    ) {
+      return yield* fail("不能停止非本链接创建的会话。");
+    }
+    const records = yield* threads
+      .getThreadRecords(input.threadId, ["runs"], input.runId ? { runIds: [input.runId] } : {})
+      .pipe(Effect.option);
+    const activeRun = Option.isSome(records)
+      ? records.value.runs.find((candidate) =>
+          input.runId !== undefined ? candidate.id === input.runId : isActiveRun(candidate),
+        )
+      : undefined;
+    if (activeRun === undefined) return { stopped: false };
+    yield* orchestrator
+      .dispatch({
+        type: "run.interrupt",
+        commandId: CommandId.make(`bot:remote-stop:${yield* uuid}`),
+        threadId: input.threadId,
+        runId: activeRun.id,
+      })
+      .pipe(Effect.ignore);
+    return { stopped: true };
   });
 
   /** Start a turn in a thread for this channel, and follow it for the channel. */
@@ -3755,6 +4207,7 @@ const make = Effect.gen(function* () {
     const personaText = persona({
       assistant,
       assistants: state.assistants,
+      remoteAssistants: latestRemoteRosters.assistants,
       channels: state.channels,
       channelName,
       channelKind,
@@ -3829,7 +4282,7 @@ const make = Effect.gen(function* () {
       if (topicTasks.length > 0) {
         if (options?.followUpDepth !== undefined && options.followUpDepth >= MAX_FOLLOW_UP_DEPTH) {
           contextUpdates.push(
-            `当前在事项话题内，且自动接力已达到最大深度上限（${MAX_FOLLOW_UP_DEPTH} 轮）：请不要继续 @ 其他助手，也不要调用 chat_start_task，直接向用户汇总当前进度与下一步建议。`,
+            `当前在事项话题内，且自动接力已达到最大深度上限（${MAX_FOLLOW_UP_DEPTH} 轮）：请不要继续调用 chat_mention 或 chat_start_task 通知其他助手，直接向用户汇总当前进度与下一步建议。`,
           );
         } else if (assistant.canDispatch) {
           const taskSummary = topicTasks
@@ -3841,11 +4294,11 @@ const make = Effect.gen(function* () {
             })
             .join("；");
           contextUpdates.push(
-            `当前在任务话题内（主任务：${taskSummary}）。你作为主管不要自己动手改代码、跑命令或做调研，需要动手的活一律派出去：让原任务执行者继续推进、补充或纠偏请调用 chat_tell_task；拉尚未参与当前话题的新助手协作请调用 chat_start_task（不会新建独立任务或新话题，仅把对方拉进当前话题回复；不要传 channel/topic/dependsOn/workspaceRoot/modelSelection/environmentId，同一话题最多转交 ${MAX_TOPIC_HANDOFFS} 次）；已在当前话题内的其他协作者直接在回复正文 @助手名 即可。`,
+            `当前在任务话题内（主任务：${taskSummary}）。你作为主管不要自己动手改代码、跑命令或做调研，需要动手的活一律派出去：让原任务执行者继续推进、补充或纠偏请调用 chat_tell_task；拉尚未参与当前话题的新助手协作请调用 chat_start_task（不会新建独立任务或新话题，仅把对方拉进当前话题回复；不要传 channel/topic/dependsOn/workspaceRoot/modelSelection/environmentId，同一话题最多转交 ${MAX_TOPIC_HANDOFFS} 次）；通知已在当前话题内的其他协作者请调用 chat_mention（正文里纯文本写 @ 不会触发通知）。`,
           );
         } else {
           contextUpdates.push(
-            "当前在事项话题内：如需其他助手继续推进或协助，不要调用 chat_start_task 新建事项，直接在回复正文里 @目标助手 说明下一步要求即可。",
+            "当前在事项话题内：如需其他助手继续推进或协助，不要调用 chat_start_task 新建事项，也不要仅在正文里写 @，请调用 chat_mention 工具明确指定目标助手和下一步要求。",
           );
         }
       }
@@ -4080,7 +4533,7 @@ const make = Effect.gen(function* () {
         : `${speakerLabel(state.assistants, request.by)}在任务「${task.title}」的话题里 @ 了你：`;
     const depthLimitNote =
       options?.followUpDepth !== undefined && options.followUpDepth >= MAX_FOLLOW_UP_DEPTH
-        ? `\n\n注意：本次自动接力已达到最大深度上限（${MAX_FOLLOW_UP_DEPTH} 轮），请不要继续 @ 其他助手，直接向用户汇总当前进度与下一步建议。`
+        ? `\n\n注意：本次自动接力已达到最大深度上限（${MAX_FOLLOW_UP_DEPTH} 轮），请不要继续调用 chat_mention 通知其他助手，直接向用户汇总当前进度与下一步建议。`
         : "";
     yield* take({
       assistant,
@@ -4376,6 +4829,17 @@ ${unseenTopicHistory}
       const state = yield* Ref.get(stateRef);
       const task = state.tasks.find((candidate) => candidate.id === taskId);
       if (task?.status !== "running") return;
+      if (isRemoteAssistantId(task.doerId)) {
+        const remote = latestRemoteRosters.assistants.find(
+          (candidate) => candidate.id === task.doerId,
+        );
+        if (remote === undefined || remote.status !== "reachable") {
+          yield* finishTask(taskId, "failed", "远端助手当前不可达", { liveCardSeq });
+          return;
+        }
+        yield* launchRemoteTaskRun(taskId, liveCardSeq, remote);
+        return;
+      }
       const doer = state.assistants.find((candidate) => candidate.id === task.doerId);
       const requester = state.assistants.find((candidate) => candidate.id === task.requesterId);
       if (doer === undefined || requester === undefined) {
@@ -4550,7 +5014,7 @@ ${unseenTopicHistory}
           : undefined;
     if (topicTask !== undefined) {
       if (!requester.canDispatch) {
-        return "当前已经在事项话题内，不要通过 chat_start_task 新建事项；请直接在回复正文里 @目标助手（例如 @开发助手）说明下一步要求，系统会自动在当前事项话题内通知对方继续推进。";
+        return "当前已经在事项话题内，不要通过 chat_start_task 新建事项；请调用 chat_mention 工具（传入目标助手 id 或名字与具体要求），系统会在当前事项话题内通知对方继续推进。";
       }
       if (turn === undefined) return "现在没有在回答谁，派不了活。";
       const disallowedParams: string[] = [];
@@ -4640,7 +5104,7 @@ ${unseenTopicHistory}
         return `${doer.name}已经是当前话题的任务执行者（任务 id ${existingDoerTask.id}，「${existingDoerTask.title}」），不能重复派发；如需给原任务追加补充或纠偏，请调用 chat_tell_task(task: "${existingDoerTask.id}", text: "...")。`;
       }
       if (topicGuestIds.has(doer.id)) {
-        return `${doer.name}已经在当前话题里了，不能通过 chat_start_task 重复派发；如需对方继续推进，请直接在回复正文里 @${doer.name} 说明要求。`;
+        return `${doer.name}已经在当前话题里了，不能通过 chat_start_task 重复派发；如需对方继续推进，请调用 chat_mention(assistant: "${doer.id}", text: "...") 说明要求。`;
       }
 
       const taskBrief = input.brief.trim();
@@ -4717,8 +5181,58 @@ ${unseenTopicHistory}
     }
 
     const targetEnvId = input.environmentId?.trim();
-    if (targetEnvId !== undefined && targetEnvId !== "" && targetEnvId !== "local") {
-      return `当前空间尚未接入远端执行环境「${targetEnvId}」，请先在本地环境执行或省略 environmentId。`;
+    const wantsRemoteEnv =
+      targetEnvId !== undefined && targetEnvId !== "" && targetEnvId !== "local";
+    const assistantNeedle = input.assistant?.trim();
+    if (
+      peerBotClient !== undefined &&
+      (wantsRemoteEnv ||
+        (assistantNeedle !== undefined && isRemoteAssistantId(assistantNeedle)) ||
+        latestRemoteRosters.assistants.length === 0)
+    ) {
+      yield* refreshRemoteRosters(wantsRemoteEnv);
+    }
+
+    const resolveRemoteDoer = (): BotRemoteAssistant | undefined => {
+      const pool = latestRemoteRosters.assistants.filter(
+        (candidate) =>
+          candidate.status === "reachable" &&
+          (!wantsRemoteEnv ||
+            candidate.environmentId === targetEnvId ||
+            candidate.environmentLabel.toLowerCase() === targetEnvId.toLowerCase()),
+      );
+      if (assistantNeedle === undefined || assistantNeedle === "") {
+        return wantsRemoteEnv ? (pool.find((c) => !c.canDispatch) ?? pool[0]) : undefined;
+      }
+      const lowered = assistantNeedle.toLowerCase();
+      return (
+        pool.find((candidate) => candidate.id === assistantNeedle) ??
+        pool.find(
+          (candidate) =>
+            `${candidate.name}@${candidate.environmentLabel}`.toLowerCase() === lowered ||
+            `${candidate.name} @${candidate.environmentLabel}`.toLowerCase() === lowered,
+        ) ??
+        (wantsRemoteEnv
+          ? pool.find(
+              (candidate) =>
+                candidate.remoteAssistantId === assistantNeedle ||
+                candidate.name.toLowerCase() === lowered,
+            )
+          : undefined)
+      );
+    };
+
+    const remoteDoer = resolveRemoteDoer();
+    if (wantsRemoteEnv && remoteDoer === undefined) {
+      const peer = latestRemoteRosters.peers.find(
+        (candidate) =>
+          candidate.environmentId === targetEnvId ||
+          candidate.label.toLowerCase() === targetEnvId.toLowerCase(),
+      );
+      if (peer !== undefined && peer.status !== "reachable") {
+        return `远端环境「${peer.label}」当前不可达（${peer.error ?? peer.status}），任务未派发。`;
+      }
+      return `在远端环境「${targetEnvId}」上没有找到可用的助手${assistantNeedle ? `「${assistantNeedle}」` : ""}，任务未派发。`;
     }
 
     const allow = requester.allowCall;
@@ -4762,14 +5276,27 @@ ${unseenTopicHistory}
     const preferredOthers = allowedOthers.filter((candidate) =>
       targetMembers.some((member) => member.id === candidate.id),
     );
-    const doer =
-      resolveAssistant(allowedOthers, input.assistant) ??
-      preferredOthers.find((candidate) => !candidate.canDispatch) ??
-      allowedOthers.find((candidate) => !candidate.canDispatch);
-    if (doer === undefined || doer.id === requester.id)
+    const localDoer =
+      remoteDoer !== undefined
+        ? undefined
+        : (resolveAssistant(allowedOthers, input.assistant) ??
+          preferredOthers.find((candidate) => !candidate.canDispatch) ??
+          allowedOthers.find((candidate) => !candidate.canDispatch));
+    const doer:
+      | { readonly id: BotParticipantId; readonly name: string; readonly maxConcurrency?: number }
+      | undefined = remoteDoer ?? localDoer;
+    if (doer === undefined || doer.id === requester.id) {
+      const remoteNames = latestRemoteRosters.assistants
+        .filter((candidate) => candidate.status === "reachable")
+        .map((candidate) => `${candidate.name}@${candidate.environmentLabel}(${candidate.id})`);
+      const allNames = [
+        ...allowedOthers.map((candidate) => `${candidate.name}(${candidate.id})`),
+        ...remoteNames,
+      ];
       return `没有找到可以接这件活的助手${
         input.assistant ? `「${input.assistant}」` : ""
-      }。可派给：${allowedOthers.map((candidate) => `${candidate.name}(${candidate.id})`).join("、") || "无"}`;
+      }。可派给：${allNames.join("、") || "无"}`;
+    }
     const title = brief(input.title.trim(), 80) || "任务";
     let taskBrief = input.brief.trim();
     if (taskBrief === "") return "任务的 brief 是空的，没有派。";
@@ -4798,10 +5325,30 @@ ${unseenTopicHistory}
       resolvedDeps.push(depTask);
     }
 
-    const resolvedWorkspace = yield* resolveTaskWorkspaceRoot(input.workspaceRoot);
-    if (!resolvedWorkspace.ok) return resolvedWorkspace.error;
-    const taskWorkspaceRoot = resolvedWorkspace.workspaceRoot;
-    const resolvedModel = yield* resolveTaskModelSelection(input.modelSelection);
+    const taskWorkspaceRoot =
+      remoteDoer !== undefined
+        ? input.workspaceRoot?.trim() || undefined
+        : yield* Effect.gen(function* () {
+            const resolvedWorkspace = yield* resolveTaskWorkspaceRoot(input.workspaceRoot);
+            return resolvedWorkspace.ok
+              ? { ok: true as const, value: resolvedWorkspace.workspaceRoot }
+              : { ok: false as const, error: resolvedWorkspace.error };
+          });
+    if (
+      typeof taskWorkspaceRoot === "object" &&
+      taskWorkspaceRoot !== null &&
+      !taskWorkspaceRoot.ok
+    ) {
+      return taskWorkspaceRoot.error;
+    }
+    const finalTaskWorkspaceRoot =
+      typeof taskWorkspaceRoot === "object" && taskWorkspaceRoot !== null
+        ? taskWorkspaceRoot.value
+        : taskWorkspaceRoot;
+    const resolvedModel =
+      remoteDoer !== undefined
+        ? { ok: true as const, modelSelection: undefined }
+        : yield* resolveTaskModelSelection(input.modelSelection);
     if (!resolvedModel.ok) return resolvedModel.error;
     const taskModelSelection = resolvedModel.modelSelection;
     const id = yield* uuid;
@@ -4911,10 +5458,13 @@ ${unseenTopicHistory}
     }
 
     const { recordSeq, liveCardSeq, queued } = yield* mutate((latest) => {
-      const currentDoer = latest.assistants.find((candidate) => candidate.id === doer.id) ?? doer;
+      const currentLocalDoer =
+        remoteDoer === undefined
+          ? (latest.assistants.find((candidate) => candidate.id === doer.id) ?? localDoer)
+          : undefined;
       const queued = waitingDependency
         ? false
-        : availableTaskSlots(latest, currentDoer) === 0 ||
+        : (currentLocalDoer !== undefined && availableTaskSlots(latest, currentLocalDoer) === 0) ||
           latest.tasks.some(
             (task) => task.doerId === doer.id && task.archived !== true && task.status === "queued",
           );
@@ -4975,12 +5525,13 @@ ${unseenTopicHistory}
         ...(crossChannel ? { originChannelId: turn.channelId } : {}),
         mode: effectiveMode,
         ...(depIds.length > 0 ? { dependsOn: depIds } : {}),
+        ...(remoteDoer !== undefined ? { environmentId: remoteDoer.environmentId } : {}),
         ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
         requestSeq: request,
         recordSeq: effectiveTopicSeq,
         threadId: null,
         projectId: null,
-        ...(taskWorkspaceRoot === undefined ? {} : { workspaceRoot: taskWorkspaceRoot }),
+        ...(finalTaskWorkspaceRoot === undefined ? {} : { workspaceRoot: finalTaskWorkspaceRoot }),
         ...(taskModelSelection === undefined ? {} : { modelSelection: taskModelSelection }),
         status: waitingDependency ? "waiting_dependency" : queued ? "queued" : "running",
         ...(childFollowUpDepth > 0 ? { followUpDepth: childFollowUpDepth } : {}),
@@ -5041,7 +5592,8 @@ ${unseenTopicHistory}
     } else {
       turn.dispatched = true;
     }
-    const workspaceNote = taskWorkspaceRoot === undefined ? "" : `，工作目录 ${taskWorkspaceRoot}`;
+    const workspaceNote =
+      finalTaskWorkspaceRoot === undefined ? "" : `，工作目录 ${finalTaskWorkspaceRoot}`;
     const modelNote =
       taskModelSelection === undefined
         ? ""
@@ -5066,7 +5618,11 @@ ${unseenTopicHistory}
         ? `已在频道「${targetName}」（id ${channelId}）排入${doer.name}的队列（任务 id ${taskId}，「${title}」，话题 #${recordSeq}${reusedTopicNote}${modeNote}${workspaceNote}${modelNote}，有空闲名额后自动开始）。如本轮还有其他独立任务，可继续调用 chat_start_task；全部派完后请在当前对话给用户一句简短确认。`
         : `已排入${doer.name}的队列（任务 id ${taskId}，「${title}」，话题 #${recordSeq}${reusedTopicNote}${modeNote}${workspaceNote}${modelNote}，有空闲名额后自动开始）。${finishHint}`;
     }
-    yield* launchTaskRun(taskId, liveCardSeq);
+    if (remoteDoer !== undefined) {
+      yield* launchRemoteTaskRun(taskId, liveCardSeq, remoteDoer);
+    } else {
+      yield* launchTaskRun(taskId, liveCardSeq);
+    }
     return crossChannel
       ? `已在频道「${targetName}」（id ${channelId}）派给${doer.name}，任务 id ${taskId}，「${title}」，在一个独立新会话里并行执行（话题 #${recordSeq}${reusedTopicNote}${modeNote}${workspaceNote}${modelNote}）。如本轮还有其他独立任务，可继续调用 chat_start_task 一并派发；全部派完后请在当前对话给用户一句简短确认。`
       : `已经派给${doer.name}，任务 id ${taskId}，「${title}」，在一个独立新会话里并行执行（话题 #${recordSeq}${reusedTopicNote}${modeNote}${workspaceNote}${modelNote}）。${finishHint}`;
@@ -5113,14 +5669,21 @@ ${unseenTopicHistory}
     if (task.archived === true) {
       return `任务「${task.title}」已经收尾了，不再往里补充。新需求请另开一件任务。`;
     }
-    const doer = state.assistants.find((candidate) => candidate.id === task.doerId);
+    const remoteDoer = isRemoteAssistantId(task.doerId)
+      ? latestRemoteRosters.assistants.find((candidate) => candidate.id === task.doerId)
+      : undefined;
+    const doer =
+      remoteDoer !== undefined
+        ? undefined
+        : state.assistants.find((candidate) => candidate.id === task.doerId);
     const from =
       context.kind === "channel"
         ? context.speaker
         : state.assistants.find((candidate) => candidate.id === task.requesterId);
     const words = text.trim();
-    if (doer === undefined) return "接这件活的助手已经不在了。";
+    if (doer === undefined && remoteDoer === undefined) return "接这件活的助手已经不在了。";
     if (words === "") return "补充是空的，没有转。";
+    const doerIdForNote = remoteDoer?.id ?? doer!.id;
     const callerTurn = turns.get(threadId);
     const callerRequestSeq =
       callerTurn?.channelId === task.channelId ? callerTurn.requests.at(-1) : undefined;
@@ -5130,7 +5693,7 @@ ${unseenTopicHistory}
       text: words,
       thread: task.recordSeq,
       replyTo: callerRequestSeq ?? task.recordSeq,
-      mentions: [doer.id],
+      mentions: [doerIdForNote],
       card: {
         kind: "task-note",
         state: "working",
@@ -5180,20 +5743,82 @@ ${unseenTopicHistory}
       );
     }
     const sender = from?.name ?? "主管";
-    const failure = yield* take({
-      assistant: doer,
-      channelId: task.channelId,
-      requests: [noteSeq],
-      target: { threadId: task.threadId, projectId: task.projectId },
-      thread: task.recordSeq,
-      taskId: task.id,
-      prompt: underWay
-        ? `${sender}转来一条补充，手上的任务按它调整：\n\n${words}`
-        : `${sender}对你之前做完的任务「${task.title}」转来后续要求：\n\n${words}\n\n只在需要时接着做，做完再交付一次。`,
-    }).pipe(
-      Effect.as(undefined),
-      Effect.catch((error) => Effect.succeed(error.message)),
-    );
+    const notePrompt = underWay
+      ? `${sender}转来一条补充，手上的任务按它调整：\n\n${words}`
+      : `${sender}对你之前做完的任务「${task.title}」转来后续要求：\n\n${words}\n\n只在需要时接着做，做完再交付一次。`;
+    const failure =
+      remoteDoer !== undefined
+        ? yield* Effect.gen(function* () {
+            if (peerBotClient === undefined || peerThreadRelay === undefined) {
+              return "当前服务端未启用互联环境能力";
+            }
+            if (remoteDoer.status !== "reachable") {
+              return `远端环境「${remoteDoer.environmentLabel}」当前不可达`;
+            }
+            const asked = yield* peerBotClient
+              .ask(remoteDoer.environmentId, {
+                assistantId: remoteDoer.remoteAssistantId,
+                threadId: ThreadId.make(task.threadId!),
+                prompt: notePrompt,
+              })
+              .pipe(Effect.mapError((error) => new BotError({ message: error.message })));
+            const startedAtMs = yield* Clock.currentTimeMillis;
+            const liveCardSeq = (yield* post({
+              channelId: task.channelId,
+              by: remoteDoer.id,
+              thread: task.recordSeq,
+              replyTo: noteSeq,
+              text: "",
+              mentions: [],
+              card: {
+                kind: "answer",
+                state: "working",
+                startedAt: DateTime.formatIso(DateTime.makeUnsafe(startedAtMs)),
+                notes: [],
+                taskId: task.id,
+                title: task.title,
+              },
+            })).seq;
+            const remoteTurn: Turn = {
+              threadId: asked.threadId,
+              projectId: asked.projectId,
+              channelId: task.channelId,
+              requests: [noteSeq],
+              cardSeq: liveCardSeq,
+              segments: [{ cardSeq: liveCardSeq, requests: [noteSeq] }],
+              taskId: task.id,
+              startedAtMs,
+              runId: asked.runId,
+              dispatched: false,
+              crossChannelDispatches: [],
+              followUpDepth: task.followUpDepth ?? 0,
+              isWakeTurn: false,
+              dispatchedAssistantIds: new Set<string>(),
+              thread: task.recordSeq,
+              topicSeq: task.recordSeq,
+              reusedTopicFromLobby: false,
+              firstDispatchSaid: undefined,
+              referencedTopics: [],
+              remoteEnvironmentId: remoteDoer.environmentId,
+            };
+            turns.set(asked.threadId, remoteTurn);
+            yield* followRemote(remoteTurn, remoteDoer.environmentId, asked.runId).pipe(
+              Effect.forkDetach,
+            );
+            return undefined;
+          }).pipe(Effect.catch((error) => Effect.succeed(error.message)))
+        : yield* take({
+            assistant: doer!,
+            channelId: task.channelId,
+            requests: [noteSeq],
+            target: { threadId: task.threadId, projectId: task.projectId },
+            thread: task.recordSeq,
+            taskId: task.id,
+            prompt: notePrompt,
+          }).pipe(
+            Effect.as(undefined),
+            Effect.catch((error) => Effect.succeed(error.message)),
+          );
     if (failure !== undefined) {
       yield* noteFailed(failure);
       return `转过去了，但没能送进它的会话：${failure}`;
@@ -5221,7 +5846,8 @@ ${unseenTopicHistory}
       title: task.title,
       taskId: task.id,
     });
-    return `已经转给${doer.name}（任务「${task.title}」${
+    const doerDisplayName = remoteDoer?.name ?? doer!.name;
+    return `已经转给${doerDisplayName}（任务「${task.title}」${
       underWay ? "，它正在做这件，补充会并进这一轮" : ""
     }）。`;
   });
@@ -5321,16 +5947,25 @@ ${unseenTopicHistory}
     removeTaskFromPendingWakes(taskId);
     const activeTurn = [...turns.values()].find((candidate) => candidate.taskId === taskId);
     if (activeTurn !== undefined && activeTurn.runId !== undefined) {
-      const cmdId = CommandId.make(`bot:stop:${yield* uuid}`);
-      yield* orchestrator
-        .dispatch({
-          type: "run.interrupt",
-          commandId: cmdId,
-          threadId: ThreadId.make(activeTurn.threadId),
-          runId: activeTurn.runId,
-          reason: "主管要求停止",
-        })
-        .pipe(Effect.ignore);
+      if (activeTurn.remoteEnvironmentId !== undefined && peerBotClient !== undefined) {
+        yield* peerBotClient
+          .stop(activeTurn.remoteEnvironmentId, {
+            threadId: ThreadId.make(activeTurn.threadId),
+            runId: activeTurn.runId,
+          })
+          .pipe(Effect.ignore);
+      } else {
+        const cmdId = CommandId.make(`bot:stop:${yield* uuid}`);
+        yield* orchestrator
+          .dispatch({
+            type: "run.interrupt",
+            commandId: cmdId,
+            threadId: ThreadId.make(activeTurn.threadId),
+            runId: activeTurn.runId,
+            reason: "主管要求停止",
+          })
+          .pipe(Effect.ignore);
+      }
       const callerTurn = turns.get(threadId);
       addTurnTopicRef(callerTurn, {
         channelId: task.channelId,
@@ -5428,6 +6063,14 @@ ${unseenTopicHistory}
 
     const markNeedsYou = input.needsYou === true;
     const archived = markNeedsYou ? false : (input.archived ?? true);
+    const callerTurn = turns.get(threadId);
+    if (
+      archived &&
+      callerTurn?.isWakeTurn === true &&
+      normalizeProactiveConfig(state.proactive).briefingAutoClose !== true
+    ) {
+      return "当前已关闭「Agent 自动收尾」，任务结束唤醒时不允许自动收尾；如需提醒用户介入请改用 needsYou: true，否则直接向用户汇报结论并留待用户手动收尾。";
+    }
     const reasonText = input.reason?.trim() || undefined;
     const toApply: Array<BotTask> = [];
     const appliedIds = new Set<string>();
@@ -5541,7 +6184,6 @@ ${unseenTopicHistory}
       for (const doerId of doerIds) {
         yield* drainQueuedTasks(doerId).pipe(Effect.forkDetach);
       }
-      const callerTurn = turns.get(threadId);
       for (const task of toApply) {
         addTurnTopicRef(callerTurn, {
           channelId: task.channelId,
@@ -5658,7 +6300,15 @@ ${unseenTopicHistory}
       ];
       return `- ${parts.join(" · ")}`;
     });
-    return `当前助手（${rows.length}）：\n${rows.join("\n")}`;
+    const remoteRows = latestRemoteRosters.assistants.map(
+      (remote) =>
+        `- ${remote.name} @${remote.environmentLabel}（id: ${remote.id} · 状态: ${remote.status}）· ${remote.tagline}${remote.workspaceRoot ? ` · 远端目录 ${remote.workspaceRoot}` : ""}`,
+    );
+    const remoteSection =
+      remoteRows.length > 0
+        ? `\n\n远端互联助手（${remoteRows.length}）：\n${remoteRows.join("\n")}`
+        : "";
+    return `当前助手（${rows.length}）：\n${rows.join("\n")}${remoteSection}`;
   });
 
   const saveAssistantFromThread = Effect.fn("Bot.saveAssistantFromThread")(function* (
@@ -5666,12 +6316,84 @@ ${unseenTopicHistory}
     assistant: BotAssistant,
   ) {
     yield* requireDispatchingChannel(threadId);
-    yield* command({ type: "saveAssistant", assistant });
+    const id = assistant.id.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64);
+    const name = assistant.name.trim();
+    if (id === "" || name === "") return yield* fail("助手要有 id 和名字。");
     const state = yield* Ref.get(stateRef);
-    const saved = state.assistants.find((candidate) => candidate.id === assistant.id);
-    return saved === undefined
-      ? "保存成功，但读不到最新状态。"
-      : `已保存「${saved.name}」（id: ${saved.id}）。`;
+    const exists = state.assistants.some((candidate) => candidate.id === id);
+    if (exists) {
+      yield* command({ type: "saveAssistant", assistant });
+      const latest = yield* Ref.get(stateRef);
+      const saved = latest.assistants.find((candidate) => candidate.id === id);
+      return saved === undefined
+        ? "保存成功，但读不到最新状态。"
+        : `已保存「${saved.name}」（id: ${saved.id}）。`;
+    }
+
+    const found = speakerOfThread(state, threadId);
+    if (found === undefined) {
+      yield* command({ type: "saveAssistant", assistant });
+      return `已保存「${name}」（id: ${id}）。`;
+    }
+
+    const draft: BotAssistant = {
+      ...assistant,
+      id,
+      name,
+      tagline: assistant.tagline.trim(),
+      job: assistant.job.trim(),
+    };
+    const requests = turns.get(threadId)?.requests ?? [];
+    const replyTo = requests[0];
+
+    const existingProposal = state.messages.findLast(
+      (message) =>
+        message.channelId === found.channelId &&
+        message.by === found.assistant.id &&
+        message.thread === found.seq &&
+        message.replyTo === replyTo &&
+        message.assistantProposal?.state === "pending",
+    );
+
+    if (existingProposal !== undefined) {
+      yield* mutate(
+        (latest) =>
+          [
+            undefined,
+            patchMessage(latest, found.channelId, existingProposal.seq, (message) => {
+              const proposal = message.assistantProposal;
+              if (proposal?.state !== "pending") return message;
+              const hasDraft = proposal.assistants.some((item) => item.id === draft.id);
+              const nextAssistants = hasDraft
+                ? proposal.assistants.map((item) => (item.id === draft.id ? draft : item))
+                : [...proposal.assistants, draft];
+              return {
+                ...message,
+                assistantProposal: {
+                  ...proposal,
+                  assistants: nextAssistants,
+                },
+              };
+            }),
+          ] as const,
+      );
+    } else {
+      yield* post({
+        channelId: found.channelId,
+        by: found.assistant.id,
+        text: "",
+        ...(replyTo === undefined ? {} : { replyTo }),
+        ...(requests.length > 1 ? { replyToSeqs: [...requests] } : {}),
+        ...(found.seq !== undefined ? { thread: found.seq } : {}),
+        mentions: ["user"],
+        assistantProposal: {
+          state: "pending",
+          assistants: [draft],
+        },
+      });
+    }
+
+    return `已将新助手「${draft.name}」（id: ${draft.id}）加入待确认清单发给用户。若本轮还要拟建其他助手，可继续调用 chat_save_assistant（会自动合并到同一份确认清单）；全部拟好后请简短说明并结束本轮，等用户确认即可。`;
   });
 
   const deleteAssistantFromThread = Effect.fn("Bot.deleteAssistantFromThread")(function* (
@@ -5722,6 +6444,139 @@ ${unseenTopicHistory}
       return `- # ${channel.name}（id: ${channel.id}） · 成员：${members}${currentMark}`;
     });
     return `公共频道（${rows.length}）：\n${rows.join("\n")}`;
+  });
+
+  /** `chat_mention`: explicitly mentions and wakes another assistant in the current topic or public channel. */
+  const mentionAssistant = Effect.fn("Bot.mentionAssistant")(function* (
+    threadId: string,
+    input: { readonly assistant: string; readonly text: string },
+  ) {
+    const turn = turns.get(threadId);
+    const state = yield* Ref.get(stateRef);
+    const context = contextOf(state, threadId);
+    if (context === undefined) return "这个会话不在空间里，不能通知其他助手。";
+
+    const speaker =
+      context.kind === "channel"
+        ? context.speaker
+        : state.assistants.find((candidate) => candidate.id === context.task.doerId);
+    if (speaker === undefined) return "找不到当前发言助手，不能通知其他助手。";
+
+    const channel = state.channels.find((candidate) => candidate.id === context.channelId);
+    if (channel === undefined) return "找不到当前频道，不能通知其他助手。";
+
+    const topicThread = context.kind === "task" ? context.task.recordSeq : context.thread;
+    if (topicThread === undefined && channel.kind === "dm") {
+      return "私信主线不支持直接 @ 其他助手，请在群聊频道或具体话题内使用 chat_mention。";
+    }
+    if (channel.kind !== "dm" && channel.autoFollowUp === false) {
+      return "当前频道已关闭自动接力，不能通过 chat_mention 唤醒其他助手。";
+    }
+    const currentDepth =
+      turn?.followUpDepth ?? (context.kind === "task" ? (context.task.followUpDepth ?? 0) : 0);
+    if (currentDepth >= MAX_FOLLOW_UP_DEPTH) {
+      return `本次自动接力已达到最大深度上限（${MAX_FOLLOW_UP_DEPTH} 轮），请不要继续通知其他助手，直接向用户汇总当前进度与下一步建议。`;
+    }
+    if (turn !== undefined) {
+      const firstRequestSeq = turn.requests[0] ?? turn.cardSeq;
+      if ((channel.stoppedThroughSeq ?? 0) >= firstRequestSeq) {
+        return "当前频道已被用户停止，不再唤醒其他助手。";
+      }
+    }
+
+    const body = input.text.trim();
+    if (body === "") return "通知内容是空的，请说明需要对方处理的具体要求。";
+
+    const pool = (
+      channel.kind === "dm" ? state.assistants : channelAssistants(state, channel)
+    ).filter((candidate) => candidate.id !== speaker.id);
+    const resolved = resolveMentionTarget(pool, input.assistant);
+    if (!resolved.ok) {
+      const available =
+        pool.map((candidate) => `${candidate.name}(${candidate.id})`).join("、") || "无";
+      if (resolved.reason === "ambiguous" && resolved.matches !== undefined) {
+        const matched = resolved.matches
+          .map((candidate) => `${candidate.name}(${candidate.id})`)
+          .join("、");
+        return `「${input.assistant}」匹配到多个助手：${matched}。请传入更精确的 id 或全名重试。`;
+      }
+      return `当前频道找不到可通知的助手「${input.assistant}」。可通知的助手有：${available}。`;
+    }
+    const target = resolved.assistant;
+    if (turn !== undefined && turn.dispatchedAssistantIds.has(target.id)) {
+      return `本轮已经通知过 ${target.name}（${target.id}），无需重复调用 chat_mention。`;
+    }
+
+    const mentionPrefix = `@${target.name}`;
+    const mentionText =
+      body.startsWith(mentionPrefix) || body.startsWith(`@${target.id}`)
+        ? body
+        : `${mentionPrefix} ${body}`;
+    const nextDepth = currentDepth + 1;
+    const createdAt = yield* now();
+
+    if (topicThread !== undefined) {
+      const enqueued = yield* mutate((latest) => {
+        const seqBase = nextSeq(latest, channel.id);
+        const mentionMessage: BotMessage = {
+          seq: seqBase,
+          channelId: channel.id,
+          by: speaker.id,
+          thread: topicThread,
+          text: mentionText,
+          mentions: mergeUserMention([target.id], mentionText),
+          createdAt,
+        };
+        const queuedCard: BotMessage = {
+          seq: seqBase + 1,
+          channelId: channel.id,
+          by: target.id,
+          thread: topicThread,
+          replyTo: seqBase,
+          text: "",
+          mentions: [],
+          createdAt,
+          card: { kind: "answer", state: "working", queued: true, notes: [] },
+        };
+        const withCards = withMessages(latest, [mentionMessage, queuedCard]);
+        const reopenedResult = reopenArchivedTopicTasks(
+          withCards,
+          channel.id,
+          topicThread,
+          createdAt,
+        );
+        return [
+          { mentionMessage, queuedCard, reopened: reopenedResult.reopened },
+          reopenedResult.state,
+        ] as const;
+      });
+      topicReplyFollowUpDepth.set(`${channel.id}:${enqueued.queuedCard.seq}`, nextDepth);
+      for (const reopenedTask of enqueued.reopened) {
+        yield* unarchiveTaskThread(reopenedTask);
+      }
+      turn?.dispatchedAssistantIds.add(target.id);
+      yield* runTopicReply({
+        channelId: channel.id,
+        thread: topicThread,
+        assistantId: target.id,
+      }).pipe(Effect.forkDetach);
+      return `已通知 ${target.name}（${target.id}）在当前话题（话题 #${topicThread}，消息 #${enqueued.mentionMessage.seq}）中继续处理。`;
+    }
+
+    const replyTo = turn?.requests.at(-1);
+    const mentionMessage = yield* post({
+      channelId: channel.id,
+      by: speaker.id,
+      ...(replyTo === undefined ? {} : { replyTo }),
+      text: mentionText,
+      mentions: mergeUserMention([target.id], mentionText),
+    });
+    turn?.dispatchedAssistantIds.add(target.id);
+    yield* answer(mentionMessage, target, false, {
+      followUpDepth: nextDepth,
+      isWakeTurn: true,
+    }).pipe(Effect.ignore, Effect.forkDetach);
+    return `已通知 ${target.name}（${target.id}）在当前频道「${channel.name}」（消息 #${mentionMessage.seq}）中回复。`;
   });
 
   const postToChannel = Effect.fn("Bot.postToChannel")(function* (
@@ -5998,6 +6853,7 @@ ${unseenTopicHistory}
       readonly files?: ReadonlyArray<BotFileRef>;
       readonly htmlRenders?: ReadonlyArray<BotHtmlRenderRef>;
       readonly attachments?: ReadonlyArray<ChatAttachment>;
+      readonly skipAutoArchive?: boolean;
     },
   ) {
     const state = yield* Ref.get(stateRef);
@@ -6315,6 +7171,7 @@ ${unseenTopicHistory}
         !isSnoozedAt(task.snoozedUntil, nowMs),
     );
     const deferred = deferredDigest.splice(0, deferredDigest.length);
+    const autoCloseEnabled = cfg.briefingAutoClose === true;
     const baseInput = {
       pendingInbox,
       stalled,
@@ -6322,6 +7179,7 @@ ${unseenTopicHistory}
       deferredNotes: deferred,
       tasks: state.tasks,
       nowMs,
+      autoCloseEnabled,
     };
     const candidates = collectBriefingCandidates(baseInput);
     lastBriefingDate = localDateKey(DateTime.makeUnsafe(nowMs));
@@ -6347,7 +7205,13 @@ ${unseenTopicHistory}
           assistant: effectiveAssistant,
           title: "每日简报分拣",
           threadId: `${BOT_THREAD_PREFIX}briefing-triage:${runIdSuffix}`,
-          prompt: buildBriefingTriagePrompt(candidates),
+          prompt: buildBriefingTriagePrompt(candidates, {
+            autoCloseEnabled,
+            ...(cfg.briefingAutoClosePrompt !== undefined
+              ? { autoClosePrompt: cfg.briefingAutoClosePrompt }
+              : {}),
+            ...(cfg.needsYouPrompt !== undefined ? { needsYouPrompt: cfg.needsYouPrompt } : {}),
+          }),
           botOrigin: {
             channelId: `dm-${manager.id}`,
             assistantId: manager.id,
@@ -6382,16 +7246,18 @@ ${unseenTopicHistory}
     // Apply auto_closed wrap-up to linked tasks/inbox (skipping any live running threads).
     const autoClosedTaskIds = new Set<string>();
     const autoClosedInboxIds = new Set<string>();
-    for (const item of digest.items) {
-      if (item.tier !== "auto_closed" || item.status !== "auto_closed") continue;
-      if (item.taskId !== undefined) {
-        const task = state.tasks.find((candidate) => candidate.id === item.taskId);
-        if (task !== undefined && (task.threadId === null || !turns.has(task.threadId))) {
-          autoClosedTaskIds.add(item.taskId);
+    if (autoCloseEnabled) {
+      for (const item of digest.items) {
+        if (item.tier !== "auto_closed" || item.status !== "auto_closed") continue;
+        if (item.taskId !== undefined) {
+          const task = state.tasks.find((candidate) => candidate.id === item.taskId);
+          if (task !== undefined && (task.threadId === null || !turns.has(task.threadId))) {
+            autoClosedTaskIds.add(item.taskId);
+          }
         }
-      }
-      if (item.inboxId !== undefined) {
-        autoClosedInboxIds.add(item.inboxId);
+        if (item.inboxId !== undefined) {
+          autoClosedInboxIds.add(item.inboxId);
+        }
       }
     }
     if (autoClosedTaskIds.size > 0 || autoClosedInboxIds.size > 0) {
@@ -6712,16 +7578,25 @@ ${unseenTopicHistory}
         (taskId !== undefined && candidate.taskId === taskId),
     );
     if (activeTurn !== undefined && activeTurn.runId !== undefined) {
-      const cmdId = CommandId.make(`bot:stop:${yield* uuid}`);
-      yield* orchestrator
-        .dispatch({
-          type: "run.interrupt",
-          commandId: cmdId,
-          threadId: ThreadId.make(activeTurn.threadId),
-          runId: activeTurn.runId,
-          reason,
-        })
-        .pipe(Effect.ignore);
+      if (activeTurn.remoteEnvironmentId !== undefined && peerBotClient !== undefined) {
+        yield* peerBotClient
+          .stop(activeTurn.remoteEnvironmentId, {
+            threadId: ThreadId.make(activeTurn.threadId),
+            runId: activeTurn.runId,
+          })
+          .pipe(Effect.ignore);
+      } else {
+        const cmdId = CommandId.make(`bot:stop:${yield* uuid}`);
+        yield* orchestrator
+          .dispatch({
+            type: "run.interrupt",
+            commandId: cmdId,
+            threadId: ThreadId.make(activeTurn.threadId),
+            runId: activeTurn.runId,
+            reason,
+          })
+          .pipe(Effect.ignore);
+      }
     }
   });
 
@@ -6743,7 +7618,33 @@ ${unseenTopicHistory}
         const mentionPool =
           input.thread !== undefined && channel.kind === "dm" ? state.assistants : members;
         const mentionedAssistants = matchMentionedAssistants(mentionPool, text);
-        const mentions = mentionedAssistants.map((assistant) => assistant.id);
+        const mentionedRemotes = latestRemoteRosters.assistants.filter((remote) => {
+          const full = `@${remote.name}@${remote.environmentLabel}`;
+          const spaced = `@${remote.name} @${remote.environmentLabel}`;
+          const byId = `@${remote.id}`;
+          const byName = `@${remote.name}`;
+          const localConflict = mentionPool.some((local) => local.name === remote.name);
+          return (
+            text.includes(full) ||
+            text.includes(spaced) ||
+            text.includes(byId) ||
+            (!localConflict && text.includes(byName))
+          );
+        });
+        const mentions = [
+          ...mentionedAssistants.map((assistant) => assistant.id),
+          ...mentionedRemotes.map((remote) => remote.id),
+        ];
+        const remoteDmTarget =
+          channel.kind === "dm" &&
+          channel.assistantId !== undefined &&
+          isRemoteAssistantId(channel.assistantId)
+            ? latestRemoteRosters.assistants.find(
+                (candidate) => candidate.id === channel.assistantId,
+              )
+            : undefined;
+        const remoteTarget =
+          remoteDmTarget ?? (mentionedAssistants.length === 0 ? mentionedRemotes[0] : undefined);
         const effectiveReplyTo = input.thread !== undefined ? undefined : input.replyTo;
         const quoted =
           effectiveReplyTo === undefined
@@ -6978,7 +7879,22 @@ ${unseenTopicHistory}
           return yield* current;
         }
         if (topicTask !== undefined) return yield* current;
-        if (target !== undefined) {
+        if (remoteTarget !== undefined && target === undefined) {
+          yield* answerRemote(remoteTarget, message, { thread: input.thread }).pipe(
+            Effect.catch((error) =>
+              post({
+                channelId: input.channelId,
+                by: remoteTarget.id,
+                text: "",
+                replyTo: message.seq,
+                ...(input.thread !== undefined ? { thread: input.thread } : {}),
+                mentions: [],
+                card: { kind: "answer", state: "failed", notes: [], reason: error.message },
+              }),
+            ),
+            Effect.ignore,
+          );
+        } else if (target !== undefined) {
           yield* answer(message, target, steer).pipe(
             Effect.catch((error) =>
               post({
@@ -7479,10 +8395,26 @@ ${unseenTopicHistory}
         return yield* current;
       }
       case "openDm": {
+        if (isRemoteAssistantId(input.assistantId)) {
+          let remote = latestRemoteRosters.assistants.find(
+            (candidate) => candidate.id === input.assistantId,
+          );
+          if (remote === undefined && peerBotClient !== undefined) {
+            const refreshed = yield* refreshRemoteRosters(true);
+            remote = refreshed.assistants.find((candidate) => candidate.id === input.assistantId);
+          }
+          if (remote === undefined) return yield* fail("找不到这个远端助手，可能对端已离线。");
+          yield* ensureRemoteDmChannel(remote);
+          return yield* current;
+        }
         const state = yield* Ref.get(stateRef);
         const assistant = state.assistants.find((candidate) => candidate.id === input.assistantId);
         if (assistant === undefined) return yield* fail("找不到这个助手。");
         yield* ensureDmChannel(assistant);
+        return yield* current;
+      }
+      case "refreshRemoteAssistants": {
+        yield* refreshRemoteRosters(true);
         return yield* current;
       }
       case "markRead": {
@@ -8009,6 +8941,114 @@ ${unseenTopicHistory}
           ...(input.clientRef !== undefined ? { clientRef: input.clientRef } : {}),
           ...(cardMsg.thread !== undefined ? { thread: cardMsg.thread } : {}),
         });
+      }
+      case "resolveAssistantProposal": {
+        const state = yield* Ref.get(stateRef);
+        const targetMsg = findMessage(state, input.channelId, input.seq);
+        const proposal = targetMsg?.assistantProposal;
+        if (proposal === undefined) return yield* current;
+
+        if (input.action === "cancel") {
+          if (proposal.state !== "pending") return yield* current;
+          yield* mutate(
+            (latest) =>
+              [
+                undefined,
+                patchMessage(latest, input.channelId, input.seq, (message) =>
+                  message.assistantProposal === undefined
+                    ? message
+                    : {
+                        ...message,
+                        assistantProposal: {
+                          ...message.assistantProposal,
+                          state: "cancelled",
+                        },
+                      },
+                ),
+              ] as const,
+          );
+          return yield* current;
+        }
+
+        if (input.action === "reopen") {
+          if (proposal.state !== "cancelled") return yield* current;
+          yield* mutate(
+            (latest) =>
+              [
+                undefined,
+                patchMessage(latest, input.channelId, input.seq, (message) =>
+                  message.assistantProposal === undefined
+                    ? message
+                    : {
+                        ...message,
+                        assistantProposal: {
+                          ...message.assistantProposal,
+                          state: "pending",
+                        },
+                      },
+                ),
+              ] as const,
+          );
+          return yield* current;
+        }
+
+        if (proposal.state !== "pending") return yield* current;
+        const requested = input.assistants;
+        if (requested !== undefined && requested.length === 0) {
+          return yield* fail("至少保留一位要添加的助手。");
+        }
+
+        const toCreate: Array<BotAssistant> = [];
+        if (requested === undefined) {
+          toCreate.push(...proposal.assistants);
+        } else {
+          for (const override of requested) {
+            const base = proposal.assistants.find((item) => item.id === override.id);
+            if (base === undefined) continue;
+            const nextName = override.name.trim();
+            if (nextName === "") return yield* fail("助手名字不能为空。");
+            toCreate.push({
+              ...base,
+              name: nextName,
+              ...(override.tagline !== undefined ? { tagline: override.tagline.trim() } : {}),
+              ...(override.job !== undefined ? { job: override.job.trim() } : {}),
+              ...(override.avatarInk !== undefined ? { avatarInk: override.avatarInk } : {}),
+              ...(override.avatarShape !== undefined ? { avatarShape: override.avatarShape } : {}),
+              ...(override.avatarEyes !== undefined ? { avatarEyes: override.avatarEyes } : {}),
+            });
+          }
+        }
+        if (toCreate.length === 0) {
+          return yield* fail("至少保留一位要添加的助手。");
+        }
+
+        for (const assistant of toCreate) {
+          yield* command({ type: "saveAssistant", assistant });
+        }
+
+        const latestAfterCreate = yield* Ref.get(stateRef);
+        const confirmedAssistants = toCreate.map(
+          (draft) =>
+            latestAfterCreate.assistants.find((candidate) => candidate.id === draft.id) ?? draft,
+        );
+        yield* mutate(
+          (latest) =>
+            [
+              undefined,
+              patchMessage(latest, input.channelId, input.seq, (message) =>
+                message.assistantProposal === undefined
+                  ? message
+                  : {
+                      ...message,
+                      assistantProposal: {
+                        state: "confirmed",
+                        assistants: confirmedAssistants,
+                      },
+                    },
+              ),
+            ] as const,
+        );
+        return yield* current;
       }
       case "saveNotes": {
         const before = yield* memory.read(input.assistantId);
@@ -8860,6 +9900,12 @@ ${unseenTopicHistory}
     if (message.text.trim() !== "") parts.push(message.text);
     if (message.card?.title?.trim()) parts.push(message.card.title);
     if (message.choice?.title) parts.push(message.choice.title);
+    if (message.assistantProposal) {
+      for (const assistant of message.assistantProposal.assistants) {
+        if (assistant.name) parts.push(assistant.name);
+        if (assistant.job) parts.push(assistant.job);
+      }
+    }
     if (message.digest?.title) parts.push(message.digest.title);
     if (message.digest?.summary) parts.push(message.digest.summary);
     if (message.attachments) {
@@ -9197,11 +10243,15 @@ ${unseenTopicHistory}
     createChannelFromThread,
     channelsText,
     postToChannel,
+    mentionAssistant,
     updateChannelNoticeFromThread,
     routinesText,
     saveRoutineFromThread,
     deleteRoutineFromThread,
     deliverScheduledTaskResult,
+    getLocalRoster,
+    runRemoteAsk,
+    stopRemoteAsk,
   } satisfies Bot["Service"];
 });
 

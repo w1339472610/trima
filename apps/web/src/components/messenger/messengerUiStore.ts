@@ -10,8 +10,7 @@ export type BotSidebarTabKey =
   | "dm"
   | "channel"
   | "topic"
-  | "settled"
-  | "solved";
+  | "settled";
 
 export type ModeSlideDirection = "to-bot" | "to-sessions";
 
@@ -43,6 +42,7 @@ export interface MessengerUiPersisted {
   readonly solvedRoomIds: ReadonlyArray<string>;
   readonly mutedRoomIds: ReadonlyArray<string>;
   readonly markedUnreadRoomIds: ReadonlyArray<string>;
+  readonly flaggedRoomIds: ReadonlyArray<string>;
   readonly markedUnreadTopicKeys: ReadonlyArray<string>;
   readonly flaggedTopicKeys: ReadonlyArray<string>;
   readonly mutedTopicKeys: ReadonlyArray<string>;
@@ -73,7 +73,6 @@ const DEFAULT_VISIBLE_TABS: Record<BotSidebarTabKey, boolean> = {
   channel: true,
   topic: true,
   settled: true,
-  solved: true,
 };
 
 function defaultPersisted(): MessengerUiPersisted {
@@ -88,6 +87,7 @@ function defaultPersisted(): MessengerUiPersisted {
     solvedRoomIds: [],
     mutedRoomIds: [],
     markedUnreadRoomIds: [],
+    flaggedRoomIds: [],
     markedUnreadTopicKeys: [],
     flaggedTopicKeys: [],
     mutedTopicKeys: [],
@@ -131,6 +131,7 @@ function readPersisted(): MessengerUiPersisted {
       markedUnreadRoomIds: Array.isArray(parsed.markedUnreadRoomIds)
         ? parsed.markedUnreadRoomIds
         : [],
+      flaggedRoomIds: Array.isArray(parsed.flaggedRoomIds) ? parsed.flaggedRoomIds : [],
       markedUnreadTopicKeys: Array.isArray(parsed.markedUnreadTopicKeys)
         ? parsed.markedUnreadTopicKeys
         : [],
@@ -139,8 +140,34 @@ function readPersisted(): MessengerUiPersisted {
       snoozedTasks:
         parsed.snoozedTasks && typeof parsed.snoozedTasks === "object" ? parsed.snoozedTasks : {},
       visibleTabs: {
-        ...DEFAULT_VISIBLE_TABS,
-        ...(parsed.visibleTabs && typeof parsed.visibleTabs === "object" ? parsed.visibleTabs : {}),
+        unread:
+          typeof parsed.visibleTabs?.unread === "boolean"
+            ? parsed.visibleTabs.unread
+            : DEFAULT_VISIBLE_TABS.unread,
+        waiting:
+          typeof parsed.visibleTabs?.waiting === "boolean"
+            ? parsed.visibleTabs.waiting
+            : DEFAULT_VISIBLE_TABS.waiting,
+        mention:
+          typeof parsed.visibleTabs?.mention === "boolean"
+            ? parsed.visibleTabs.mention
+            : DEFAULT_VISIBLE_TABS.mention,
+        dm:
+          typeof parsed.visibleTabs?.dm === "boolean"
+            ? parsed.visibleTabs.dm
+            : DEFAULT_VISIBLE_TABS.dm,
+        channel:
+          typeof parsed.visibleTabs?.channel === "boolean"
+            ? parsed.visibleTabs.channel
+            : DEFAULT_VISIBLE_TABS.channel,
+        topic:
+          typeof parsed.visibleTabs?.topic === "boolean"
+            ? parsed.visibleTabs.topic
+            : DEFAULT_VISIBLE_TABS.topic,
+        settled:
+          typeof parsed.visibleTabs?.settled === "boolean"
+            ? parsed.visibleTabs.settled
+            : DEFAULT_VISIBLE_TABS.settled,
       },
       pinnedMessageSeqs:
         parsed.pinnedMessageSeqs && typeof parsed.pinnedMessageSeqs === "object"
@@ -344,6 +371,17 @@ export function clearMarkUnreadRoom(roomId: string): void {
     ...prev,
     markedUnreadRoomIds: prev.markedUnreadRoomIds.filter((id) => id !== roomId),
   }));
+}
+
+export function toggleFlagRoom(roomId: string): boolean {
+  const exists = currentState.flaggedRoomIds.includes(roomId);
+  updatePersisted((prev) => ({
+    ...prev,
+    flaggedRoomIds: exists
+      ? prev.flaggedRoomIds.filter((id) => id !== roomId)
+      : [...prev.flaggedRoomIds, roomId],
+  }));
+  return !exists;
 }
 
 export function toggleMarkUnreadTopic(topicKey: string, forceUnread?: boolean): boolean {

@@ -137,7 +137,6 @@ const isSpaceRoomPreferences = Schema.is(SpaceRoomPreferences);
 export interface Preferences {
   readonly spaceRoomPreferences?: typeof SpaceRoomPreferences.Type;
   readonly hideAssistantThreads?: boolean;
-  readonly hideBotWorkspaces?: boolean;
   readonly navigationTabOrder?: readonly string[];
   readonly hiddenNavigationTabs?: readonly string[];
   /** Whether pull requests or issues last held the tab bar slot they share. */
@@ -248,7 +247,6 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   const preferences: {
     spaceRoomPreferences?: typeof SpaceRoomPreferences.Type;
     hideAssistantThreads?: boolean;
-    hideBotWorkspaces?: boolean;
     navigationTabOrder?: readonly string[];
     hiddenNavigationTabs?: readonly string[];
     sharedSlotTab?: "pullRequests" | "issues";
@@ -307,10 +305,6 @@ function sanitizePreferences(parsed: Preferences): Preferences {
 
   if (typeof parsed.hideAssistantThreads === "boolean") {
     preferences.hideAssistantThreads = parsed.hideAssistantThreads;
-  }
-
-  if (typeof parsed.hideBotWorkspaces === "boolean") {
-    preferences.hideBotWorkspaces = parsed.hideBotWorkspaces;
   }
 
   if (Array.isArray(parsed.hiddenNavigationTabs)) {

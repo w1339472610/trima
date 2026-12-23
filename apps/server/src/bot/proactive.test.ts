@@ -4,6 +4,7 @@ import { describe, expect, it } from "@effect/vitest";
 
 import {
   buildBriefingDigestCard,
+  buildBriefingTriagePrompt,
   buildStallDigestCard,
   buildRoutinePrompt,
   collectBriefingCandidates,
@@ -18,6 +19,7 @@ import {
   isQuietNoUpdateAnswer,
   isRecoverableInterruption,
   isRoutineDue,
+  normalizeProactiveConfig,
   parseBriefingTriageResult,
   ROUTINE_NO_UPDATE_MARKER,
   routineFromInput,
@@ -562,5 +564,122 @@ describe("routine save input", () => {
     // Quiet-hours note is low priority
     const lowItem = card!.items.find((i) => i.title.includes("夜间定时备份"));
     expect(lowItem?.tier).toBe("low");
+  });
+
+  it("respects briefingAutoClose=false and injects custom auto-close prompt", () => {
+    const nowMs = Date.parse("2026-12-10T09:00:00+08:00");
+    const doneTask: BotTask = {
+      id: "t-done",
+      title: "制作情人节网页",
+      brief: "做一个情人节网页",
+      requesterId: "lead",
+      doerId: "coder",
+      channelId: "general",
+      requestSeq: 10,
+      recordSeq: 11,
+      threadId: null,
+      projectId: null,
+      status: "done",
+      result: "情人节网页已完成并放在 valentines-day/。",
+      createdAt: "2026-12-09T20:50:00+08:00",
+      endedAt: "2026-12-09T20:55:00+08:00",
+    };
+    const pendingInbox = [
+      {
+        id: "in-1",
+        taskId: "t-done",
+        title: "制作情人节网页",
+        excerpt: "情人节网页已完成，放在 valentines-day/。",
+        channelId: "general",
+        state: "pending" as const,
+        createdAt: "2026-12-09T20:55:00+08:00",
+      },
+    ];
+
+    const disabledCandidates = collectBriefingCandidates({
+      pendingInbox,
+      stalled: [],
+      failedTasks: [],
+      deferredNotes: [],
+      tasks: [doneTask],
+      nowMs,
+      autoCloseEnabled: false,
+    });
+    expect(disabledCandidates[0]?.canAutoClose).toBe(false);
+    expect(disabledCandidates[0]?.defaultTier).toBe("needs_you");
+
+    const disabledPrompt = buildBriefingTriagePrompt(disabledCandidates, {
+      autoCloseEnabled: false,
+    });
+    expect(disabledPrompt).toContain("当前已关闭 Agent 自动收尾");
+    expect(disabledPrompt).toContain('"tier":"needs_you|low"');
+
+    // Even if LLM attempts to return auto_closed, it is clamped to needs_you
+    const triage = parseBriefingTriageResult(
+      JSON.stringify([{ id: disabledCandidates[0]!.id, tier: "auto_closed", reason: "已完成" }]),
+      disabledCandidates,
+    );
+    expect(triage[0]?.tier).toBe("needs_you");
+
+    const card = buildBriefingDigestCard({
+      pendingInbox,
+      stalled: [],
+      failedTasks: [],
+      deferredNotes: [],
+      tasks: [doneTask],
+      nowMs,
+      autoCloseEnabled: false,
+      triage,
+    });
+    expect(card?.items[0]?.tier).toBe("needs_you");
+    expect(card?.items[0]?.status).toBe("open");
+
+    // When enabled with a custom prompt, the prompt includes the user's criteria
+    const enabledCandidates = collectBriefingCandidates({
+      pendingInbox,
+      stalled: [],
+      failedTasks: [],
+      deferredNotes: [],
+      tasks: [doneTask],
+      nowMs,
+      autoCloseEnabled: true,
+    });
+    const customPrompt = buildBriefingTriagePrompt(enabledCandidates, {
+      autoCloseEnabled: true,
+      autoClosePrompt: "只有文档类小改动可以自动收尾，网页交付一律留给人验收。",
+      needsYouPrompt: "涉及线上变更、数据库迁移或 UI 改版都必须标为需要你。",
+    });
+    expect(customPrompt).toContain("只有文档类小改动可以自动收尾，网页交付一律留给人验收。");
+    expect(customPrompt).toContain("涉及线上变更、数据库迁移或 UI 改版都必须标为需要你。");
+
+    const disabledCustomNeedsYouPrompt = buildBriefingTriagePrompt(disabledCandidates, {
+      autoCloseEnabled: false,
+      needsYouPrompt: "只有报错和需要我拍板的才标需要你。",
+    });
+    expect(disabledCustomNeedsYouPrompt).toContain("当前已关闭 Agent 自动收尾");
+    expect(disabledCustomNeedsYouPrompt).toContain("只有报错和需要我拍板的才标需要你。");
+
+    // normalizeProactiveConfig defaults briefingAutoClose=false and drops blank custom prompts
+    expect(DEFAULT_BOT_PROACTIVE_CONFIG.briefingAutoClose).toBe(false);
+    const { briefingAutoClose: _omittedAutoClose, ...baseWithoutAutoClose } =
+      DEFAULT_BOT_PROACTIVE_CONFIG;
+    const normalizedBlank = normalizeProactiveConfig({
+      ...baseWithoutAutoClose,
+      briefingAutoClosePrompt: "   ",
+      needsYouPrompt: "   ",
+    });
+    expect(normalizedBlank.briefingAutoClose).toBe(false);
+    expect(normalizedBlank.briefingAutoClosePrompt).toBeUndefined();
+    expect(normalizedBlank.needsYouPrompt).toBeUndefined();
+
+    const normalizedCustom = normalizeProactiveConfig({
+      ...DEFAULT_BOT_PROACTIVE_CONFIG,
+      briefingAutoClose: true,
+      briefingAutoClosePrompt: "  仅自动收尾纯文档任务  ",
+      needsYouPrompt: "  只要改动超过 3 个文件就需要我验收  ",
+    });
+    expect(normalizedCustom.briefingAutoClose).toBe(true);
+    expect(normalizedCustom.briefingAutoClosePrompt).toBe("仅自动收尾纯文档任务");
+    expect(normalizedCustom.needsYouPrompt).toBe("只要改动超过 3 个文件就需要我验收");
   });
 });

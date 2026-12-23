@@ -218,6 +218,66 @@ it("toggles assistant memory, triggers manual tidy, and toggles proactive auto-t
       autoTidyMemory: false,
     }),
   });
+
+  // Needs-you prompt is always editable even while auto-close is off by default
+  const autoCloseSwitch = screen.getByRole("switch", { name: "Agent 自动收尾" });
+  await expect.element(autoCloseSwitch).toHaveAttribute("aria-checked", "false");
+  expect(screen.getByRole("textbox", { name: "自动收尾提词" }).query()).toBeNull();
+
+  const needsYouTextarea = screen.getByRole("textbox", { name: "需要人工处理提词" });
+  await expect.element(needsYouTextarea).toBeVisible();
+  await userEvent.clear(needsYouTextarea);
+  await userEvent.fill(needsYouTextarea, "涉及接口字段变更或线上发布一律标为需要你。");
+  await userEvent.click(screen.getByRole("button", { name: "保存需要人工处理提词" }));
+  expect(commands.at(-1)).toEqual({
+    type: "saveProactive",
+    config: expect.objectContaining({
+      needsYouPrompt: "涉及接口字段变更或线上发布一律标为需要你。",
+    }),
+  });
+
+  // Turning Agent auto-close on dispatches briefingAutoClose: true; once snapshot reflects it,
+  // the auto-close prompt editor becomes visible and savable.
+  await userEvent.click(autoCloseSwitch);
+  expect(commands.at(-1)).toEqual({
+    type: "saveProactive",
+    config: expect.objectContaining({
+      briefingAutoClose: true,
+    }),
+  });
+
+  const enabledSnapshot = makeSnapshot();
+  await screen.rerender(
+    <AssistantsDrawer
+      space={SPACE}
+      botSpace={{
+        ...botSpace,
+        snapshot: {
+          ...enabledSnapshot,
+          proactive: {
+            ...enabledSnapshot.proactive!,
+            briefingAutoClose: true,
+          },
+        },
+      }}
+      providers={[]}
+      activeAssistantId="lead"
+      onLeaveCreate={vi.fn()}
+      onClose={vi.fn()}
+    />,
+  );
+
+  const promptTextarea = screen.getByRole("textbox", { name: "自动收尾提词" });
+  await expect.element(promptTextarea).toBeVisible();
+  await userEvent.clear(promptTextarea);
+  await userEvent.fill(promptTextarea, "只有纯文档整理才自动收尾，代码和网页留给人看。");
+  await userEvent.click(screen.getByRole("button", { name: "保存自动收尾提词" }));
+  expect(commands.at(-1)).toEqual({
+    type: "saveProactive",
+    config: expect.objectContaining({
+      briefingAutoClosePrompt: "只有纯文档整理才自动收尾，代码和网页留给人看。",
+    }),
+  });
 });
 
 it("saves an assistant's reasoning effort", async () => {

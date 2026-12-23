@@ -90,6 +90,30 @@ describe("followup helpers", () => {
     expect(normalWake).toContain("更新文档");
     expect(normalWake).toContain("chat_start_task");
     expect(normalWake).toContain("[silent]");
+    expect(normalWake).toContain("当前已关闭 Agent 自动收尾");
+    expect(normalWake).toContain("不要调用 `chat_archive_task(archived: true)`");
+
+    const customDisabledWake = formatRequesterWakeText({
+      settled: [{ task: devTask, doerName: "开发助手", outcome: "done", excerpt: "已完成" }],
+      activeSiblings: [],
+      nextDepth: 1,
+      autoCloseEnabled: false,
+      needsYouPrompt: "只要涉及接口变更就必须标为需要你。",
+    });
+    expect(customDisabledWake).toContain("当前已关闭 Agent 自动收尾");
+    expect(customDisabledWake).toContain("只要涉及接口变更就必须标为需要你。");
+
+    const enabledWake = formatRequesterWakeText({
+      settled: [{ task: devTask, doerName: "开发助手", outcome: "done", excerpt: "已完成" }],
+      activeSiblings: [],
+      nextDepth: 1,
+      autoCloseEnabled: true,
+      autoClosePrompt: "只有纯文档整理才可以自动收尾。",
+      needsYouPrompt: "涉及生产发布一律需要我确认。",
+    });
+    expect(enabledWake).toContain("只有纯文档整理才可以自动收尾。");
+    expect(enabledWake).toContain("涉及生产发布一律需要我确认。");
+    expect(enabledWake).toContain("chat_archive_task(tasks: [...], archived: true)");
 
     const cappedWake = formatRequesterWakeText({
       settled: [{ task: devTask, doerName: "开发助手", outcome: "done", excerpt: "已完成" }],

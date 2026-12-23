@@ -8,6 +8,7 @@ import {
 import { BOT_REF_KEYWORDS, splitBotMentions } from "@t3tools/shared/botMentions";
 import { useGT } from "gt-react";
 import { useTheme } from "~/hooks/useTheme";
+import { AssistantProposalBlock } from "./AssistantProposalBlock";
 import { BotMentionPill } from "./BotMentionPill";
 import {
   globalRightPanelRef,
@@ -2497,7 +2498,6 @@ export function MessageItem(props: MessageItemProps) {
       task.status === "waiting_dependency" ||
       task.status === "waiting");
   const showThread =
-    props.compact !== true &&
     !props.inThread &&
     message.kind !== "report" &&
     message.kind !== "task-mirror" &&
@@ -2512,65 +2512,63 @@ export function MessageItem(props: MessageItemProps) {
     readonly active: boolean;
     readonly onClick: () => void;
   }> = [];
-  if (props.compact !== true) {
-    const seenTopicKeys = new Set<string>();
-    if (!props.inThread && message.kind === "report" && task !== undefined) {
-      const targetSeq = task.recordSeq ?? message.seq;
-      const key = `${task.roomId}:${targetSeq}`;
-      seenTopicKeys.add(key);
-      topicLinks.push({
-        key,
-        channelId: task.roomId,
-        recordSeq: targetSeq,
-        label: task.title,
-        active: props.threadActive === true,
-        onClick: openThread,
-      });
+  const seenTopicKeys = new Set<string>();
+  if (!props.inThread && message.kind === "report" && task !== undefined) {
+    const targetSeq = task.recordSeq ?? message.seq;
+    const key = `${task.roomId}:${targetSeq}`;
+    seenTopicKeys.add(key);
+    topicLinks.push({
+      key,
+      channelId: task.roomId,
+      recordSeq: targetSeq,
+      label: task.title,
+      active: props.threadActive === true,
+      onClick: openThread,
+    });
+  }
+  for (const ref of message.topicRefs ?? []) {
+    if (ref.channelId === message.roomId && ref.recordSeq === message.seq) continue;
+    if (
+      props.inThread === true &&
+      ref.channelId === message.roomId &&
+      ref.recordSeq === message.thread
+    ) {
+      continue;
     }
-    for (const ref of message.topicRefs ?? []) {
-      if (ref.channelId === message.roomId && ref.recordSeq === message.seq) continue;
-      if (
-        props.inThread === true &&
-        ref.channelId === message.roomId &&
-        ref.recordSeq === message.thread
-      ) {
-        continue;
-      }
-      const key = `${ref.channelId}:${ref.recordSeq}`;
-      if (seenTopicKeys.has(key)) continue;
-      seenTopicKeys.add(key);
-      const liveTask =
-        (ref.taskId !== undefined
-          ? space.messages.find((candidate) => candidate.task?.id === ref.taskId)?.task
-          : undefined) ??
-        space.messages.find(
-          (candidate) =>
-            candidate.task !== undefined &&
-            candidate.task.roomId === ref.channelId &&
-            candidate.task.recordSeq === ref.recordSeq,
-        )?.task;
-      const baseTitle = liveTask?.title ?? ref.title;
-      const targetRoom =
-        ref.channelId !== message.roomId
-          ? space.rooms.find((candidate) => candidate.id === ref.channelId)
-          : undefined;
-      const label =
-        targetRoom !== undefined
-          ? `${targetRoom.kind === "channel" ? `#${targetRoom.title}` : targetRoom.title} · ${baseTitle}`
-          : baseTitle;
-      const active =
-        ref.channelId === message.roomId &&
-        props.activeThreadSeq !== undefined &&
-        props.activeThreadSeq === ref.recordSeq;
-      topicLinks.push({
-        key,
-        channelId: ref.channelId,
-        recordSeq: ref.recordSeq,
-        label,
-        active,
-        onClick: () => actions.openThread(ref.channelId, ref.recordSeq),
-      });
-    }
+    const key = `${ref.channelId}:${ref.recordSeq}`;
+    if (seenTopicKeys.has(key)) continue;
+    seenTopicKeys.add(key);
+    const liveTask =
+      (ref.taskId !== undefined
+        ? space.messages.find((candidate) => candidate.task?.id === ref.taskId)?.task
+        : undefined) ??
+      space.messages.find(
+        (candidate) =>
+          candidate.task !== undefined &&
+          candidate.task.roomId === ref.channelId &&
+          candidate.task.recordSeq === ref.recordSeq,
+      )?.task;
+    const baseTitle = liveTask?.title ?? ref.title;
+    const targetRoom =
+      ref.channelId !== message.roomId
+        ? space.rooms.find((candidate) => candidate.id === ref.channelId)
+        : undefined;
+    const label =
+      targetRoom !== undefined
+        ? `${targetRoom.kind === "channel" ? `#${targetRoom.title}` : targetRoom.title} · ${baseTitle}`
+        : baseTitle;
+    const active =
+      ref.channelId === message.roomId &&
+      props.activeThreadSeq !== undefined &&
+      props.activeThreadSeq === ref.recordSeq;
+    topicLinks.push({
+      key,
+      channelId: ref.channelId,
+      recordSeq: ref.recordSeq,
+      label,
+      active,
+      onClick: () => actions.openThread(ref.channelId, ref.recordSeq),
+    });
   }
   const showTopicChip = topicLinks.length > 0;
 
@@ -2655,6 +2653,20 @@ export function MessageItem(props: MessageItemProps) {
           at={message.at}
           digest={message.digest}
           actions={actions}
+        />
+      </div>
+    );
+  } else if (message.assistantProposal !== undefined && message.text === "") {
+    bubble = (
+      <div className="mx-ap-wrap">
+        {quote}
+        <AssistantProposalBlock
+          proposal={message.assistantProposal}
+          existingAssistants={space.assistants}
+          onResolve={(action, assistants) =>
+            actions.resolveAssistantProposal?.(message.roomId, message.seq, action, assistants)
+          }
+          onOpenAssistant={(assistantId) => actions.openRoom(`dm-${assistantId}`)}
         />
       </div>
     );
@@ -2883,6 +2895,16 @@ export function MessageItem(props: MessageItemProps) {
             <ChoiceCard
               choice={message.choice as MxChoice}
               onPick={(label) => actions.answer(message.roomId, message.seq, label)}
+            />
+          )}
+          {message.assistantProposal !== undefined && message.text !== "" && (
+            <AssistantProposalBlock
+              proposal={message.assistantProposal}
+              existingAssistants={space.assistants}
+              onResolve={(action, assistants) =>
+                actions.resolveAssistantProposal?.(message.roomId, message.seq, action, assistants)
+              }
+              onOpenAssistant={(assistantId) => actions.openRoom(`dm-${assistantId}`)}
             />
           )}
           {own && props.foldedChoice !== undefined && <ChoiceCard choice={props.foldedChoice} />}

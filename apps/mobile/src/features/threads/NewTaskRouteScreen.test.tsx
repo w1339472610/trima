@@ -100,7 +100,7 @@ vi.mock("../../state/projects", () => ({ projectEnvironment: { openScratch: {} }
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => harness.openScratch }));
 vi.mock("../../state/preferences", () => ({ mobilePreferencesAtom: { symmetry: "preferences" } }));
 vi.mock("@effect/atom-react", () => ({
-  useAtomValue: () => AsyncResult.success({ hideBotWorkspaces: false }),
+  useAtomValue: () => AsyncResult.success({ hideAssistantThreads: false }),
 }));
 vi.mock("../../state/use-composer-drafts", () => ({ retargetSavedNewTaskDraft: vi.fn() }));
 vi.mock("../../state/use-remote-environment-registry", () => ({

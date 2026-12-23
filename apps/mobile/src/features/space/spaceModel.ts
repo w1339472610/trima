@@ -1,5 +1,6 @@
 import type {
   BotAssistant,
+  BotAssistantProposal,
   BotAvatarEyes,
   BotAvatarShape,
   BotChannel,
@@ -87,6 +88,7 @@ export interface SpaceMessageItem {
     readonly lastTrailText: string | null;
   } | null;
   readonly choice: BotChoiceCard | null;
+  readonly assistantProposal: BotAssistantProposal | null;
   readonly reactions: NonNullable<BotMessage["reacts"]>;
   readonly topicRefs: ReadonlyArray<{
     readonly channelId: string;
@@ -341,6 +343,9 @@ export function deriveSpaceRooms(snapshot: BotSnapshot, query = ""): SpaceRoomSh
       const baseText =
         latestMessage.text.trim() ||
         latestMessage.choice?.title ||
+        (latestMessage.assistantProposal
+          ? latestMessage.assistantProposal.assistants.map((item) => item.name).join("、")
+          : "") ||
         latestMessage.card?.title ||
         latestMessage.digest?.title ||
         "";
@@ -626,6 +631,7 @@ export function deriveSpaceMessages(
         statusText: message.card?.statusText ?? null,
         task,
         choice: message.choice ?? null,
+        assistantProposal: message.assistantProposal ?? null,
         topicRefs,
       };
     });

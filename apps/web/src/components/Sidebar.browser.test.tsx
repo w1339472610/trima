@@ -41,7 +41,11 @@ import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { makeThreadFixture } from "../test-fixtures";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useNowMinute } from "../hooks/useNowMinute";
-import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
+import {
+  __setClientSettingsForTests,
+  getClientSettings,
+  updateClientSettings,
+} from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { I18nProvider } from "../i18n/I18nProvider";
 import { settleAndAdvance } from "../settleAndAdvance";
@@ -68,7 +72,6 @@ import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
-import { SIDEBAR_BOT_FILTER_STORAGE_KEY } from "./sidebar/sidebarViewOptions";
 import { SidebarProvider, useSidebar } from "./ui/sidebar";
 
 vi.mock(import("../state/olderSettledShelf"), async (original) => {
@@ -849,8 +852,8 @@ describe("sidebar thread menu", () => {
   });
 });
 
-describe("sidebar view options menu", () => {
-  it("hides assistant threads and a row item, each without losing the way back", async () => {
+describe("sidebar assistant thread filtering and compact rows", () => {
+  it("hides assistant threads by default and shows them when the setting is turned off", async () => {
     await using _viewport = await useDesktopViewport();
     using stack = new DisposableStack();
     const style = document.createElement("style");
@@ -859,9 +862,7 @@ describe("sidebar view options menu", () => {
     stack.defer(() => style.remove());
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
-    stack.defer(() => window.localStorage.removeItem(SIDEBAR_BOT_FILTER_STORAGE_KEY));
-    window.localStorage.removeItem(SIDEBAR_BOT_FILTER_STORAGE_KEY);
-    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarRowLayout: {} });
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS });
     const activeProject = project("active");
     const plainThread = threadShell(activeProject.id, 0);
     const botThread = makeThreadFixture({
@@ -891,63 +892,29 @@ describe("sidebar view options menu", () => {
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
       </SidebarProvider>,
     );
-    const row = (title: string) =>
-      screen
-        .getByText(title, { exact: true })
-        .first()
-        .element()
-        .closest<HTMLElement>("[data-sidebar-row]")!;
-    const trigger = () => screen.getByRole("button", { name: /^Filter & display/ });
-    await expect.element(screen.getByText("Fix the flaky test").first()).toBeVisible();
-    await expect.element(screen.getByText("Thread 0").first()).toBeVisible();
-    expect(row("Thread 0").querySelector("[data-slot=project-monogram]")).not.toBeNull();
 
-    // The plain threads stay and the assistant's go when it is the one hidden.
-    await userEvent.click(trigger());
-    // Long option text wraps instead of clipping, and every option keeps a check column.
-    const hideOption = page.getByRole("menuitemradio", { name: /^Hide assistant threads/ });
-    const description = hideOption.getByText("Tasks and routines from assistants");
-    await expect.element(description).toBeVisible();
-    expect(description.element().scrollWidth).toBeLessThanOrEqual(
-      description.element().clientWidth + 1,
-    );
-    const radioItems = page.getByRole("menuitemradio").elements();
-    expect(radioItems).toHaveLength(4);
-    for (const item of radioItems) {
-      const column = item.firstElementChild?.firstElementChild?.lastElementChild;
-      expect(column).toBeInstanceOf(HTMLElement);
-      expect((column as HTMLElement).offsetWidth).toBe(14);
-    }
-    await expect.element(page.getByText("Assistants", { exact: true })).not.toBeInTheDocument();
-    await userEvent.click(page.getByRole("menuitemradio", { name: /^Hide assistant threads/ }));
+    // Filter & display menu is no longer in the sidebar header; assistant threads are hidden by default.
+    await expect
+      .element(screen.getByRole("button", { name: /^Filter & display/ }))
+      .not.toBeInTheDocument();
     await expect.element(screen.getByText("Fix the flaky test")).not.toBeInTheDocument();
     await expect.element(screen.getByText("Thread 0").first()).toBeVisible();
-    await expect
-      .element(trigger())
-      .toHaveAccessibleName("Filter & display: Hide assistant threads");
 
-    // A row item turned off reaches the rows at once, and the submenu stays open for the next one.
-    await userEvent.click(trigger());
-    await userEvent.click(page.getByRole("menuitem", { name: "Display" }));
-    const projectIcon = page.getByRole("menuitemcheckbox", { name: "Project icon" });
-    await expect.element(projectIcon).toHaveAttribute("aria-checked", "true");
-    await userEvent.click(projectIcon);
-    await expect.element(projectIcon).toHaveAttribute("aria-checked", "false");
-    expect(row("Thread 0").querySelector("[data-slot=project-monogram]")).toBeNull();
-    expect(getClientSettings().sidebarRowLayout.hidden).toContain("projectIcon");
-    await userEvent.keyboard("{Escape}");
-    await userEvent.keyboard("{Escape}");
-    await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
-
-    // Selecting All threads restores the assistant thread and clears the active filter indicator.
-    await userEvent.click(trigger());
-    await userEvent.click(page.getByRole("menuitemradio", { name: "All threads" }));
-    await expect.element(screen.getByText("Thread 0").first()).toBeVisible();
+    // Turning off hideAssistantThreads in settings reveals the assistant thread.
+    updateClientSettings({ hideAssistantThreads: false });
     await expect.element(screen.getByText("Fix the flaky test").first()).toBeVisible();
-    await expect.element(trigger()).toHaveAccessibleName("Filter & display");
+    await expect.element(screen.getByText("Thread 0").first()).toBeVisible();
+
+    // Turning it back on hides the assistant thread again.
+    updateClientSettings({ hideAssistantThreads: true });
+    await expect.element(screen.getByText("Fix the flaky test")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Thread 0").first()).toBeVisible();
   });
 
-  it("toggles compact sidebar rows from the view options menu", async () => {
+  it("renders compact sidebar rows when compactSidebarEnabled is enabled in settings", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
     __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, compactSidebarEnabled: false });
     const activeProject = project("active");
     const activeThread = threadShell(activeProject.id, 0);
@@ -977,26 +944,18 @@ describe("sidebar view options menu", () => {
         .first()
         .element()
         .closest<HTMLElement>("[data-sidebar-row]")!;
-    const trigger = () => screen.getByRole("button", { name: /^Filter & display/ });
 
     expect(row("Thread 0").getAttribute("data-testid")).toBe("sidebar-row-card");
 
-    await userEvent.click(trigger());
-    const compactToggle = page.getByRole("menuitemcheckbox", { name: "Compact sidebar" });
-    await expect.element(compactToggle).toHaveAttribute("aria-checked", "false");
-    await userEvent.click(compactToggle);
-    await expect.element(compactToggle).toHaveAttribute("aria-checked", "true");
-    expect(getClientSettings().compactSidebarEnabled).toBe(true);
-    expect(row("Thread 0").getAttribute("data-testid")).toBe("sidebar-row-slim");
+    updateClientSettings({ compactSidebarEnabled: true });
+    await expect.poll(() => row("Thread 0").getAttribute("data-testid")).toBe("sidebar-row-slim");
     const slimIconWrapper = row("Thread 0").firstElementChild;
     expect(slimIconWrapper).not.toBeNull();
     expect(getComputedStyle(slimIconWrapper!).filter).toBe("none");
     expect(getComputedStyle(slimIconWrapper!).opacity).toBe("1");
 
-    await userEvent.click(compactToggle);
-    await expect.element(compactToggle).toHaveAttribute("aria-checked", "false");
-    expect(getClientSettings().compactSidebarEnabled).toBe(false);
-    expect(row("Thread 0").getAttribute("data-testid")).toBe("sidebar-row-card");
+    updateClientSettings({ compactSidebarEnabled: false });
+    await expect.poll(() => row("Thread 0").getAttribute("data-testid")).toBe("sidebar-row-card");
   });
 });
 

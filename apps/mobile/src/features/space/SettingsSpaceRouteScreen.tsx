@@ -18,6 +18,7 @@ const DEFAULT_PROACTIVE: BotProactiveConfig = {
   briefingEnabled: true,
   briefingTime: "09:00",
   briefingDays: "weekdays",
+  briefingAutoClose: false,
   onInterrupted: "auto_resume",
   onStall: "notify",
   stallMinutes: 60,
@@ -129,6 +130,12 @@ export function SettingsSpaceRouteScreen() {
                 subtitle={gt`${{ time: proactive.briefingTime }} to supervisor DM`}
                 value={proactive.briefingEnabled}
                 onValueChange={(briefingEnabled) => void updateProactive({ briefingEnabled })}
+              />
+              <SettingsSwitchRow
+                label={gt`Agent auto-close`}
+                subtitle={gt`Archive completed items automatically during briefing`}
+                value={proactive.briefingAutoClose === true}
+                onValueChange={(briefingAutoClose) => void updateProactive({ briefingAutoClose })}
               />
               <SettingsSwitchRow
                 label={gt`Feishu sync`}

@@ -159,8 +159,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const listRef = useRef<LegendListRef>(null);
   const projects = useProjects();
   const preferences = useAtomValue(mobilePreferencesAtom);
-  const hideBotWorkspaces =
-    !AsyncResult.isSuccess(preferences) || preferences.value.hideBotWorkspaces !== false;
+  const hideAssistantThreads =
+    !AsyncResult.isSuccess(preferences) || preferences.value.hideAssistantThreads !== false;
   const threads = useAtomValueWhileVisible(
     steadyNavigationThreadShellsAtom,
     use(NativeWorkspaceTabActivityContext)?.active ?? true,
@@ -229,7 +229,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       pendingTasks: [],
       projectSortOrder: "updated_at",
     }),
-    { includeBotWorkspaces: !hideBotWorkspaces },
+    { includeBotWorkspaces: !hideAssistantThreads },
   ).map((scope) => ({
     key: scope.key,
     label: scope.title,

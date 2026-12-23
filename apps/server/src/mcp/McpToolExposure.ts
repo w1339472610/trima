@@ -137,7 +137,18 @@ export const make = (
         terms.push("chat_update_channel_notice", "chat_channels");
       }
       if (loweredQuery.includes("发消息") || loweredQuery.includes("通知")) {
-        terms.push("chat_post", "chat_channels");
+        terms.push("chat_post", "chat_mention", "chat_channels");
+      }
+      if (
+        terms.some((term) => term === "mention" || term === "handoff" || term === "at") ||
+        loweredQuery.includes("@") ||
+        loweredQuery.includes("提及") ||
+        loweredQuery.includes("艾特") ||
+        loweredQuery.includes("接力") ||
+        loweredQuery.includes("转交") ||
+        loweredQuery.includes("协作")
+      ) {
+        terms.push("chat_mention", "chat_assistants");
       }
       if (loweredQuery.includes("派活") || loweredQuery.includes("派发")) {
         terms.push("chat_start_task", "chat_tasks", "chat_tell_task");
