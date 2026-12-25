@@ -278,3 +278,25 @@ it("shows clear chat history button with confirmation for both custom channels a
   await userEvent.click(lobbyDialog.getByRole("button", { name: "清空聊天记录" }));
   expect(onClearLobby).toHaveBeenCalledExactlyOnceWith("general");
 });
+
+it("opens assistant settings when clicking an assistant tile outside member management mode", async () => {
+  const onOpenAssistantSettings = vi.fn();
+
+  await using screen = await render(
+    <ChannelSettingsDrawer
+      space={space}
+      room={room}
+      onUpdateMembers={vi.fn()}
+      onOpenAssistantSettings={onOpenAssistantSettings}
+      onClose={vi.fn()}
+    />,
+    { router: false },
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "产品研发" }));
+  expect(onOpenAssistantSettings).toHaveBeenCalledExactlyOnceWith("dev");
+
+  await userEvent.click(screen.getByRole("button", { name: "管理" }));
+  await userEvent.click(screen.getByRole("button", { name: "Mira Bot" }));
+  expect(onOpenAssistantSettings).toHaveBeenCalledTimes(1);
+});

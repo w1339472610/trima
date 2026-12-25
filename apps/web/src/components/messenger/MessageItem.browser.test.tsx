@@ -2303,6 +2303,67 @@ it("omits the redundant user name in meta header for own messages while keeping 
   expect(assistantEl.querySelector(".mx-meta .mx-time")).not.toBeNull();
 });
 
+it("shows HH:MM for today messages and date + HH:MM with full tooltip for earlier days", async () => {
+  const actions = makeActions();
+  const now = new Date(2026, 11, 24, 22, 15).getTime();
+  const todayMsg: MxMessage = {
+    seq: 43,
+    roomId: "dm-lead",
+    by: ME,
+    at: new Date(2026, 11, 24, 19, 1).getTime(),
+    text: "今天的消息",
+    kind: "text",
+  };
+  const earlierMsg: MxMessage = {
+    seq: 44,
+    roomId: "dm-lead",
+    by: "lead",
+    at: new Date(2026, 11, 23, 19, 1).getTime(),
+    text: "昨天的消息",
+    kind: "answer",
+  };
+  const lastYearMsg: MxMessage = {
+    seq: 45,
+    roomId: "dm-lead",
+    by: "lead",
+    at: new Date(2025, 11, 23, 8, 30).getTime(),
+    text: "去年的消息",
+    kind: "answer",
+  };
+
+  await using screen = await render(
+    <div className="mx-root">
+      <style>{appStyles}</style>
+      <div className="mx-scroll-inner">
+        {[todayMsg, earlierMsg, lastYearMsg].map((msg) => (
+          <MessageItem
+            key={msg.seq}
+            space={{ ...space, now, messages: [todayMsg, earlierMsg, lastYearMsg] }}
+            message={msg}
+            now={now}
+            userName="你"
+            actions={actions}
+            onOpenThread={vi.fn()}
+          />
+        ))}
+      </div>
+    </div>,
+    { router: false },
+  );
+
+  const todayTime = screen.container.querySelector('[data-chat-msg="43"] .mx-time');
+  expect(todayTime?.textContent).toBe("19:01");
+  expect(todayTime?.getAttribute("data-tip")).toBe("2026年12月24日 19:01");
+
+  const earlierTime = screen.container.querySelector('[data-chat-msg="44"] .mx-time');
+  expect(earlierTime?.textContent).toBe("12/23 19:01");
+  expect(earlierTime?.getAttribute("data-tip")).toBe("2026年12月23日 19:01");
+
+  const lastYearTime = screen.container.querySelector('[data-chat-msg="45"] .mx-time');
+  expect(lastYearTime?.textContent).toBe("2025/12/23 08:30");
+  expect(lastYearTime?.getAttribute("data-tip")).toBe("2025年12月23日 08:30");
+});
+
 it("renders active subagent live status and folded subagent process in assistant bubbles", async () => {
   const liveMsg: MxMessage = {
     seq: 50,

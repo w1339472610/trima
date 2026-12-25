@@ -12,6 +12,7 @@ import { useTheme } from "~/hooks/useTheme";
 import { AssistantProposalBlock } from "./AssistantProposalBlock";
 import { BotMentionPill } from "./BotMentionPill";
 import { ForwardedBundleCard } from "./ForwardedBundleCard";
+import { parentDirectoryOf } from "~/components/files/filesRootPreference";
 import {
   globalRightPanelRef,
   hostRightPanel,
@@ -89,8 +90,10 @@ import {
   HOST,
   assistantOf,
   elapsedText,
+  fullDateTime,
   groupProcessItems,
   hhmm,
+  messageTime,
   oneLine,
   partitionLiveProcess,
   quoteChainRootSeq,
@@ -936,9 +939,19 @@ function ThreadEntry(props: {
           ))}
         </span>
         {label}
-        {replies.length > 0 && (
-          <span className="mx-thread-time">{hhmm(replies.at(-1)?.at ?? message.at)}</span>
-        )}
+        {replies.length > 0 &&
+          (() => {
+            const latestAt = replies.at(-1)?.at ?? message.at;
+            return (
+              <span
+                className="mx-thread-time"
+                data-tip={fullDateTime(latestAt)}
+                data-tip-pos="above"
+              >
+                {messageTime(latestAt, space.now)}
+              </span>
+            );
+          })()}
         <Chevron />
       </span>
       {previewItems.length > 0 && (
@@ -1074,34 +1087,54 @@ function FileRefs(props: {
   readonly environmentId?: EnvironmentId | undefined;
   readonly cwd?: string | undefined;
 }) {
-  const imageRefs: Array<{ ref: MxFileRef; resolved: string; name: string; cwd: string }> = [];
-  const otherRefs: Array<{ ref: MxFileRef; resolved: string; name: string }> = [];
+  const imageRefs: Array<{
+    ref: MxFileRef;
+    resolved: string;
+    name: string;
+    cwd: string;
+    workspaceRoot: string | undefined;
+  }> = [];
+  const otherRefs: Array<{
+    ref: MxFileRef;
+    resolved: string;
+    name: string;
+    cwd: string | undefined;
+  }> = [];
   for (const ref of props.fileRefs) {
     const name = fileRefDisplayName(ref);
     const resolved = resolveFileRefPath(ref, props.cwd);
-    const baseCwd = ref.workspace?.trim() || props.cwd?.trim() || "/";
+    const refWorkspace = ref.workspace?.trim() || props.cwd?.trim();
+    const baseCwd = refWorkspace || "/";
     if (IMAGE_FILE_REF_RE.test(name) && props.environmentId !== undefined) {
-      imageRefs.push({ ref, resolved, name, cwd: baseCwd });
+      imageRefs.push({ ref, resolved, name, cwd: baseCwd, workspaceRoot: refWorkspace });
     } else {
-      otherRefs.push({ ref, resolved, name });
+      otherRefs.push({ ref, resolved, name, cwd: refWorkspace });
     }
   }
-  const openFile = (resolvedPath: string) => {
+  const openFile = (resolvedPath: string, workspaceRoot?: string) => {
     if (props.environmentId === undefined) return;
-    useRightPanelStore.getState().openFile(globalRightPanelRef(props.environmentId), resolvedPath);
+    const effectiveRoot = workspaceRoot ?? parentDirectoryOf(resolvedPath);
+    useRightPanelStore
+      .getState()
+      .openFile(
+        globalRightPanelRef(props.environmentId),
+        resolvedPath,
+        undefined,
+        effectiveRoot ? { workspaceRoot: effectiveRoot } : undefined,
+      );
   };
   return (
     <>
       {imageRefs.length > 0 && props.environmentId !== undefined && (
         <div className="mx-pics">
-          {imageRefs.map(({ resolved, name, cwd }) => (
+          {imageRefs.map(({ resolved, name, cwd, workspaceRoot }) => (
             <div key={resolved} className="mx-pic">
               <WorkspacePicture
                 environmentId={props.environmentId!}
                 cwd={cwd}
                 path={resolved}
                 name={name}
-                onOpen={() => openFile(resolved)}
+                onOpen={() => openFile(resolved, workspaceRoot)}
               />
             </div>
           ))}
@@ -1109,7 +1142,7 @@ function FileRefs(props: {
       )}
       {otherRefs.length > 0 && (
         <div className="mx-msg-files">
-          {otherRefs.map(({ resolved, name }) =>
+          {otherRefs.map(({ resolved, name, cwd }) =>
             props.environmentId !== undefined ? (
               <button
                 key={resolved}
@@ -1117,7 +1150,7 @@ function FileRefs(props: {
                 className="mx-msg-file mx-msg-file-btn"
                 data-tip={resolved}
                 data-tip-pos="above"
-                onClick={() => openFile(resolved)}
+                onClick={() => openFile(resolved, cwd)}
               >
                 <FileTextIcon />
                 <span className="mx-msg-file-name">{name}</span>
@@ -2436,8 +2469,17 @@ function TypedText(props: {
               theme={resolvedTheme}
               onClick={
                 canOpenFile && envId !== undefined
-                  ? () =>
-                      useRightPanelStore.getState().openFile(globalRightPanelRef(envId), part.title)
+                  ? () => {
+                      const parent = parentDirectoryOf(part.title);
+                      useRightPanelStore
+                        .getState()
+                        .openFile(
+                          globalRightPanelRef(envId),
+                          part.title,
+                          undefined,
+                          parent ? { workspaceRoot: parent } : undefined,
+                        );
+                    }
                   : undefined
               }
             />
@@ -2793,6 +2835,36 @@ export function MessageItem(props: MessageItemProps) {
         />
       </div>
     );
+  } else if (message.forwardedBundle !== undefined && message.text === "") {
+    bubble = (
+      <div className="mx-bundle-wrap" data-own={own || undefined}>
+        {quote}
+        <MessageArtifacts
+          message={message}
+          environmentId={environmentId}
+          threadRef={markdownContext.threadRef}
+          cwd={markdownContext.cwd}
+        />
+        <ForwardedBundleCard
+          space={space}
+          bundle={message.forwardedBundle}
+          userName={userName}
+          actions={actions}
+          now={now}
+          markdownContext={markdownContext}
+        />
+        {dockedThread && (
+          <ThreadEntry
+            space={space}
+            message={message}
+            userName={userName}
+            docked
+            active={props.threadActive}
+            onOpen={openThread}
+          />
+        )}
+      </div>
+    );
   } else if (message.assistantProposal !== undefined && message.text === "") {
     bubble = (
       <div className="mx-ap-wrap">
@@ -2883,6 +2955,8 @@ export function MessageItem(props: MessageItemProps) {
             bundle={message.forwardedBundle}
             userName={userName}
             actions={actions}
+            now={now}
+            markdownContext={markdownContext}
           />
         )}
         {message.text !== "" && (
@@ -2957,7 +3031,9 @@ export function MessageItem(props: MessageItemProps) {
       )}
       <div className="mx-gutter">
         {grouped ? (
-          <span className="mx-gtime">{hhmm(message.at)}</span>
+          <span className="mx-gtime" data-tip={fullDateTime(message.at)} data-tip-pos="above">
+            {hhmm(message.at)}
+          </span>
         ) : assistant === undefined ? (
           <IdentityFace
             id={message.by}
@@ -3020,7 +3096,9 @@ export function MessageItem(props: MessageItemProps) {
                 {message.waiting === true ? "等你回答" : "正在回复"}
               </span>
             ) : (
-              <span className="mx-time">{hhmm(message.at)}</span>
+              <span className="mx-time" data-tip={fullDateTime(message.at)} data-tip-pos="above">
+                {messageTime(message.at, now)}
+              </span>
             )}
             {message.fromSession !== undefined && (
               <button

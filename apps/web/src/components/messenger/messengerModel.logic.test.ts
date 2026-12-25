@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  dayLabel,
+  fullDateTime,
   groupProcessItems,
   isTopicSubscribed,
+  listTime,
   ME,
+  messageTime,
   partitionLiveProcess,
   pipelineStepsForTopic,
   projectRoomMainFlow,
@@ -825,5 +829,34 @@ describe("isTopicSubscribed / spaceSubscribedTopics", () => {
     expect(spaceMessageTopics(space).map((topic) => topic.key)).toEqual(["ch-lobby:20"]);
     expect(spaceSubscribedTopics(space).map((topic) => topic.key)).toEqual(["ch-lobby:20"]);
     expect(spaceSettledTopics(space).map((topic) => topic.key)).toEqual(["ch-lobby:10"]);
+  });
+});
+
+describe("time formatting", () => {
+  const now = new Date(2026, 11, 24, 22, 15).getTime();
+  const todayAt = new Date(2026, 11, 24, 19, 1).getTime();
+  const yesterdayAt = new Date(2026, 11, 23, 19, 1).getTime();
+  const earlierThisYearAt = new Date(2026, 11, 10, 9, 5).getTime();
+  const lastYearAt = new Date(2025, 11, 23, 8, 30).getTime();
+
+  it("uses 今天 for today and exact dates for every earlier day", () => {
+    expect(dayLabel(todayAt, now)).toBe("今天");
+    expect(dayLabel(yesterdayAt, now)).toBe("12月23日");
+    expect(dayLabel(earlierThisYearAt, now)).toBe("12月10日");
+    expect(dayLabel(lastYearAt, now)).toBe("2025年12月23日");
+  });
+
+  it("shows only HH:MM for today and includes dates for every earlier day", () => {
+    expect(messageTime(todayAt, now)).toBe("19:01");
+    expect(messageTime(yesterdayAt, now)).toBe("12/23 19:01");
+    expect(messageTime(earlierThisYearAt, now)).toBe("12/10 09:05");
+    expect(messageTime(lastYearAt, now)).toBe("2025/12/23 08:30");
+  });
+
+  it("formats fullDateTime and listTime consistently without relative yesterday labels", () => {
+    expect(fullDateTime(yesterdayAt)).toBe("2026年12月23日 19:01");
+    expect(listTime(todayAt, now)).toBe("19:01");
+    expect(listTime(yesterdayAt, now)).toBe("12月23日");
+    expect(listTime(lastYearAt, now)).toBe("2025年12月23日");
   });
 });

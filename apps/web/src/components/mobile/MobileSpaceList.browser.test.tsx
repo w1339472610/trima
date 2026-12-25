@@ -152,7 +152,7 @@ it("partitions active and idle rooms, expands search, opens create sheet and lef
   expect(onOpenRoom).toHaveBeenCalledWith("ch-active");
 });
 
-it("keeps the 3-tab liquid glass dock centered and stable across Messages, Tasks, and Chats", async () => {
+it("keeps the 2-tab liquid glass dock centered and stable across Messages and Chats", async () => {
   await using _viewport = await withViewport(390, 844);
 
   await using screen = await render(
@@ -163,22 +163,16 @@ it("keeps the 3-tab liquid glass dock centered and stable across Messages, Tasks
   const spaceRect = nav.element().getBoundingClientRect();
 
   await expect.element(screen.getByRole("button", { name: "Messages" })).toBeVisible();
-  await expect.element(screen.getByRole("button", { name: "Tasks" })).toBeVisible();
   await expect.element(screen.getByRole("button", { name: "Chats" })).toBeVisible();
 
-  await userEvent.click(screen.getByRole("button", { name: "Tasks" }));
-  await screen.rerender(<MobileTabDock activeTab="tasks" spaceBadge={3} tasksBadge={2} />);
-  const tasksRect = nav.element().getBoundingClientRect();
-  expect(tasksRect.left).toBe(spaceRect.left);
-  expect(tasksRect.width).toBe(spaceRect.width);
-  const indicator = nav.element().querySelector<HTMLElement>(".mobile-glass-active-pill");
-  expect(indicator?.style.transform).toBe("translateX(100%)");
-  expect(getComputedStyle(indicator!).transitionProperty).toContain("transform");
-
+  await userEvent.click(screen.getByRole("button", { name: "Chats" }));
   await screen.rerender(<MobileTabDock activeTab="sessions" sessionsWorking />);
   const sessionsRect = nav.element().getBoundingClientRect();
   expect(sessionsRect.left).toBe(spaceRect.left);
   expect(sessionsRect.width).toBe(spaceRect.width);
+  const indicator = nav.element().querySelector<HTMLElement>(".mobile-glass-active-pill");
+  expect(indicator?.style.transform).toBe("translateX(100%)");
+  expect(getComputedStyle(indicator!).transitionProperty).toContain("transform");
 });
 
 it("renders MobileTasksTab with waiting tasks, filters, and bottom sheet actions", async () => {

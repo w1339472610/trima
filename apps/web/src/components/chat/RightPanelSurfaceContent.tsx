@@ -12,6 +12,7 @@ import type {
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { isHostPath } from "@t3tools/shared/path";
 import { lazy, Suspense, useLayoutEffect } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
@@ -30,6 +31,8 @@ import {
   type PersistentThreadTerminalPanelProps,
 } from "../PersistentThreadTerminals";
 import { IssueDetailPanel } from "../issue/IssueDetailPanel";
+import { FileRootEmptyState } from "../files/FileRootHeader";
+import { parentDirectoryOf, resolveFilesRootDisplayName } from "../files/filesRootPreference";
 import { getConfiguredPreviewUrls } from "../preview/previewEmptyStateLogic";
 import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic";
 import { PullRequestDetailPanel } from "../pullRequest/PullRequestDetailPanel";
@@ -71,6 +74,7 @@ interface RightPanelFileProps {
   readonly availableEditors: ReadonlyArray<EditorId>;
   readonly pendingSurfaceIds: ReadonlySet<string>;
   readonly onOpenFile: (relativePath: string, workspace?: FileSurfaceWorkspace) => void;
+  readonly onChangeRoot?: ((workspace: FileSurfaceWorkspace) => void) | undefined;
   readonly onPendingChange: (relativePath: string, pending: boolean) => void;
 }
 
@@ -312,10 +316,30 @@ export function RightPanelSurfaceContent(props: {
     case "file": {
       const files = props.files;
       const attachment = surface.kind === "file" ? surface.attachment : undefined;
-      const workspaceRoot = surface.workspaceRoot ?? files.workspaceRoot;
-      const projectName = surface.projectName ?? files.projectName;
-      const projectId = (surface.projectId as ProjectId | undefined) ?? files.projectId;
-      if (!attachment && (projectName === null || !workspaceRoot)) return null;
+      const isAbsoluteFile =
+        surface.kind === "file" && !attachment && isHostPath(surface.relativePath);
+      const workspaceRoot =
+        surface.workspaceRoot ??
+        files.workspaceRoot ??
+        (isAbsoluteFile ? parentDirectoryOf(surface.relativePath) : undefined);
+      const handleChangeRoot = (workspace: FileSurfaceWorkspace) => {
+        useRightPanelStore.getState().open(threadRef, "files", workspace);
+        files.onChangeRoot?.(workspace);
+      };
+      if (surface.kind === "files" && !workspaceRoot) {
+        return (
+          <FileRootEmptyState environmentId={props.environmentId} onChangeRoot={handleChangeRoot} />
+        );
+      }
+      if (!attachment && !workspaceRoot) return null;
+      const usesSurfaceRoot = surface.workspaceRoot !== undefined;
+      const projectName = usesSurfaceRoot
+        ? (surface.projectName ?? resolveFilesRootDisplayName(surface.workspaceRoot!))
+        : (files.projectName ??
+          (workspaceRoot ? resolveFilesRootDisplayName(workspaceRoot) : null));
+      const projectId = usesSurfaceRoot
+        ? (surface.projectId as ProjectId | undefined)
+        : files.projectId;
       const surfaceOriginWorkspace: FileSurfaceWorkspace | undefined = workspaceRoot
         ? {
             workspaceRoot,
@@ -360,6 +384,7 @@ export function RightPanelSurfaceContent(props: {
                 .getState()
                 .navigateFolder(threadRef, surface.id, relativePath, folderTrail, keepSource)
             }
+            onChangeRoot={handleChangeRoot}
             folderTrail={surface.folderTrail}
             onPendingChange={files.onPendingChange}
             selectedFilePending={surface.kind === "file" && files.pendingSurfaceIds.has(surface.id)}

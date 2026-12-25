@@ -1,4 +1,5 @@
 import { type BotSnapshot, EnvironmentId } from "@t3tools/contracts";
+import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -288,4 +289,82 @@ it("keeps the group hidden on narrow viewports and returns to the topic from the
   expect(document.querySelector('.mx-drawer[data-kind="thread"]')).not.toBeNull();
   expect(window.getComputedStyle(convMain!).display).toBe("none");
   expect(onSearch).not.toHaveBeenCalled();
+});
+
+async function renderStatefulMessengerPage(initialSearch: MessengerSearch, width = 1280) {
+  await page.viewport(1280, 800);
+  const onSearchSpy = vi.fn<(next: MessengerSearch) => void>();
+
+  function Harness() {
+    const [search, setSearch] = useState<MessengerSearch>(initialSearch);
+    return (
+      <SidebarProvider>
+        <div style={{ width, height: 800, display: "flex", flex: "none" }}>
+          <MessengerPage
+            search={search}
+            onSearch={(next) => {
+              onSearchSpy(next);
+              setSearch(next);
+            }}
+          />
+        </div>
+      </SidebarProvider>
+    );
+  }
+
+  const screen = await render(<Harness />, { router: false });
+  return { screen, onSearchSpy };
+}
+
+it("opens assistant settings when clicking an assistant avatar in a channel without channel search param or inside a thread", async () => {
+  // 1. Entering /space without ?channel=... in URL, then clicking assistant avatar in message stream
+  {
+    const { screen } = await renderStatefulMessengerPage({});
+    await using _screen = screen;
+
+    const avatarButton = document.querySelector<HTMLButtonElement>(
+      '[data-chat-msg="2"] button.mx-avatar-btn',
+    );
+    expect(avatarButton).not.toBeNull();
+    await userEvent.click(avatarButton!);
+
+    await expect.element(screen.getByRole("complementary", { name: "助手设置" })).toBeVisible();
+    await expect
+      .element(screen.getByRole("complementary", { name: "频道设置" }))
+      .not.toBeInTheDocument();
+  }
+
+  // 2. Clicking an assistant avatar inside a topic thread drawer
+  {
+    const { screen } = await renderStatefulMessengerPage({ channel: "general", thread: 2 });
+    await using _screen = screen;
+
+    const threadDrawer = document.querySelector<HTMLElement>('.mx-drawer[data-kind="thread"]');
+    expect(threadDrawer).not.toBeNull();
+    const avatarButton = threadDrawer!.querySelector<HTMLButtonElement>(
+      '[data-chat-msg="3"] button.mx-avatar-btn',
+    );
+    expect(avatarButton).not.toBeNull();
+    await userEvent.click(avatarButton!);
+
+    await expect.element(screen.getByRole("complementary", { name: "助手设置" })).toBeVisible();
+    await expect
+      .element(screen.getByRole("complementary", { name: "频道设置" }))
+      .not.toBeInTheDocument();
+  }
+});
+
+it("opens assistant settings when clicking an assistant inside channel settings drawer", async () => {
+  const { screen } = await renderStatefulMessengerPage({ channel: "general", settings: "1" });
+  await using _screen = screen;
+
+  const channelDrawer = screen.getByRole("complementary", { name: "频道设置" });
+  await expect.element(channelDrawer).toBeVisible();
+
+  await userEvent.click(channelDrawer.getByRole("button", { name: "开发助手" }));
+
+  await expect.element(screen.getByRole("complementary", { name: "助手设置" })).toBeVisible();
+  await expect
+    .element(screen.getByRole("complementary", { name: "频道设置" }))
+    .not.toBeInTheDocument();
 });

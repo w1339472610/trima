@@ -1,6 +1,6 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { ListTodoIcon, MessagesSquareIcon, TerminalIcon } from "lucide-react";
+import { MessagesSquareIcon, TerminalIcon } from "lucide-react";
 import {
   useRef,
   useState,
@@ -12,12 +12,17 @@ import { cn } from "~/lib/utils";
 import { useMobileDockStatus, type MobileDockTab } from "./mobileNavStore";
 
 export type MobilePrimaryTab = MobileDockTab;
+type VisibleDockTab = "space" | "sessions";
 
-const TAB_ORDER: ReadonlyArray<MobilePrimaryTab> = ["space", "tasks", "sessions"];
+const TAB_ORDER: ReadonlyArray<VisibleDockTab> = ["space", "sessions"];
 const DRAG_THRESHOLD_PX = 8;
 
+function normalizeTab(tab: MobilePrimaryTab): VisibleDockTab {
+  return tab === "sessions" ? "sessions" : "space";
+}
+
 function tabIndexOf(tab: MobilePrimaryTab): number {
-  const index = TAB_ORDER.indexOf(tab);
+  const index = TAB_ORDER.indexOf(normalizeTab(tab));
   return index >= 0 ? index : 0;
 }
 
@@ -43,23 +48,19 @@ export function MobileTabDock(props: {
     dragging: boolean;
   } | null>(null);
   const suppressNextClickRef = useRef(false);
+  const effectiveActiveTab = normalizeTab(props.activeTab);
   const spaceBadge = props.spaceBadge ?? dockStatus.spaceBadge;
-  const tasksBadge = props.tasksBadge ?? dockStatus.tasksBadge;
   const sessionsWorking = props.sessionsWorking ?? dockStatus.sessionsWorking;
 
   const [dragState, setDragState] = useState<{
     readonly percent: number;
-    readonly hoverTab: MobilePrimaryTab;
+    readonly hoverTab: VisibleDockTab;
   } | null>(null);
 
-  const selectTab = (tab: MobilePrimaryTab) => {
-    if (tab === props.activeTab) return;
+  const selectTab = (tab: VisibleDockTab) => {
+    if (tab === effectiveActiveTab && props.activeTab !== "tasks") return;
     if (tab === "space") {
       void navigate({ to: "/space", search: {} });
-      return;
-    }
-    if (tab === "tasks") {
-      void navigate({ to: "/space", search: { tasks: "1" } });
       return;
     }
     void navigate({ to: "/", search: { mode: "sessions" } });
@@ -76,8 +77,8 @@ export function MobileTabDock(props: {
     dragSessionRef.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
-      slotWidth: innerWidth / 3,
-      basePercent: tabIndexOf(props.activeTab) * 100,
+      slotWidth: innerWidth / TAB_ORDER.length,
+      basePercent: tabIndexOf(effectiveActiveTab) * 100,
       dragging: false,
     };
   };
@@ -92,9 +93,10 @@ export function MobileTabDock(props: {
       suppressNextClickRef.current = true;
       event.currentTarget.setPointerCapture(event.pointerId);
     }
-    const percent = clamp(session.basePercent + (deltaX / session.slotWidth) * 100, 0, 200);
+    const maxPercent = (TAB_ORDER.length - 1) * 100;
+    const percent = clamp(session.basePercent + (deltaX / session.slotWidth) * 100, 0, maxPercent);
     const nearestIndex = clamp(Math.round(percent / 100), 0, TAB_ORDER.length - 1);
-    const hoverTab = TAB_ORDER[nearestIndex] ?? props.activeTab;
+    const hoverTab = TAB_ORDER[nearestIndex] ?? effectiveActiveTab;
     setDragState({ percent, hoverTab });
   };
 
@@ -106,19 +108,19 @@ export function MobileTabDock(props: {
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
-    const targetTab = dragState?.hoverTab ?? props.activeTab;
+    const targetTab = dragState?.hoverTab ?? effectiveActiveTab;
     setDragState(null);
     if (!commit) {
       suppressNextClickRef.current = false;
       return;
     }
-    if (targetTab !== props.activeTab) {
+    if (targetTab !== effectiveActiveTab) {
       selectTab(targetTab);
     }
   };
 
   const tabs: ReadonlyArray<{
-    readonly id: MobilePrimaryTab;
+    readonly id: VisibleDockTab;
     readonly label: string;
     readonly icon: typeof MessagesSquareIcon;
     readonly dotTone?: "primary" | "warning";
@@ -131,12 +133,6 @@ export function MobileTabDock(props: {
       ...(spaceBadge > 0 ? { badge: spaceBadge, dotTone: "primary" as const } : {}),
     },
     {
-      id: "tasks",
-      label: gt({ context: "mobile bottom navigation tab for assistant tasks" })`Tasks`,
-      icon: ListTodoIcon,
-      ...(tasksBadge > 0 ? { badge: tasksBadge, dotTone: "warning" as const } : {}),
-    },
-    {
       id: "sessions",
       label: gt({ context: "mobile bottom navigation tab for coding sessions" })`Chats`,
       icon: TerminalIcon,
@@ -144,8 +140,8 @@ export function MobileTabDock(props: {
     },
   ];
 
-  const activeIndex = tabIndexOf(props.activeTab);
-  const visualActiveTab = dragState?.hoverTab ?? props.activeTab;
+  const activeIndex = tabIndexOf(effectiveActiveTab);
+  const visualActiveTab = dragState?.hoverTab ?? effectiveActiveTab;
 
   const indicatorStyle: CSSProperties =
     dragState !== null
@@ -169,13 +165,13 @@ export function MobileTabDock(props: {
           onPointerMove={handlePointerMove}
           onPointerUp={(event) => finishDrag(event, true)}
           onPointerCancel={(event) => finishDrag(event, false)}
-          className="mobile-glass-dock-pill pointer-events-auto relative grid h-[60px] w-full max-w-[312px] touch-none grid-cols-3 items-stretch rounded-full p-1.25 select-none"
+          className="mobile-glass-dock-pill pointer-events-auto relative grid h-[58px] w-full max-w-[236px] touch-none grid-cols-2 items-stretch rounded-full p-1.25 select-none"
         >
           <span
             aria-hidden="true"
             style={indicatorStyle}
             className={cn(
-              "mobile-glass-active-pill pointer-events-none absolute top-1.25 bottom-1.25 left-1.25 z-0 w-[calc((100%-10px)/3)] rounded-full",
+              "mobile-glass-active-pill pointer-events-none absolute top-1.25 bottom-1.25 left-1.25 z-0 w-[calc((100%-10px)/2)] rounded-full",
               dragState === null ? "transition-transform duration-300 ease-out" : undefined,
             )}
           />
@@ -186,7 +182,7 @@ export function MobileTabDock(props: {
               <button
                 key={tab.id}
                 type="button"
-                aria-current={props.activeTab === tab.id ? "page" : undefined}
+                aria-current={effectiveActiveTab === tab.id ? "page" : undefined}
                 aria-label={tab.label}
                 onClick={() => {
                   if (suppressNextClickRef.current) {

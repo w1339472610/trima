@@ -19,6 +19,7 @@ import "~/components/ChatView";
 import { getMessengerUiState, updateMockSpace } from "~/components/messenger/messengerUiStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { readThreadShell } from "~/state/entities";
+import { FILES_ROOT_STORAGE_KEY } from "~/components/files/filesRootPreference";
 import { globalRightPanelRef, useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import {
@@ -432,4 +433,48 @@ it("opens a sidebar topic on its own without showing the parent room, and return
   expect(
     document.querySelectorAll('.mx-v2-row:not([data-kind="topic"])[data-on="true"]'),
   ).toHaveLength(1);
+});
+
+it("asks to choose a folder for Files in /space instead of binding to the first project, and remembers the selection", async () => {
+  await page.viewport(1440, 900);
+  const thread = threadWithHistory("thread-files-root", 1);
+  using _environment = installFakeEnvironment([thread]);
+  await republishShellSnapshot();
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const previousPreference = localStorage.getItem(FILES_ROOT_STORAGE_KEY);
+  using _restorePreference = {
+    [Symbol.dispose]: () => {
+      if (previousPreference === null) localStorage.removeItem(FILES_ROOT_STORAGE_KEY);
+      else localStorage.setItem(FILES_ROOT_STORAGE_KEY, previousPreference);
+    },
+  };
+  localStorage.removeItem(FILES_ROOT_STORAGE_KEY);
+
+  const panelRef = globalRightPanelRef(ENVIRONMENT_ID);
+  useRightPanelStore.getState().removeThread(panelRef);
+
+  const router = getRouter(createMemoryHistory({ initialEntries: ["/space?mock=1"] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+
+  act(() => {
+    useRightPanelStore.getState().open(panelRef, "files");
+  });
+
+  await expect.element(page.getByText("Choose a folder to browse")).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "render", exact: true }));
+
+  await expect
+    .poll(() => document.querySelector("[data-file-root-header]")?.textContent ?? "")
+    .toContain("/workspace/render");
+  expect(JSON.parse(localStorage.getItem(FILES_ROOT_STORAGE_KEY) ?? "{}")).toMatchObject({
+    [ENVIRONMENT_ID]: {
+      workspaceRoot: "/workspace/render",
+      projectName: "render",
+      projectId: PROJECT_ID,
+    },
+  });
 });

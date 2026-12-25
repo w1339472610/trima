@@ -948,6 +948,14 @@ export function spaceSettledTopics(space: MxSpace): Array<MxSubscribedTopic> {
   return spaceTopicViews(space).filter((topic) => topic.topicState.archived);
 }
 
+function sameCalendarDay(left: Date, right: Date): boolean {
+  return (
+    left.getFullYear() === right.getFullYear() &&
+    left.getMonth() === right.getMonth() &&
+    left.getDate() === right.getDate()
+  );
+}
+
 export function hhmm(at: number): string {
   const date = new Date(at);
   return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
@@ -956,10 +964,28 @@ export function hhmm(at: number): string {
 export function dayLabel(at: number, now: number): string {
   const date = new Date(at);
   const today = new Date(now);
-  const yesterday = new Date(now - 86_400_000);
-  if (date.toDateString() === today.toDateString()) return "今天";
-  if (date.toDateString() === yesterday.toDateString()) return "昨天";
+  if (sameCalendarDay(date, today)) return "今天";
+  if (date.getFullYear() !== today.getFullYear()) {
+    return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`;
+  }
   return `${date.getMonth() + 1}月${date.getDate()}日`;
+}
+
+export function messageTime(at: number, now: number): string {
+  const date = new Date(at);
+  const today = new Date(now);
+  const time = hhmm(at);
+  if (sameCalendarDay(date, today)) return time;
+  const md = `${date.getMonth() + 1}/${date.getDate()}`;
+  if (date.getFullYear() !== today.getFullYear()) {
+    return `${date.getFullYear()}/${md} ${time}`;
+  }
+  return `${md} ${time}`;
+}
+
+export function fullDateTime(at: number): string {
+  const date = new Date(at);
+  return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日 ${hhmm(at)}`;
 }
 
 /** 4200 → `4s`, 372000 → `6m12s`. */
@@ -979,7 +1005,7 @@ export function elapsedText(ms: number): string {
 
 export function listTime(at: number, now: number): string {
   const day = dayLabel(at, now);
-  return day === "今天" ? hhmm(at) : day === "昨天" ? "昨天" : day;
+  return day === "今天" ? hhmm(at) : day;
 }
 
 /**

@@ -19,6 +19,7 @@ import { previewRuntimeTabId } from "../browser/previewRuntimeTabId";
 import { isElectron } from "../env";
 import { GlobalRightPanelHostContext, useGlobalRightPanelBridge } from "../globalRightPanelBridge";
 import { useMediaQuery } from "../hooks/useMediaQuery";
+import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
 import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
 import { useStableCallback } from "../hooks/useStableCallback";
@@ -59,6 +60,12 @@ import { MAX_TERMINALS_PER_GROUP } from "../types";
 import { ChatRightPanel } from "./chat/ChatRightPanel";
 import { RightPanelMaximizeControl } from "./chat/PanelLayoutControls";
 import { RightPanelSurfaceContent } from "./chat/RightPanelSurfaceContent";
+import {
+  FILES_ROOT_STORAGE_KEY,
+  FilesRootPreferenceMapSchema,
+  resolvePreferredFilesWorkspace,
+  serializeFilesRootPreference,
+} from "./files/filesRootPreference";
 import { RightPanelTerminalReconciler } from "./PersistentThreadTerminals";
 import { addBrowserSurface } from "./preview/addBrowserSurface";
 import { useAssistantPreviewSessions, usePreviewSession } from "./preview/usePreviewSession";
@@ -111,17 +118,30 @@ export function GlobalRightPanelHost(props: {
     envProjects[0] ??
     null;
 
+  const [preferredFilesRoots, setPreferredFilesRoots] = useLocalStorage(
+    FILES_ROOT_STORAGE_KEY,
+    {},
+    FilesRootPreferenceMapSchema,
+  );
+  const preferredFilesWorkspace =
+    threadBridge === null
+      ? resolvePreferredFilesWorkspace(preferredFilesRoots, activeEnvironmentId, envProjects)
+      : undefined;
+
   const effectiveProjectId = threadBridge?.projectId ?? fallbackProject?.id ?? null;
   const effectiveProjectName = threadBridge?.projectName ?? fallbackProject?.title ?? null;
   const effectiveWorkspaceRoot = threadBridge?.workspaceRoot ?? fallbackProject?.workspaceRoot;
-  const effectiveFileWorkspace: FileSurfaceWorkspace | undefined = effectiveWorkspaceRoot
-    ? {
-        workspaceRoot: effectiveWorkspaceRoot,
-        ...(effectiveProjectName ? { projectName: effectiveProjectName } : {}),
-        ...(effectiveProjectId ? { projectId: effectiveProjectId } : {}),
-        ...(threadBridge ? { threadRef: threadBridge.threadRef } : {}),
-      }
-    : undefined;
+  const effectiveFileWorkspace: FileSurfaceWorkspace | undefined =
+    threadBridge && threadBridge.workspaceRoot
+      ? {
+          workspaceRoot: threadBridge.workspaceRoot,
+          ...(threadBridge.projectName ? { projectName: threadBridge.projectName } : {}),
+          ...(threadBridge.projectId ? { projectId: threadBridge.projectId } : {}),
+          threadRef: threadBridge.threadRef,
+        }
+      : threadBridge
+        ? undefined
+        : preferredFilesWorkspace;
 
   const serverConfigs = useServerConfigs();
   const serverConfig =
@@ -348,8 +368,16 @@ export function GlobalRightPanelHost(props: {
   });
 
   const addFilesSurfaceStable = useStableCallback(() => {
-    if (!panelRef || !effectiveFileWorkspace) return;
+    if (!panelRef) return;
     useRightPanelStore.getState().open(panelRef, "files", effectiveFileWorkspace);
+  });
+
+  const handleChangeFilesRootStable = useStableCallback((workspace: FileSurfaceWorkspace) => {
+    if (threadBridge !== null || activeEnvironmentId === null) return;
+    setPreferredFilesRoots((current) => ({
+      ...current,
+      [activeEnvironmentId]: serializeFilesRootPreference(workspace),
+    }));
   });
 
   const addDeviceSurfaceStable = useStableCallback(() => {
@@ -626,13 +654,18 @@ export function GlobalRightPanelHost(props: {
           threadBridge?.issuesSupported ?? serverConfig?.environment.capabilities.issues === true
         }
         files={{
-          projectId: effectiveProjectId ?? undefined,
-          projectName: effectiveProjectName,
-          workspaceRoot: effectiveWorkspaceRoot,
+          projectId: threadBridge
+            ? (effectiveProjectId ?? undefined)
+            : (effectiveFileWorkspace?.projectId as ProjectId | undefined),
+          projectName: threadBridge
+            ? effectiveProjectName
+            : (effectiveFileWorkspace?.projectName ?? null),
+          workspaceRoot: effectiveFileWorkspace?.workspaceRoot,
           threadRef: threadBridge?.threadRef ?? fileSigningRef,
           availableEditors,
           pendingSurfaceIds: threadBridge?.pendingFileSurfaceIds ?? fallbackPendingFileIds,
           onOpenFile: threadBridge?.onOpenFile ?? openFallbackFileStable,
+          onChangeRoot: handleChangeFilesRootStable,
           onAttachFile: threadBridge?.onAttachFile,
           onPendingChange:
             threadBridge?.onFilePendingChange ?? handleFallbackFilePendingChangeStable,
@@ -713,7 +746,7 @@ export function GlobalRightPanelHost(props: {
             browserAvailable={canOperatePreview && browserAvailable}
             terminalAvailable={Boolean(effectiveWorkspaceRoot) && canOperateTerminal}
             diffAvailable={threadBridge?.diffAvailable ?? false}
-            filesAvailable={Boolean(effectiveWorkspaceRoot)}
+            filesAvailable={activeEnvironmentId !== null}
             pullRequestAvailable={threadBridge?.pullRequestAvailable ?? false}
             pullRequestsAvailable={threadBridge?.pullRequestsAvailable ?? false}
             deviceAvailable={panelRef !== null}

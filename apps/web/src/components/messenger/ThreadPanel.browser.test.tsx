@@ -885,6 +885,15 @@ it("supports multi-select to open a new topic directly or merge-forward, and ope
   await userEvent.click(screen.getByRole("button", { name: "多选消息" }));
   await expect.element(screen.getByText("已选 0 条")).toBeVisible();
 
+  // Select all messages in the topic at once, then toggle back off.
+  await userEvent.click(screen.getByRole("button", { name: "全选话题" }));
+  await expect.element(screen.getByText("已选 3 条")).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "取消全选" })).toBeVisible();
+
+  await userEvent.click(screen.getByRole("button", { name: "取消全选" }));
+  await expect.element(screen.getByText("已选 0 条")).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "全选话题" })).toBeVisible();
+
   // Select two messages and click "开新话题" (one-click, no modal).
   await userEvent.click(screen.getByText("现在切房间全量拉 snapshot 有点慢"));
   await userEvent.click(screen.getByText("有两个方向：增量游标或者按房间懒加载"));
@@ -896,6 +905,17 @@ it("supports multi-select to open a new topic directly or merge-forward, and ope
     sourceChannelId: ROOM.id,
     sourceThread: 50,
     messageSeqs: [50, 51],
+  });
+
+  // Re-enter multi-select, select all messages in the topic, and forward them.
+  await userEvent.click(screen.getByRole("button", { name: "多选消息" }));
+  await userEvent.click(screen.getByRole("button", { name: "全选话题" }));
+  await userEvent.click(screen.getByRole("button", { name: "开新话题" }));
+  expect(forwardMessages).toHaveBeenLastCalledWith({
+    mode: "new_topic",
+    sourceChannelId: ROOM.id,
+    sourceThread: 50,
+    messageSeqs: [50, 51, 52],
   });
 
   // Render a forwarded-bundle topic root and verify record card + viewer modal.
@@ -936,8 +956,9 @@ it("supports multi-select to open a new topic directly or merge-forward, and ope
     .element(bundleScreen.getByText("已带入聊天记录，直接 @ 任意助手即可接力"))
     .toBeVisible();
   await expect.element(bundleScreen.getByText("已复用原会话")).toBeVisible();
-  await userEvent.click(bundleScreen.getByText("来自「重构同步方案」的聊天记录"));
-  await expect
-    .element(page.getByRole("dialog", { name: "来自「重构同步方案」的聊天记录" }))
-    .toBeVisible();
+  await userEvent.click(bundleScreen.getByText("重构同步方案"));
+  const dialog = page.getByRole("dialog", { name: "来自「重构同步方案」的聊天记录" });
+  await expect.element(dialog).toBeVisible();
+  await expect.element(dialog.getByText(CODER.name, { exact: true })).toBeVisible();
+  await expect.element(dialog.getByText(`来自 #${ROOM.title} · 话题记录`)).toBeVisible();
 });

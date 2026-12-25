@@ -36,6 +36,7 @@ function messengerSearchKey(search: MessengerSearch | null): string | null {
     search.chain ?? "",
     search.tasks ?? "",
     search.settings ?? "",
+    search.assistant ?? "",
     search.media ?? "",
     search.notice ?? "",
     search.search ?? "",

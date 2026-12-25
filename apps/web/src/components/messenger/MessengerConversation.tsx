@@ -273,19 +273,23 @@ export function MessengerConversation(props: {
         },
       );
   };
-  let day: string | null = null;
-  const rows: ReactNode[] = [];
+  const dayGroups: Array<{
+    readonly key: string;
+    readonly label: string;
+    readonly items: ReactNode[];
+  }> = [];
   visibleMain.forEach((message, index) => {
     const label = dayLabel(message.at, now);
-    if (label !== day) {
-      day = label;
-      rows.push(
-        <div className="mx-day" key={`day-${label}-${message.seq}`}>
-          <span>{label}</span>
-        </div>,
-      );
+    let currentGroup = dayGroups.at(-1);
+    if (currentGroup === undefined || currentGroup.label !== label) {
+      currentGroup = {
+        key: `day-${label}-${message.seq}`,
+        label,
+        items: [],
+      };
+      dayGroups.push(currentGroup);
     }
-    rows.push(
+    currentGroup.items.push(
       <MessageItem
         key={message.seq}
         space={space}
@@ -317,6 +321,14 @@ export function MessengerConversation(props: {
       />,
     );
   });
+  const rows: ReactNode[] = dayGroups.map((group) => (
+    <div className="mx-day-group" key={group.key}>
+      <div className="mx-day">
+        <span>{group.label}</span>
+      </div>
+      {group.items}
+    </div>
+  ));
   const assistant = assistantOf(space, room.assistantId);
   const live = main.find(
     (message) =>

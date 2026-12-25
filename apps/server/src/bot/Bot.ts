@@ -148,6 +148,7 @@ import {
   messageTurnPrompt,
   persona,
   referenceBlock,
+  selectOuterChannelMessages,
   staticPersonaFingerprint,
   taskOfReference,
   taskTurnPrompt,
@@ -201,6 +202,7 @@ const MAX_EARLIER_MESSAGES_PAGE = 200;
 const MAX_NOTES = 12;
 const LIVE_BROADCAST_MS = 250;
 const SUBAGENT_WAKE_GRACE_MS = 3_000;
+const FOLLOW_RECONCILE_MS = 15_000;
 const MAX_TURN_MS = 2 * 60 * 60 * 1000;
 const GENERAL_CHANNEL_ID = "general";
 /** Threads the bot layer runs have ids of this shape, which is how its tools know their caller. */
@@ -1410,6 +1412,8 @@ const make = Effect.gen(function* () {
   const taskLaunchLock = yield* KeyedLock.make<string>();
   const changes = yield* PubSub.sliding<BotSnapshot>(1);
   const turns = new Map<string, Turn>();
+  /** Per-thread signal to wake a stuck `follow()` when the underlying run settled or was force-stopped. */
+  const turnForceStops = new Map<string, Deferred.Deferred<OrchestrationV2Run | null>>();
   /** Native-session run ids already mirrored (or intentionally skipped) by the domain event watcher. */
   const syncedNativeRunIds = new Set<string>();
   type AnswerTurnOptions = {
@@ -3434,6 +3438,8 @@ const make = Effect.gen(function* () {
     let terminalRun: OrchestrationV2Run | null = null;
     const threadId = ThreadId.make(turn.threadId);
     const wakeGraceExpired = yield* Deferred.make<void>();
+    const forceStop = yield* Deferred.make<OrchestrationV2Run | null>();
+    turnForceStops.set(turn.threadId, forceStop);
     let graceFiber: Fiber.Fiber<void, never> | undefined;
     const cancelGrace = Effect.fnUntraced(function* () {
       if (graceFiber === undefined) return;
@@ -3454,6 +3460,27 @@ const make = Effect.gen(function* () {
         yield* cancelGrace();
       }
     });
+    const checkRunSettled = Effect.gen(function* () {
+      if (progress.activeSubagents.size > 0) return false;
+      const records = yield* threads
+        .getThreadRecords(threadId, ["runs"], { runIds: [progress.activeRunId] })
+        .pipe(Effect.option);
+      if (Option.isNone(records)) return false;
+      const latest = records.value.runs.find((candidate) => candidate.id === progress.activeRunId);
+      if (latest !== undefined && !isActiveRun(latest)) {
+        terminalRun = latest;
+        yield* Deferred.succeed(forceStop, latest).pipe(Effect.asVoid);
+        return true;
+      }
+      return false;
+    });
+    const reconcileFiber = yield* Effect.gen(function* () {
+      if (yield* checkRunSettled) return;
+      while (true) {
+        yield* Effect.sleep(Duration.millis(FOLLOW_RECONCILE_MS));
+        if (yield* checkRunSettled) return;
+      }
+    }).pipe(Effect.ignoreCause, Effect.forkDetach);
     const stream = threads.streamStoredEventsFrom({ threadId, afterSequence }).pipe(
       Stream.runForEach((stored) =>
         Effect.gen(function* () {
@@ -3508,9 +3535,32 @@ const make = Effect.gen(function* () {
       ),
       Effect.ignoreCause,
     );
+    const waitForceStop = Deferred.await(forceStop).pipe(
+      Effect.tap((forcedRun) =>
+        Effect.sync(() => {
+          if (terminalRun === null && forcedRun !== null) {
+            terminalRun = forcedRun;
+          }
+        }),
+      ),
+      Effect.asVoid,
+    );
     const timedOut = Option.isNone(
-      yield* Effect.raceFirst(stream, Deferred.await(wakeGraceExpired)).pipe(
-        Effect.ensuring(cancelGrace()),
+      yield* Effect.raceFirst(
+        Effect.raceFirst(stream, Deferred.await(wakeGraceExpired)),
+        waitForceStop,
+      ).pipe(
+        Effect.ensuring(
+          Effect.all([
+            cancelGrace(),
+            Fiber.interrupt(reconcileFiber),
+            Effect.sync(() => {
+              if (turnForceStops.get(turn.threadId) === forceStop) {
+                turnForceStops.delete(turn.threadId);
+              }
+            }),
+          ]),
+        ),
         Effect.timeoutOption(Duration.millis(MAX_TURN_MS)),
       ),
     );
@@ -4556,6 +4606,33 @@ const make = Effect.gen(function* () {
       !unseenEarlierBase.some((candidate) => candidate.seq === topicRoot.seq)
         ? [topicRoot, ...unseenEarlierBase]
         : unseenEarlierBase;
+    const outerAnchorSeq = topicRoot !== undefined ? topicRoot.seq : first.seq;
+    const outerEarlier = (() => {
+      if (
+        !isFirstTurn ||
+        last.thread === undefined ||
+        channelKind !== "channel" ||
+        topicRoot?.forwardedBundle !== undefined
+      ) {
+        return [];
+      }
+      const outerBefore = state.messages.filter(
+        (candidate) =>
+          candidate.channelId === channelId &&
+          candidate.thread === undefined &&
+          candidate.seq < outerAnchorSeq,
+      );
+      const outerWindow = selectOuterChannelMessages(outerBefore);
+      if (outerWindow.length === 0) return [];
+      const hadRecentOuterConversation =
+        (topicRoot !== undefined &&
+          topicRoot.by === assistant.id &&
+          topicRoot.card?.state !== "failed") ||
+        outerWindow.some(
+          (candidate) => candidate.by === assistant.id && candidate.card?.state !== "failed",
+        );
+      return hadRecentOuterConversation ? outerWindow : [];
+    })();
     const references = yield* resolveReferences(
       messages.map((item) => item.text),
       channelId,
@@ -4612,6 +4689,7 @@ const make = Effect.gen(function* () {
         channelName,
         channelKind,
         earlier: unseenEarlier,
+        ...(outerEarlier.length > 0 ? { outerEarlier } : {}),
         message: last,
         batch: messages,
         quoted,
@@ -7869,7 +7947,7 @@ ${unseenTopicHistory}
           .pipe(Effect.ignore);
       } else {
         const cmdId = CommandId.make(`bot:stop:${yield* uuid}`);
-        yield* orchestrator
+        const interruptResult = yield* orchestrator
           .dispatch({
             type: "run.interrupt",
             commandId: cmdId,
@@ -7877,8 +7955,109 @@ ${unseenTopicHistory}
             runId: activeTurn.runId,
             reason,
           })
-          .pipe(Effect.ignore);
+          .pipe(Effect.option);
+        const records = yield* threads
+          .getThreadRecords(ThreadId.make(activeTurn.threadId), ["runs"], {
+            runIds: [activeTurn.runId],
+          })
+          .pipe(Effect.option);
+        const latestRun = Option.isSome(records)
+          ? (records.value.runs.find((candidate) => candidate.id === activeTurn.runId) ?? null)
+          : null;
+        // If interrupting failed or the underlying run is already settled, wake/finish the turn immediately.
+        if (Option.isNone(interruptResult) || (latestRun !== null && !isActiveRun(latestRun))) {
+          const forceStop = turnForceStops.get(activeTurn.threadId);
+          if (forceStop !== undefined) {
+            yield* Deferred.succeed(forceStop, latestRun).pipe(Effect.asVoid);
+          } else {
+            yield* finish(activeTurn, latestRun);
+          }
+        }
       }
+      return;
+    }
+
+    // Fallback for orphaned working cards or tasks (e.g. after server restart or missed terminal event).
+    const isOrphanWorkingCard = targetMsg.card?.state === "working";
+    const isOrphanActiveTask =
+      task !== undefined && (task.status === "running" || task.status === "waiting");
+    if (!isOrphanWorkingCard && !isOrphanActiveTask) return;
+
+    const bindingThreadId =
+      state.bindings[bindingKey(channelId, targetMsg.by, targetMsg.thread)]?.threadId;
+    const resolvedThreadId = task?.threadId ?? targetMsg.fromSession ?? bindingThreadId;
+    if (resolvedThreadId !== undefined) {
+      const records = yield* threads
+        .getThreadRecords(ThreadId.make(resolvedThreadId), ["runs"])
+        .pipe(Effect.option);
+      const latestRun = Option.isSome(records) ? (records.value.runs.at(-1) ?? null) : null;
+      if (latestRun !== null && isActiveRun(latestRun)) {
+        const cmdId = CommandId.make(`bot:stop:${yield* uuid}`);
+        yield* orchestrator
+          .dispatch({
+            type: "run.interrupt",
+            commandId: cmdId,
+            threadId: ThreadId.make(resolvedThreadId),
+            runId: latestRun.id,
+            reason,
+          })
+          .pipe(Effect.ignore);
+      } else if (latestRun !== null && latestRun.status === "completed") {
+        const startedAtMs = Date.parse(targetMsg.createdAt) || (yield* Clock.currentTimeMillis);
+        const requests =
+          targetMsg.replyToSeqs !== undefined
+            ? [...targetMsg.replyToSeqs]
+            : targetMsg.replyTo !== undefined
+              ? [targetMsg.replyTo]
+              : [];
+        const recoveredTurn: Turn = {
+          threadId: resolvedThreadId,
+          projectId: task?.projectId ?? "",
+          channelId,
+          requests,
+          cardSeq: targetMsg.seq,
+          segments: [{ cardSeq: targetMsg.seq, requests: [...requests] }],
+          taskId: task?.id,
+          startedAtMs,
+          runId: latestRun.id,
+          dispatched: false,
+          crossChannelDispatches: [],
+          followUpDepth: task?.followUpDepth ?? 0,
+          isWakeTurn: false,
+          dispatchedAssistantIds: new Set<string>(),
+          thread: targetMsg.thread,
+          topicSeq: targetMsg.thread,
+          reusedTopicFromLobby: false,
+          firstDispatchSaid: undefined,
+          referencedTopics: [],
+          ...(targetMsg.fromSession !== undefined ? { fromNativeSession: true } : {}),
+        };
+        yield* finish(recoveredTurn, latestRun);
+        return;
+      }
+    }
+
+    if (task !== undefined && isOrphanActiveTask) {
+      yield* finishTask(task.id, "failed", reason, { liveCardSeq: targetMsg.seq });
+      return;
+    }
+    if (isOrphanWorkingCard) {
+      yield* mutate((latest) => [
+        undefined,
+        patchMessage(latest, channelId, seq, (message) => {
+          if (message.card?.state !== "working") return message;
+          return {
+            ...message,
+            text: message.text.trim() !== "" ? message.text : `（${reason}）`,
+            card: {
+              ...message.card,
+              state: "failed" as const,
+              reason,
+            },
+          };
+        }),
+      ]);
+      yield* broadcastLiveNow;
     }
   });
 
@@ -10283,6 +10462,99 @@ ${unseenTopicHistory}
         );
       }
     }
+
+    // Also recover or settle non-task working cards left behind across restarts (e.g. DM, topic, or native-session sync).
+    const postTaskState = yield* Ref.get(stateRef);
+    const staleCards = postTaskState.messages.filter(
+      (message) =>
+        message.card?.state === "working" &&
+        message.card.queued !== true &&
+        message.card.kind !== "task" &&
+        message.card.kind !== "task-mirror" &&
+        ![...turns.values()].some(
+          (candidate) =>
+            candidate.channelId === message.channelId && candidate.cardSeq === message.seq,
+        ),
+    );
+    for (const stale of staleCards) {
+      const binding = postTaskState.bindings[bindingKey(stale.channelId, stale.by, stale.thread)];
+      const threadId = stale.fromSession ?? binding?.threadId;
+      if (threadId === undefined) {
+        yield* mutate((latest) => [
+          undefined,
+          patchMessage(latest, stale.channelId, stale.seq, (message) =>
+            message.card?.state !== "working"
+              ? message
+              : {
+                  ...message,
+                  text: message.text.trim() !== "" ? message.text : "（会话已结束或服务已重启）",
+                  card: {
+                    ...message.card,
+                    state: "failed" as const,
+                    reason: "服务重启后未找到对应的运行记录",
+                  },
+                },
+          ),
+        ]);
+        continue;
+      }
+      const records = yield* threads
+        .getThreadRecords(ThreadId.make(threadId), ["runs"])
+        .pipe(Effect.option);
+      const latestRun = Option.isSome(records) ? records.value.runs.at(-1) : undefined;
+      const startedAtMs = Date.parse(stale.createdAt) || (yield* Clock.currentTimeMillis);
+      const requests =
+        stale.replyToSeqs !== undefined
+          ? [...stale.replyToSeqs]
+          : stale.replyTo !== undefined
+            ? [stale.replyTo]
+            : [];
+      const recoveredTurn: Turn = {
+        threadId,
+        projectId: binding?.projectId ?? "",
+        channelId: stale.channelId,
+        requests,
+        cardSeq: stale.seq,
+        segments: [{ cardSeq: stale.seq, requests: [...requests] }],
+        taskId: stale.card?.taskId,
+        startedAtMs,
+        runId: latestRun?.id,
+        dispatched: false,
+        crossChannelDispatches: [],
+        followUpDepth: 0,
+        isWakeTurn: false,
+        dispatchedAssistantIds: new Set<string>(),
+        thread: stale.thread,
+        topicSeq: stale.thread,
+        reusedTopicFromLobby: false,
+        firstDispatchSaid: undefined,
+        referencedTopics: [],
+        ...(stale.fromSession !== undefined ? { fromNativeSession: true } : {}),
+      };
+      if (latestRun !== undefined && isActiveRun(latestRun)) {
+        turns.set(threadId, recoveredTurn);
+        yield* follow(recoveredTurn, latestRun.id, 0).pipe(Effect.forkDetach);
+      } else if (latestRun !== undefined) {
+        yield* finish(recoveredTurn, latestRun);
+      } else {
+        yield* mutate((latest) => [
+          undefined,
+          patchMessage(latest, stale.channelId, stale.seq, (message) =>
+            message.card?.state !== "working"
+              ? message
+              : {
+                  ...message,
+                  text: message.text.trim() !== "" ? message.text : "（会话已结束或服务已重启）",
+                  card: {
+                    ...message.card,
+                    state: "failed" as const,
+                    reason: "服务重启后未找到对应的运行记录",
+                  },
+                },
+          ),
+        ]);
+      }
+    }
   });
 
   feishuBridge = makeFeishuBridge({
@@ -10470,10 +10742,22 @@ ${unseenTopicHistory}
       fromNativeSession: true,
     };
     turns.set(threadId, nativeTurn);
+    let latestRun = run;
     if (isActiveRun(run)) {
-      yield* follow(nativeTurn, run.id, 0).pipe(Effect.forkDetach);
+      const latestRecords = yield* threads
+        .getThreadRecords(run.threadId, ["runs"], { runIds: [run.id] })
+        .pipe(Effect.option);
+      const refreshed = Option.isSome(latestRecords)
+        ? latestRecords.value.runs.find((candidate) => candidate.id === run.id)
+        : undefined;
+      if (refreshed !== undefined) {
+        latestRun = refreshed;
+      }
+    }
+    if (isActiveRun(latestRun)) {
+      yield* follow(nativeTurn, latestRun.id, 0).pipe(Effect.forkDetach);
     } else {
-      yield* finish(nativeTurn, run);
+      yield* finish(nativeTurn, latestRun);
     }
   });
 

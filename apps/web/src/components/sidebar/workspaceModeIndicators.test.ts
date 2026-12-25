@@ -348,6 +348,7 @@ describe("resolveSessionsModeIndicator", () => {
           makeThread({
             id: ThreadId.make("t-settled"),
             settledOverride: "settled",
+            hasPendingApprovals: true,
             lastVisitedAt: "2026-01-01T00:00:00.000Z",
             latestRun: {
               status: "completed",
@@ -362,6 +363,70 @@ describe("resolveSessionsModeIndicator", () => {
               kind: "channel",
             } as EnvironmentThreadShell["botOrigin"],
             hasPendingApprovals: true,
+          }),
+        ],
+        defaultOptions,
+      ),
+    ).toBeNull();
+  });
+
+  it("ignores assistant task and routine threads when hideAssistantThreads is enabled", () => {
+    const routineLimitThread = makeThread({
+      id: ThreadId.make("bot:routine:routine-1:abc"),
+      botOrigin: {
+        channelId: "dm-lead",
+        assistantId: "lead",
+        kind: "task",
+        taskId: "routine:routine-1",
+      } as EnvironmentThreadShell["botOrigin"],
+      lastVisitedAt: "2026-01-01T00:00:00.000Z",
+      runtime: makeRuntime("failed", "2026-01-01T00:05:00.000Z", "usage_limit"),
+      latestRun: {
+        status: "failed",
+        completedAt: "2026-01-01T00:05:00.000Z",
+      } as EnvironmentThreadShell["latestRun"],
+    });
+    const botTaskUnreadThread = makeThread({
+      id: ThreadId.make("bot:task:task-1"),
+      botOrigin: {
+        channelId: "dm-lead",
+        assistantId: "dev",
+        kind: "task",
+        taskId: "t-1",
+      } as EnvironmentThreadShell["botOrigin"],
+      lastVisitedAt: "2026-01-01T00:00:00.000Z",
+      latestRun: {
+        status: "completed",
+        completedAt: "2026-01-01T00:05:00.000Z",
+      } as EnvironmentThreadShell["latestRun"],
+    });
+
+    expect(
+      resolveSessionsModeIndicator([routineLimitThread, botTaskUnreadThread], {
+        ...defaultOptions,
+        hideAssistantThreads: true,
+      }),
+    ).toBeNull();
+
+    expect(
+      resolveSessionsModeIndicator([routineLimitThread, botTaskUnreadThread], {
+        ...defaultOptions,
+        hideAssistantThreads: false,
+      }),
+    ).toBe("attention");
+  });
+
+  it("does not report a woken thread as unread when a run completed after wake", () => {
+    expect(
+      resolveSessionsModeIndicator(
+        [
+          makeThread({
+            lastVisitedAt: "2026-01-01T00:45:00.000Z",
+            snoozedUntil: "2026-01-01T00:30:00.000Z",
+            latestRun: {
+              status: "completed",
+              completedAt: "2026-01-01T00:40:00.000Z",
+            } as EnvironmentThreadShell["latestRun"],
           }),
         ],
         defaultOptions,

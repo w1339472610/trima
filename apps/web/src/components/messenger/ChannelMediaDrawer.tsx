@@ -14,6 +14,7 @@ import { useEffect, useState, type CSSProperties } from "react";
 
 import { useAssetUrlState } from "~/assets/assetUrls";
 import { formatBytes } from "~/lib/formatBytes";
+import { parentDirectoryOf } from "~/components/files/filesRootPreference";
 import { globalRightPanelRef, useRightPanelStore } from "~/rightPanelStore";
 
 import {
@@ -293,7 +294,10 @@ export function ChannelMediaDrawer(props: {
     }
     const panelRef = globalRightPanelRef(environmentId);
     if (item.kind === "local") {
-      useRightPanelStore.getState().openFile(panelRef, item.path);
+      const parent = parentDirectoryOf(item.path);
+      useRightPanelStore
+        .getState()
+        .openFile(panelRef, item.path, undefined, parent ? { workspaceRoot: parent } : undefined);
       return;
     }
     if (item.attachment.type === "file") {

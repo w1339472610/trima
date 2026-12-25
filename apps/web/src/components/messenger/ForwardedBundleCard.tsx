@@ -1,6 +1,7 @@
-import type { BotForwardedBundle } from "@t3tools/contracts";
+import type { BotForwardedBundle, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import {
   CheckIcon,
+  ChevronRightIcon,
   ForwardIcon,
   HashIcon,
   MessageSquarePlusIcon,
@@ -11,11 +12,15 @@ import {
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 
-import { AssistantFace } from "./Faces";
+import ChatMarkdown from "~/components/ChatMarkdown";
+import { AssistantFace, IdentityFace } from "./Faces";
 import {
   ME,
   assistantOf,
+  dayLabel,
+  fullDateTime,
   hhmm,
+  messageTime,
   oneLine,
   speakerName,
   type MxActions,
@@ -23,19 +28,83 @@ import {
 } from "./messengerModel";
 
 const NEW_TEMP_CHANNEL_ID = "__new_temp_channel__";
+const AUTO_BUNDLE_TITLE_RE = /^来自「(.+)」的聊天记录$/;
 
-function bundleSpeakerName(space: MxSpace, by: string, userName: string): string {
-  return speakerName(space, by === "user" ? ME : by, userName);
+function normalizeParticipantId(by: string): string {
+  return by === "user" ? ME : by;
 }
 
-/** Feishu-style bundled chat record card rendered inside a message, with click-to-view modal. */
+function bundleSpeakerName(space: MxSpace, by: string, userName: string): string {
+  return speakerName(space, normalizeParticipantId(by), userName);
+}
+
+function bundleSpeakerColor(space: MxSpace, by: string): string | undefined {
+  const id = normalizeParticipantId(by);
+  if (id === ME) return "var(--mx-ok)";
+  return assistantOf(space, id)?.ink;
+}
+
+function bundleParticipantIds(bundle: BotForwardedBundle): ReadonlyArray<string> {
+  const seen = new Set<string>();
+  const ids: string[] = [];
+  for (const item of bundle.items) {
+    const id = normalizeParticipantId(item.by);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    ids.push(id);
+  }
+  return ids;
+}
+
+function splitBundleTitle(
+  space: MxSpace,
+  bundle: BotForwardedBundle,
+): { readonly heading: string; readonly origin: string } {
+  const sourceRoom = space.rooms.find((room) => room.id === bundle.sourceChannelId);
+  const channelLabel =
+    sourceRoom === undefined
+      ? undefined
+      : sourceRoom.kind === "channel"
+        ? `#${sourceRoom.title}`
+        : sourceRoom.title;
+  const originParts: string[] = [];
+  if (channelLabel !== undefined) originParts.push(`来自 ${channelLabel}`);
+  if (bundle.sourceThread !== undefined) originParts.push("话题记录");
+  else if (originParts.length === 0) originParts.push("聊天记录");
+  const matched = AUTO_BUNDLE_TITLE_RE.exec(bundle.title);
+  return {
+    heading: matched?.[1]?.trim() || bundle.title,
+    origin: originParts.join(" · "),
+  };
+}
+
+function plainPreviewText(text: string): string {
+  const cleaned = text
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/(^|\s)\*([^*\n]+)\*(?=\s|$|[.,!?;:，。！？；：])/g, "$1$2")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/^\s{0,3}(?:#{1,6}\s+|[-*+]\s+|>\s+)/gm, "");
+  return oneLine(cleaned);
+}
+
+/** Feishu-style clean transcript card rendered standalone in chat, with rich Markdown viewer modal. */
 export function ForwardedBundleCard(props: {
   readonly space: MxSpace;
   readonly bundle: BotForwardedBundle;
   readonly userName: string;
   readonly actions: MxActions;
+  readonly now?: number | undefined;
+  readonly markdownContext?:
+    | {
+        readonly environmentId: EnvironmentId | undefined;
+        readonly threadRef: ScopedThreadRef | undefined;
+        readonly cwd: string | undefined;
+      }
+    | undefined;
 }) {
-  const { space, bundle, userName, actions } = props;
+  const { space, bundle, userName, actions, markdownContext } = props;
   const [viewerOpen, setViewerOpen] = useState(false);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes modal on Escape while open
@@ -49,6 +118,22 @@ export function ForwardedBundleCard(props: {
   }, [viewerOpen]);
 
   const previewItems = bundle.items.slice(0, 3);
+  const participantIds = bundleParticipantIds(bundle);
+  const { heading, origin } = splitBundleTitle(space, bundle);
+  const firstParsedAt =
+    bundle.items[0] === undefined ? Number.NaN : Date.parse(bundle.items[0].createdAt);
+  const dateTag =
+    !Number.isNaN(firstParsedAt) && props.now !== undefined
+      ? `${dayLabel(firstParsedAt, props.now)} ${hhmm(firstParsedAt)}`
+      : !Number.isNaN(firstParsedAt)
+        ? hhmm(firstParsedAt)
+        : undefined;
+  const participantNames = participantIds.slice(0, 3).map((id) => speakerName(space, id, userName));
+  const participantSummary =
+    participantIds.length > 3
+      ? `${participantNames.join("、")} 等 ${participantIds.length} 人`
+      : participantNames.join("、");
+
   const jumpToSource = () => {
     setViewerOpen(false);
     if (bundle.sourceThread !== undefined) {
@@ -69,31 +154,62 @@ export function ForwardedBundleCard(props: {
         }}
       >
         <div className="mx-bundle-head">
-          <span className="mx-bundle-bar" aria-hidden="true" />
-          <span className="mx-bundle-title">{bundle.title}</span>
-        </div>
-        <div className="mx-bundle-lines">
-          {previewItems.map((item) => (
-            <div key={item.seq} className="mx-bundle-line">
-              <span className="mx-bundle-speaker">
-                {bundleSpeakerName(space, item.by, userName)}：
-              </span>
-              <span>{oneLine(item.text) || "（空消息）"}</span>
+          <div className="mx-bundle-head-text">
+            <span className="mx-bundle-title">{heading}</span>
+            <span className="mx-bundle-origin">{origin}</span>
+          </div>
+          {participantIds.length > 0 && (
+            <div className="mx-bundle-av-stack" aria-label={`参与者：${participantSummary}`}>
+              {participantIds.slice(0, 4).map((id) => (
+                <IdentityFace
+                  key={id}
+                  id={id}
+                  size={18}
+                  assistants={space.assistants}
+                  userName={userName}
+                />
+              ))}
             </div>
-          ))}
-          {bundle.items.length > 3 && (
-            <div className="mx-bundle-more">… 共 {bundle.items.length} 条记录</div>
           )}
         </div>
+        <div className="mx-bundle-lines">
+          {previewItems.map((item) => {
+            const color = bundleSpeakerColor(space, item.by);
+            const name = bundleSpeakerName(space, item.by, userName);
+            return (
+              <div key={item.seq} className="mx-bundle-line">
+                <IdentityFace
+                  id={normalizeParticipantId(item.by)}
+                  size={16}
+                  assistants={space.assistants}
+                  userName={userName}
+                />
+                <span className="mx-bundle-line-body">
+                  <span
+                    className="mx-bundle-speaker"
+                    style={color === undefined ? undefined : { color }}
+                  >
+                    {name}
+                  </span>
+                  <span className="mx-bundle-colon">：</span>
+                  <span>{plainPreviewText(item.text) || "（空消息）"}</span>
+                </span>
+              </div>
+            );
+          })}
+        </div>
         <div className="mx-bundle-foot">
-          <span>聊天记录 · {bundle.items.length} 条</span>
+          <span>共 {bundle.items.length} 条记录</span>
           {bundle.forked === true ? (
             <span className="mx-bundle-fast">
               <ZapIcon className="size-3" />
               <span>已复用原会话</span>
             </span>
           ) : (
-            <span>点击查看</span>
+            <span className="mx-bundle-open-hint">
+              <span>查看详情</span>
+              <ChevronRightIcon className="size-3" />
+            </span>
           )}
         </div>
       </button>
@@ -114,10 +230,21 @@ export function ForwardedBundleCard(props: {
               aria-label={bundle.title}
               onMouseDown={(event) => event.stopPropagation()}
             >
-              <div className="mx-bundle-modal-head">
-                <h2 className="mx-ch-modal-title">
-                  {bundle.title}（{bundle.items.length} 条）
-                </h2>
+              <div className="mx-bundle-viewer-head">
+                <div className="mx-bundle-viewer-title-wrap">
+                  <h2 className="mx-bundle-viewer-title">{heading}</h2>
+                  <div className="mx-bundle-viewer-sub">
+                    <span>{origin}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{bundle.items.length} 条记录</span>
+                    {dateTag !== undefined && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>{dateTag}</span>
+                      </>
+                    )}
+                  </div>
+                </div>
                 <button
                   type="button"
                   className="mx-icon-btn"
@@ -130,32 +257,88 @@ export function ForwardedBundleCard(props: {
               <div className="mx-bundle-viewer-list">
                 {bundle.items.map((item) => {
                   const parsedAt = Date.parse(item.createdAt);
+                  const participantId = normalizeParticipantId(item.by);
+                  const color = bundleSpeakerColor(space, item.by);
                   return (
                     <div key={item.seq} className="mx-bundle-viewer-item">
-                      <div className="mx-bundle-viewer-meta">
-                        <span className="mx-bundle-viewer-author">
-                          {bundleSpeakerName(space, item.by, userName)}
-                        </span>
-                        {!Number.isNaN(parsedAt) && (
-                          <span className="mx-bundle-viewer-time">{hhmm(parsedAt)}</span>
-                        )}
+                      <IdentityFace
+                        id={participantId}
+                        size={28}
+                        assistants={space.assistants}
+                        userName={userName}
+                      />
+                      <div className="mx-bundle-viewer-col">
+                        <div className="mx-bundle-viewer-meta">
+                          <span
+                            className="mx-bundle-viewer-author"
+                            style={color === undefined ? undefined : { color }}
+                          >
+                            {bundleSpeakerName(space, item.by, userName)}
+                          </span>
+                          {!Number.isNaN(parsedAt) && (
+                            <span
+                              className="mx-bundle-viewer-time"
+                              data-tip={fullDateTime(parsedAt)}
+                              data-tip-pos="above"
+                            >
+                              {props.now !== undefined
+                                ? messageTime(parsedAt, props.now)
+                                : fullDateTime(parsedAt)}
+                            </span>
+                          )}
+                        </div>
+                        <div className="mx-bundle-viewer-text mx-md">
+                          {item.text.trim() === "" ? (
+                            <span className="mx-bundle-empty">（空消息）</span>
+                          ) : (
+                            <ChatMarkdown
+                              text={item.text}
+                              cwd={markdownContext?.cwd}
+                              threadRef={markdownContext?.threadRef}
+                              environmentId={markdownContext?.environmentId}
+                              lineBreaks
+                              className="wrap-anywhere"
+                            />
+                          )}
+                        </div>
                       </div>
-                      <div className="mx-bundle-viewer-text">{item.text}</div>
                     </div>
                   );
                 })}
               </div>
-              <div className="mx-ch-modal-foot">
-                <button type="button" className="mx-ch-btn mx-ch-btn-ghost" onClick={jumpToSource}>
-                  {bundle.sourceThread !== undefined ? "回到原话题" : "回到原频道"}
-                </button>
-                <button
-                  type="button"
-                  className="mx-ch-btn mx-ch-btn-primary"
-                  onClick={() => setViewerOpen(false)}
-                >
-                  关闭
-                </button>
+              <div className="mx-bundle-viewer-foot">
+                <div className="mx-bundle-viewer-people">
+                  {participantIds.length > 0 && (
+                    <div className="mx-bundle-av-stack">
+                      {participantIds.slice(0, 3).map((id) => (
+                        <IdentityFace
+                          key={id}
+                          id={id}
+                          size={18}
+                          assistants={space.assistants}
+                          userName={userName}
+                        />
+                      ))}
+                    </div>
+                  )}
+                  {participantSummary !== "" && <span>{participantSummary}</span>}
+                </div>
+                <div className="mx-bundle-viewer-btns">
+                  <button
+                    type="button"
+                    className="mx-ch-btn mx-ch-btn-ghost"
+                    onClick={jumpToSource}
+                  >
+                    {bundle.sourceThread !== undefined ? "回到原话题" : "回到原频道"}
+                  </button>
+                  <button
+                    type="button"
+                    className="mx-ch-btn mx-ch-btn-primary"
+                    onClick={() => setViewerOpen(false)}
+                  >
+                    关闭
+                  </button>
+                </div>
               </div>
             </div>
           </div>,
@@ -169,17 +352,32 @@ export function ForwardedBundleCard(props: {
 export function MultiSelectActionBar(props: {
   readonly count: number;
   readonly busy?: boolean;
+  readonly allSelected?: boolean;
+  readonly selectAllLabel?: string;
+  readonly onToggleSelectAll?: () => void;
   readonly onCancel: () => void;
   readonly onForward: () => void;
   readonly onNewTopic: () => void;
 }) {
   const disabled = props.count === 0 || props.busy === true;
+  const selectAllLabel = props.selectAllLabel ?? "全选";
   return (
     <div className="mx-sel-bar" role="region" aria-label="多选操作栏">
       <div className="mx-sel-bar-left">
         <button type="button" className="mx-sel-cancel" onClick={props.onCancel}>
           取消
         </button>
+        {props.onToggleSelectAll !== undefined && (
+          <button
+            type="button"
+            className="mx-sel-all"
+            aria-pressed={props.allSelected === true}
+            disabled={props.busy === true}
+            onClick={props.onToggleSelectAll}
+          >
+            {props.allSelected === true ? "取消全选" : selectAllLabel}
+          </button>
+        )}
         <span className="mx-sel-count">已选 {props.count} 条</span>
       </div>
       <div className="mx-sel-bar-acts">

@@ -4,6 +4,7 @@ import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/th
 import {
   effectiveSnoozed,
   hasUnseenRunFailure,
+  isThreadWokeUnseen,
   threadWokeAt,
 } from "@t3tools/client-runtime/state/thread-settled";
 import {
@@ -12,6 +13,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-status";
 import type { BotSnapshot } from "@t3tools/contracts";
 
+import { useClientSettings } from "../../hooks/useSettings";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useDelegatedUnderParent, useVisibleThreadShells } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
@@ -19,6 +21,7 @@ import { serverEnvironment } from "../../state/server";
 import { useUiStateStore } from "../../uiStateStore";
 import { useMessengerUiState } from "../messenger/messengerUiStore";
 import { resolveThreadLastVisitedAt, useSnoozeWakeClock } from "../Sidebar.logic";
+import { filterSidebarBotThreads } from "./sidebarViewOptions";
 
 export type BotModeIndicator = "attention" | "unread" | null;
 export type SessionsModeIndicator = "attention" | "failed" | "unread" | null;
@@ -92,17 +95,22 @@ export function resolveSessionsModeIndicator(
     readonly delegatedUnderParent: ReadonlySet<string>;
     readonly localLastVisitedAtById: Readonly<Record<string, string>>;
     readonly nowIso: string;
+    readonly hideAssistantThreads?: boolean;
   },
 ): SessionsModeIndicator {
-  const visibleThreads = filterVisibleThreadListThreads(threads, {
-    delegatedUnderParent: options.delegatedUnderParent,
-  });
+  const visibleThreads = filterSidebarBotThreads(
+    filterVisibleThreadListThreads(threads, {
+      delegatedUnderParent: options.delegatedUnderParent,
+    }),
+    options.hideAssistantThreads ?? false,
+  );
 
   let hasFailed = false;
   let hasUnread = false;
 
   for (const thread of visibleThreads) {
     if (effectiveSnoozed(thread, { now: options.nowIso })) continue;
+    if (thread.settledOverride === "settled") continue;
 
     const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
     const lastVisitedAt = resolveThreadLastVisitedAt(
@@ -115,8 +123,6 @@ export function resolveSessionsModeIndicator(
     if (status === "input" || status === "approval" || status === "request") {
       return "attention";
     }
-
-    if (thread.settledOverride === "settled") continue;
 
     if (status === "limited") {
       if (hasUnseenRunFailure(withVisit)) {
@@ -139,8 +145,12 @@ export function resolveSessionsModeIndicator(
       }
       const wokeAt = threadWokeAt(thread, { now: options.nowIso });
       if (
-        wokeAt !== null &&
-        (lastVisitedAt == null || Date.parse(lastVisitedAt) < Date.parse(wokeAt))
+        isThreadWokeUnseen({
+          wokeAt,
+          settled: false,
+          lastVisitedAt,
+          latestRunCompletedAt: thread.latestRun?.completedAt ?? null,
+        })
       ) {
         hasUnread = true;
       }
@@ -172,6 +182,7 @@ export function useBotModeIndicator(enabled: boolean): BotModeIndicator {
 export function useSessionsModeIndicator(enabled: boolean): SessionsModeIndicator {
   const threads = useVisibleThreadShells(enabled);
   const delegatedUnderParent = useDelegatedUnderParent();
+  const hideAssistantThreads = useClientSettings((s) => s.hideAssistantThreads);
   const localLastVisitedAtById = useUiStateStore((state) =>
     enabled ? state.threadLastVisitedAtById : EMPTY_VISITED,
   );
@@ -182,5 +193,6 @@ export function useSessionsModeIndicator(enabled: boolean): SessionsModeIndicato
     delegatedUnderParent,
     localLastVisitedAtById,
     nowIso: new Date(nowMs).toISOString(),
+    hideAssistantThreads,
   });
 }

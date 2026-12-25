@@ -423,6 +423,7 @@ export function ChannelSettingsDrawer(props: {
   readonly onUpdateChannel?: (roomId: string, patch: ChannelUpdatePatch) => void;
   readonly onClearHistory?: (roomId: string) => void;
   readonly onDeleteChannel?: (roomId: string) => void;
+  readonly onOpenAssistantSettings?: (assistantId: string) => void;
   readonly onClose: () => void;
 }) {
   const { space, room } = props;
@@ -576,7 +577,14 @@ export function ChannelSettingsDrawer(props: {
                             type="button"
                             className="mx-chset-wall-tile"
                             aria-pressed={isSelected}
-                            onClick={() => setSelectedAssistantId(assistant.id)}
+                            onMouseEnter={() => setSelectedAssistantId(assistant.id)}
+                            onFocus={() => setSelectedAssistantId(assistant.id)}
+                            onClick={() => {
+                              setSelectedAssistantId(assistant.id);
+                              if (!managingMembers) {
+                                props.onOpenAssistantSettings?.(assistant.id);
+                              }
+                            }}
                           >
                             <span className="mx-chset-wall-av">
                               <AssistantFace assistant={assistant} size={38} />

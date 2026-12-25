@@ -242,6 +242,9 @@ export function ThreadPanel(props: {
   };
   const canMultiSelect = actions.forwardMessages !== undefined;
   const orderedTopicSeqs = [root.seq, ...replies.map((reply) => reply.seq)];
+  const selectedSeqSet = new Set(activeSelectedSeqs);
+  const allTopicSelected =
+    orderedTopicSeqs.length > 0 && orderedTopicSeqs.every((seq) => selectedSeqSet.has(seq));
   const exitSelect = () => {
     setSelectingTopicKey(null);
     setSelectedSeqs([]);
@@ -255,6 +258,10 @@ export function ThreadPanel(props: {
     setSelectedSeqs((current) =>
       current.includes(seq) ? current.filter((item) => item !== seq) : [...current, seq],
     );
+  };
+  const toggleSelectAllTopic = () => {
+    setSelectingTopicKey(currentTopicKey);
+    setSelectedSeqs(allTopicSelected ? [] : orderedTopicSeqs);
   };
   const selectUpToSeq = (seq: number) => {
     const idx = orderedTopicSeqs.indexOf(seq);
@@ -572,6 +579,9 @@ export function ThreadPanel(props: {
         <MultiSelectActionBar
           count={activeSelectedSeqs.length}
           busy={forwarding}
+          allSelected={allTopicSelected}
+          selectAllLabel="全选话题"
+          onToggleSelectAll={toggleSelectAllTopic}
           onCancel={exitSelect}
           onForward={() => setForwardOpen(true)}
           onNewTopic={() => void handleOpenNewTopic()}

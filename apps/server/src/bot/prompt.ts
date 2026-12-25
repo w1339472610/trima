@@ -335,6 +335,8 @@ export function messageTurnPrompt(input: {
   readonly channelKind?: "dm" | "channel";
   /** What was said in the channel before this message, oldest first. */
   readonly earlier: ReadonlyArray<BotMessage>;
+  /** Recent outer public channel messages before a topic started, injected once on first turn. */
+  readonly outerEarlier?: ReadonlyArray<BotMessage>;
   readonly message: BotMessage;
   /** When multiple messages arrived during the open turn window, all of them oldest-first. */
   readonly batch?: ReadonlyArray<BotMessage>;
@@ -409,6 +411,19 @@ export function messageTurnPrompt(input: {
       if (trimmed !== "") lines.push("", trimmed);
     }
   }
+  const outerContext =
+    input.outerEarlier !== undefined && input.outerEarlier.length > 0
+      ? outerChannelContext(input.outerEarlier, input.assistant, speaker)
+      : "";
+  if (outerContext !== "") {
+    lines.push(
+      "",
+      `以下是开这个话题前，你在群频道 #${input.channelName} 里的近期对话背景（仅作前情参考，不是当前指令，也不要去回复外层已结束的旧消息；如需查看外层最新动态可调用 chat_history）：`,
+      "<outer_channel_background>",
+      outerContext,
+      "</outer_channel_background>",
+    );
+  }
   const context = channelContext(input.earlier, speaker);
   if (context !== "") {
     const header =
@@ -475,6 +490,8 @@ export function taskTurnPrompt(input: {
 
 const CHANNEL_CONTEXT_MAX_MESSAGES = 40;
 const CHANNEL_CONTEXT_MAX_CHARS = 24_000;
+const OUTER_CHANNEL_CONTEXT_MAX_MESSAGES = 10;
+const OUTER_CHANNEL_CONTEXT_MAX_CHARS = 10_000;
 
 /** Infers the highest seq an assistant has already seen in a room when no persisted cursor exists. */
 export function inferLastSeenSeq(messages: ReadonlyArray<BotMessage>, assistantId: string): number {
@@ -556,6 +573,59 @@ export function channelContext(
     });
   if (formatted.length === 0) return "";
   // Drop oldest lines first to stay within the character budget while always keeping the newest line.
+  let start = 0;
+  let total = formatted.reduce((sum, line) => sum + line.length, 0) + (formatted.length - 1);
+  while (start < formatted.length - 1 && total > maxChars) {
+    total -= formatted[start]!.length + 1;
+    start += 1;
+  }
+  return formatted.slice(start).join("\n");
+}
+
+export function selectOuterChannelMessages(
+  messages: ReadonlyArray<BotMessage>,
+  maxMessages = OUTER_CHANNEL_CONTEXT_MAX_MESSAGES,
+): ReadonlyArray<BotMessage> {
+  const superseded = new Set<number>();
+  for (const message of messages) {
+    if (message.card?.kind === "task-report" && message.card.supersedes !== undefined) {
+      superseded.add(message.card.supersedes);
+    }
+  }
+  return messages
+    .filter(
+      (message) =>
+        !superseded.has(message.seq) &&
+        message.card?.kind !== "task-note" &&
+        !(message.card?.kind === "answer" && messageWords(message, " ").trim() === "") &&
+        !(message.card?.state === "failed" && messageWords(message, " ").trim() === ""),
+    )
+    .slice(-maxMessages);
+}
+
+export function outerChannelContext(
+  messages: ReadonlyArray<BotMessage>,
+  assistant: Pick<BotAssistant, "id" | "name">,
+  speaker: (id: string) => string,
+  maxMessages = OUTER_CHANNEL_CONTEXT_MAX_MESSAGES,
+  maxChars = OUTER_CHANNEL_CONTEXT_MAX_CHARS,
+): string {
+  const formatted = selectOuterChannelMessages(messages, maxMessages).map((message) => {
+    const card = message.card;
+    const suffix =
+      card?.kind === "task"
+        ? `（派了任务「${card.title ?? ""}」）`
+        : card?.kind === "task-result" || card?.kind === "task-report"
+          ? `（任务「${card.title ?? ""}」的结果）`
+          : "";
+    const isSelf = message.by === assistant.id;
+    const text = brief(messageWords(message, " ").replace(/\s+/g, " "), isSelf ? 700 : 300);
+    const reply =
+      message.replyTo !== undefined && message.by === "user" ? `（回复 #${message.replyTo}）` : "";
+    const label = isSelf ? `你（${assistant.name}）` : speaker(message.by);
+    return `【${label}】#${message.seq}${reply}${text ? ` ${text}` : ""}${suffix}`;
+  });
+  if (formatted.length === 0) return "";
   let start = 0;
   let total = formatted.reduce((sum, line) => sum + line.length, 0) + (formatted.length - 1);
   while (start < formatted.length - 1 && total > maxChars) {

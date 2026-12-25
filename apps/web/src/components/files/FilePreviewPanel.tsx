@@ -112,6 +112,8 @@ import { DelimitedTablePreview } from "./DelimitedTablePreview";
 import { PreviewImage } from "./PreviewImage";
 import FileBrowserPanel from "./FileBrowserPanel";
 import { FileExplorerPane } from "./FileExplorerPane";
+import { FileRootHeader } from "./FileRootHeader";
+import type { FileSurfaceWorkspace } from "~/rightPanelStore";
 import { FileBreadcrumbs } from "./FileBreadcrumbs";
 import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
@@ -185,6 +187,7 @@ interface FilePreviewPanelProps {
   revealRequestId: number;
   onOpenFile: (relativePath: string) => void;
   onNavigateFolder: (relativePath: string, folderTrail: string, keepSource: boolean) => void;
+  onChangeRoot?: ((workspace: FileSurfaceWorkspace) => void) | undefined;
   /** Retained descendant breadcrumb path after navigating up; see navigateFolder. */
   folderTrail: string | undefined;
   onPendingChange: (relativePath: string, pending: boolean) => void;
@@ -1425,6 +1428,7 @@ function FilePreviewPanelContent({
   revealRequestId,
   onOpenFile,
   onNavigateFolder,
+  onChangeRoot,
   folderTrail,
   onPendingChange,
   selectedFilePending,
@@ -1809,8 +1813,18 @@ function FilePreviewPanelContent({
   }
 
   const showsHeader = breadcrumbPath !== null && breadcrumbTrail !== null;
+  const showsRootHeader =
+    !showsHeader && attachment === undefined && relativePath === null && onChangeRoot !== undefined;
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
+      {showsRootHeader ? (
+        <FileRootHeader
+          environmentId={environmentId}
+          workspaceRoot={cwd}
+          projectName={projectName}
+          onChangeRoot={onChangeRoot}
+        />
+      ) : null}
       {showsHeader ? (
         <div className={FILE_SURFACE_SUBHEADER_CLASS} data-surface-subheader>
           <ScrollArea

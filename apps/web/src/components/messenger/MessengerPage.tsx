@@ -77,6 +77,7 @@ export interface MessengerSearch {
   readonly chain?: number;
   readonly tasks?: "1";
   readonly settings?: "1";
+  readonly assistant?: string;
   readonly media?: "1";
   readonly notice?: "1";
   readonly search?: "1";
@@ -95,6 +96,7 @@ export function parseMessengerSearch(raw: Record<string, unknown>): MessengerSea
     ...(typeof raw.chain === "number" && Number.isFinite(raw.chain) ? { chain: raw.chain } : {}),
     ...(raw.tasks === "1" || raw.tasks === 1 ? { tasks: "1" } : {}),
     ...(raw.settings === "1" || raw.settings === 1 ? { settings: "1" } : {}),
+    ...(typeof raw.assistant === "string" && raw.assistant ? { assistant: raw.assistant } : {}),
     ...(raw.media === "1" || raw.media === 1 ? { media: "1" } : {}),
     ...(raw.notice === "1" || raw.notice === 1 ? { notice: "1" } : {}),
     ...(raw.search === "1" || raw.search === 1 ? { search: "1" } : {}),
@@ -192,7 +194,7 @@ export function MessengerPage(props: {
   const [drawerExpanded, setDrawerExpanded] = useState(false);
   const narrowDrawerLayout = useMediaQuery("(max-width: 1100px)");
   const [deskWidth, setDeskWidth] = useState<number | null>(null);
-  const [settingsAssistantId, setSettingsAssistantId] = useState<string | null>(null);
+  const settingsAssistantId = search.assistant ?? null;
   const [settingsInitialRoutineId, setSettingsInitialRoutineId] = useState<string | null>(null);
   const [prevSearchNavKey, setPrevSearchNavKey] = useState(
     () => `${search.channel ?? ""}\0${search.thread ?? ""}\0${search.solo ?? ""}`,
@@ -202,8 +204,9 @@ export function MessengerPage(props: {
     setPrevSearchNavKey(searchNavKey);
     setSessionTarget(null);
     setDrawerExpanded(false);
-    setSettingsAssistantId(null);
-    setSettingsInitialRoutineId(null);
+    if (search.settings !== "1") {
+      setSettingsInitialRoutineId(null);
+    }
   }
   const [toast, setToast] = useState<{ text: string; at: number } | null>(null);
   const timers = useRef<number[]>([]);
@@ -262,7 +265,6 @@ export function MessengerPage(props: {
   const go = (next: MessengerSearch, options?: { readonly replace?: boolean }) => {
     setSessionTarget(null);
     setDrawerExpanded(false);
-    setSettingsAssistantId(null);
     if (next.channel) setLastRoomId(next.channel);
     props.onSearch(
       { ...(search.mock !== undefined ? { mock: search.mock } : {}), ...next },
@@ -548,8 +550,13 @@ export function MessengerPage(props: {
     },
     openTasks() {},
     openAssistantSettings(assistantId) {
-      go(room === undefined ? { settings: "1" } : { channel: room.id, settings: "1" });
-      setSettingsAssistantId(assistantId);
+      setSettingsInitialRoutineId(null);
+      go(
+        room === undefined
+          ? { settings: "1", assistant: assistantId }
+          : { channel: room.id, settings: "1", assistant: assistantId },
+        sidebarIsMobile ? { replace: false } : undefined,
+      );
     },
     replyTo(roomId, seq) {
       if (seq !== null && space !== null) {
@@ -1638,7 +1645,6 @@ export function MessengerPage(props: {
                 onToggleSettings={() => {
                   setSettingsInitialRoutineId(null);
                   if (panel === "settings") {
-                    setSettingsAssistantId(null);
                     actions.closePanel();
                   } else {
                     go(
@@ -1648,12 +1654,11 @@ export function MessengerPage(props: {
                   }
                 }}
                 onOpenRoutine={(routine) => {
-                  setSettingsAssistantId(routine.assistantId);
-                  setSettingsInitialRoutineId(routine.id);
                   go(
-                    { channel: room.id, settings: "1" },
+                    { channel: room.id, settings: "1", assistant: routine.assistantId },
                     sidebarIsMobile ? { replace: false } : undefined,
                   );
+                  setSettingsInitialRoutineId(routine.id);
                 }}
                 onOpenScheduledTask={(task) => {
                   if (environmentId === null) return;
@@ -1852,6 +1857,9 @@ export function MessengerPage(props: {
                     onUpdateChannel={(roomId, patch) => actions.updateChannel?.(roomId, patch)}
                     onClearHistory={(roomId) => actions.clearChannelHistory?.(roomId)}
                     onDeleteChannel={(roomId) => actions.deleteChannel?.(roomId)}
+                    onOpenAssistantSettings={(assistantId) =>
+                      actions.openAssistantSettings?.(assistantId)
+                    }
                     onClose={actions.closePanel}
                   />
                 ) : (
@@ -1878,7 +1886,6 @@ export function MessengerPage(props: {
                     }}
                     onClearHistory={(roomId) => actions.clearChannelHistory?.(roomId)}
                     onClose={() => {
-                      setSettingsAssistantId(null);
                       setSettingsInitialRoutineId(null);
                       actions.closePanel();
                     }}

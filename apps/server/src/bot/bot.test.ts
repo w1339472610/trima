@@ -96,6 +96,7 @@ import {
   inferLastSeenSeq,
   messageWords,
   messageTurnPrompt,
+  outerChannelContext,
   persona,
   referenceBlock,
   staticPersonaFingerprint,
@@ -8690,6 +8691,491 @@ it.effect(
         expect(tempMsg?.channelId).toBe(tempChannel?.id);
         expect(tempMsg?.forwardedBundle?.items).toHaveLength(1);
         expect(tempMsg?.forwardedBundle?.contiguousPrefix).toBeUndefined();
+      }).pipe(Effect.provide(layer));
+    }),
+);
+
+it.effect(
+  "reconciles a working turn when the underlying run has already completed without a stream event",
+  () =>
+    Effect.gen(function* () {
+      const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
+      const runsByThread = new Map<string, Array<OrchestrationV2Run>>();
+      const itemsByThread = new Map<string, Array<OrchestrationV2TurnItem>>();
+      const layer = makeBotTestLayer(events, {
+        sendToThread: ({ threadId, messageId }) =>
+          Effect.sync(() => {
+            const run = makeBotRun(threadId, messageId, "running");
+            // Simulate a run that already completed on the thread before follow() receives a stream event.
+            runsByThread.set(String(threadId), [{ ...run, status: "completed" }]);
+            itemsByThread.set(String(threadId), [
+              {
+                id: "item-reconcile-1",
+                type: "assistant_message",
+                ordinal: 1,
+                runId: run.id,
+                text: "底层其实已经跑完了",
+                streaming: false,
+              } as unknown as OrchestrationV2TurnItem,
+            ]);
+            return {
+              message: { attachments: [] },
+              delivery: "started",
+              run,
+            } as unknown as ThreadManagementSendResult;
+          }),
+        getThreadRecords: (threadId) =>
+          Effect.succeed({
+            runs: runsByThread.get(String(threadId)) ?? [],
+            turnItems: itemsByThread.get(String(threadId)) ?? [],
+          } as unknown as OrchestrationV2ThreadProjection),
+      });
+
+      yield* Effect.gen(function* () {
+        const bot = yield* Bot;
+        const base = yield* bot.snapshot;
+        const lead = base.assistants[0]!;
+        const openedDm = yield* bot.command({ type: "openDm", assistantId: lead.id });
+        const leadDm = openedDm.channels.find((c) => c.kind === "dm" && c.assistantId === lead.id)!;
+
+        yield* bot.command({
+          type: "postMessage",
+          channelId: leadDm.id,
+          text: "帮我查个东西",
+        });
+
+        const settled = yield* Effect.gen(function* () {
+          const snap = yield* bot.snapshot;
+          if (
+            snap.messages.some(
+              (m) =>
+                m.channelId === leadDm.id &&
+                m.by === lead.id &&
+                m.card?.state === "done" &&
+                m.text === "底层其实已经跑完了",
+            )
+          ) {
+            return snap;
+          }
+          return yield* Stream.runHead(
+            bot.streamChanges.pipe(
+              Stream.filter((s) =>
+                s.messages.some(
+                  (m) =>
+                    m.channelId === leadDm.id &&
+                    m.by === lead.id &&
+                    m.card?.state === "done" &&
+                    m.text === "底层其实已经跑完了",
+                ),
+              ),
+            ),
+          ).pipe(Effect.map(Option.getOrThrow));
+        });
+
+        expect(
+          settled.messages.some(
+            (m) =>
+              m.channelId === leadDm.id &&
+              m.by === lead.id &&
+              m.card?.state === "done" &&
+              m.text === "底层其实已经跑完了",
+          ),
+        ).toBe(true);
+      }).pipe(Effect.provide(layer));
+    }),
+);
+
+it.effect("force-settles a stuck working turn via stopTurn when run.interrupt fails", () =>
+  Effect.gen(function* () {
+    const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
+    const layer = makeBotTestLayer(events, {
+      dispatch: (cmd) =>
+        cmd.type === "run.interrupt"
+          ? Effect.fail({ message: "run already inactive" } as never)
+          : Effect.succeed({ sequence: 0, storedEvents: [] }),
+      getThreadRecords: () =>
+        Effect.succeed({
+          runs: [],
+          turnItems: [],
+        } as unknown as OrchestrationV2ThreadProjection),
+    });
+
+    yield* Effect.gen(function* () {
+      const bot = yield* Bot;
+      const base = yield* bot.snapshot;
+      const lead = base.assistants[0]!;
+      const openedDm = yield* bot.command({ type: "openDm", assistantId: lead.id });
+      const leadDm = openedDm.channels.find((c) => c.kind === "dm" && c.assistantId === lead.id)!;
+
+      const posted = yield* bot.command({
+        type: "postMessage",
+        channelId: leadDm.id,
+        text: "一直卡住不回消息",
+      });
+      const workingCard = posted.messages.find(
+        (m) => m.channelId === leadDm.id && m.by === lead.id && m.card?.state === "working",
+      )!;
+      expect(workingCard).toBeDefined();
+
+      // Stopping must force-settle the card even when run.interrupt rejects and no terminal event arrives.
+      yield* bot.command({
+        type: "stopTurn",
+        channelId: leadDm.id,
+        seq: workingCard.seq,
+      });
+
+      const settled = yield* Effect.gen(function* () {
+        const snap = yield* bot.snapshot;
+        if (
+          snap.messages.find((m) => m.channelId === leadDm.id && m.seq === workingCard.seq)?.card
+            ?.state === "failed"
+        ) {
+          return snap;
+        }
+        return yield* Stream.runHead(
+          bot.streamChanges.pipe(
+            Stream.filter(
+              (s) =>
+                s.messages.find((m) => m.channelId === leadDm.id && m.seq === workingCard.seq)?.card
+                  ?.state === "failed",
+            ),
+          ),
+        ).pipe(Effect.map(Option.getOrThrow));
+      });
+
+      const stoppedCard = settled.messages.find(
+        (m) => m.channelId === leadDm.id && m.seq === workingCard.seq,
+      )!;
+      expect(stoppedCard.card?.state).toBe("failed");
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
+it("outerChannelContext formats up to 10 outer messages with first-person self label and noise filtering", () => {
+  const assistant = { id: "mira", name: "米拉" };
+  const speaker = (id: string) => (id === "user" ? "用户" : id === "mira" ? "米拉" : id);
+  const baseMessage = (
+    seq: number,
+    by: string,
+    text: string,
+    card?: BotMessage["card"],
+  ): BotMessage => ({
+    channelId: "general",
+    seq,
+    by,
+    text,
+    mentions: [],
+    createdAt: "2026-01-01T00:00:00.000Z",
+    ...(card === undefined ? {} : { card }),
+  });
+
+  const messages: Array<BotMessage> = [];
+  for (let seq = 1; seq <= 12; seq += 1) {
+    messages.push(baseMessage(seq, seq % 2 === 0 ? "mira" : "user", `外层消息-${seq}`));
+  }
+  messages.push(
+    baseMessage(13, "mira", "", { kind: "answer", state: "failed", notes: [], reason: "boom" }),
+    baseMessage(14, "user", "任务补充", { kind: "task-note", state: "done", notes: [] }),
+    baseMessage(15, "mira", "A".repeat(450)),
+    baseMessage(16, "user", "B".repeat(450)),
+  );
+
+  const formatted = outerChannelContext(messages, assistant, speaker);
+  const lines = formatted.split("\n");
+  expect(lines).toHaveLength(10);
+  expect(formatted).not.toContain("#1 ");
+  expect(formatted).not.toContain("#4 ");
+  expect(formatted).toContain("【用户】#5 外层消息-5");
+  expect(formatted).toContain("【你（米拉）】#6 外层消息-6");
+  expect(formatted).not.toContain("#13");
+  expect(formatted).not.toContain("#14");
+  // Self messages allow up to 700 chars; others truncate at 300 chars.
+  expect(formatted).toContain(`【你（米拉）】#15 ${"A".repeat(450)}`);
+  expect(formatted).toContain(`【用户】#16 ${"B".repeat(300)}…`);
+});
+
+it.effect(
+  "injects up to 10 outer channel messages on first topic turn only for assistants who chatted in the outer channel, not follow-ups or dispatched tasks",
+  () =>
+    Effect.gen(function* () {
+      const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
+      const promptsByThread = new Map<string, Array<string>>();
+      const launchPromptByThread = new Map<string, string>();
+      const layer = makeBotTestLayer(events, {
+        onLaunch: ({ threadId, prompt }) => {
+          if (prompt !== undefined) {
+            launchPromptByThread.set(String(threadId), prompt);
+          }
+        },
+        sendToThread: ({ threadId, messageId, text }) => {
+          const list = promptsByThread.get(String(threadId)) ?? [];
+          list.push(text);
+          promptsByThread.set(String(threadId), list);
+          return Effect.succeed({
+            message: { attachments: [] },
+            delivery: "started",
+            run: makeBotRun(threadId, messageId, "running"),
+          } as unknown as ThreadManagementSendResult);
+        },
+        getThreadRecords: () =>
+          Effect.succeed({
+            turnItems: [said(1, "外层回复结论")],
+          } as unknown as OrchestrationV2ThreadProjection),
+      });
+
+      yield* Effect.gen(function* () {
+        const bot = yield* Bot;
+        const waitFor = (
+          predicate: (snapshot: Effect.Success<Bot["Service"]["snapshot"]>) => boolean,
+        ) =>
+          Effect.gen(function* () {
+            const initial = yield* bot.snapshot;
+            if (predicate(initial)) return initial;
+            return yield* bot.streamChanges.pipe(
+              Stream.filter(predicate),
+              Stream.take(1),
+              Stream.runHead,
+              Effect.flatMap(Option.match({ onNone: () => bot.snapshot, onSome: Effect.succeed })),
+            );
+          });
+
+        const base = yield* bot.snapshot;
+        const lead = base.assistants[0]!;
+        const other = base.assistants.find((a) => a.id !== lead.id)!;
+        const withHelper = yield* bot.command({
+          type: "saveAssistant",
+          assistant: {
+            ...other,
+            id: "helper",
+            name: "小帮手",
+          },
+        });
+        const helper = withHelper.assistants.find((a) => a.id === "helper")!;
+        const created = yield* bot.command({
+          type: "createChannel",
+          name: "研发讨论",
+          memberIds: [other.id, helper.id, lead.id],
+        });
+        const channelId = created.channels.find((c) => c.name === "研发讨论")!.id;
+
+        // 1. Post 6 early outer messages to helper, then chat with other and settle other's reply,
+        // then post 4 more messages to helper so other's reply is inside the latest 10 outer
+        // messages before topicRoot while the earliest messages fall outside the 10-message cap.
+        for (let i = 1; i <= 6; i += 1) {
+          yield* bot.command({
+            type: "postMessage",
+            channelId,
+            text: `@${helper.name} 更早的外层消息-${i}`,
+          });
+        }
+        const firstOuter = yield* bot.command({
+          type: "postMessage",
+          channelId,
+          text: `@${other.name} 外层最近讨论`,
+        });
+        const otherOuterBinding = firstOuter.bindings.find(
+          (b) => b.channelId === channelId && b.assistantId === other.id && b.thread === undefined,
+        )!;
+        const otherOuterThreadId = ThreadId.make(otherOuterBinding.threadId);
+        const otherOuterCard = firstOuter.messages.findLast(
+          (m) => m.channelId === channelId && m.by === other.id && m.card?.kind === "answer",
+        )!;
+        yield* Queue.offer(events.get(otherOuterThreadId)!, {
+          sequence: 1,
+          event: {
+            id: EventId.make("end:outer-other"),
+            occurredAt: at,
+            threadId: otherOuterThreadId,
+            type: "run.updated",
+            payload: makeBotRun(otherOuterThreadId, MessageId.make("bot:outer-other"), "completed"),
+          },
+        } as unknown as OrchestrationV2StoredEvent);
+        yield* waitFor(
+          (snapshot) =>
+            snapshot.messages.find((m) => m.channelId === channelId && m.seq === otherOuterCard.seq)
+              ?.card?.state === "done",
+        );
+
+        let latest = yield* bot.snapshot;
+        for (let i = 1; i <= 5; i += 1) {
+          latest = yield* bot.command({
+            type: "postMessage",
+            channelId,
+            text: `@${helper.name} 群里背景消息-${i}`,
+          });
+        }
+        const topicRoot = latest.messages.find(
+          (m) => m.channelId === channelId && m.text === `@${helper.name} 群里背景消息-5`,
+        )!;
+
+        // 2. Open a topic on topicRoot and @other (who chatted within the recent 10 outer messages).
+        yield* bot.command({
+          type: "postMessage",
+          channelId,
+          thread: topicRoot.seq,
+          text: `@${other.name} 顺着刚才聊的继续展开`,
+        });
+        const topicTurn1 = yield* waitFor((snapshot) =>
+          snapshot.bindings.some(
+            (b) =>
+              b.channelId === channelId &&
+              b.assistantId === other.id &&
+              b.thread === topicRoot.seq &&
+              b.lastSeenSeq !== undefined,
+          ),
+        );
+        const otherTopicBinding = topicTurn1.bindings.find(
+          (b) =>
+            b.channelId === channelId && b.assistantId === other.id && b.thread === topicRoot.seq,
+        )!;
+        const otherTopicPrompts = promptsByThread.get(otherTopicBinding.threadId) ?? [];
+        expect(otherTopicPrompts).toHaveLength(1);
+        expect(otherTopicPrompts[0]).toContain("<outer_channel_background>");
+        const outerSection = otherTopicPrompts[0]!
+          .split("<outer_channel_background>")[1]!
+          .split("</outer_channel_background>")[0]!;
+        expect(outerSection).toContain("外层最近讨论");
+        expect(outerSection).toContain(`【你（${other.name}）】`);
+        expect(outerSection).toContain("外层回复结论");
+        expect(outerSection).toContain("群里背景消息-4");
+        expect(outerSection).not.toContain("更早的外层消息-1");
+        expect(outerSection).not.toContain("更早的外层消息-2");
+        expect(outerSection).not.toContain("群里背景消息-5");
+
+        // Settle other's first topic turn, then send a follow-up in the same topic: no re-injection.
+        const otherTopicThreadId = ThreadId.make(otherTopicBinding.threadId);
+        const otherTopicCard1 = topicTurn1.messages.find(
+          (m) =>
+            m.channelId === channelId &&
+            m.thread === topicRoot.seq &&
+            m.by === other.id &&
+            m.card?.kind === "answer",
+        )!;
+        yield* Queue.offer(events.get(otherTopicThreadId)!, {
+          sequence: 1,
+          event: {
+            id: EventId.make("end:topic-other-1"),
+            occurredAt: at,
+            threadId: otherTopicThreadId,
+            type: "run.updated",
+            payload: makeBotRun(
+              otherTopicThreadId,
+              MessageId.make("bot:topic-other-1"),
+              "completed",
+            ),
+          },
+        } as unknown as OrchestrationV2StoredEvent);
+        yield* waitFor(
+          (snapshot) =>
+            snapshot.messages.find(
+              (m) => m.channelId === channelId && m.seq === otherTopicCard1.seq,
+            )?.card?.state === "done",
+        );
+
+        yield* bot.command({
+          type: "postMessage",
+          channelId,
+          thread: topicRoot.seq,
+          text: `@${other.name} 第二轮追问`,
+        });
+        yield* waitFor((snapshot) =>
+          snapshot.bindings.some(
+            (b) =>
+              b.channelId === channelId &&
+              b.assistantId === other.id &&
+              b.thread === topicRoot.seq &&
+              (promptsByThread.get(b.threadId)?.length ?? 0) >= 2,
+          ),
+        );
+        expect(promptsByThread.get(otherTopicBinding.threadId)).toHaveLength(2);
+        expect(promptsByThread.get(otherTopicBinding.threadId)![1]).not.toContain(
+          "<outer_channel_background>",
+        );
+
+        // 3. @lead (who never chatted in this outer channel) in the same topic: no outer background injected.
+        yield* bot.command({
+          type: "postMessage",
+          channelId,
+          thread: topicRoot.seq,
+          text: `@${lead.name} 你也来看看`,
+        });
+        const leadTurn = yield* waitFor((snapshot) =>
+          snapshot.bindings.some(
+            (b) =>
+              b.channelId === channelId &&
+              b.assistantId === lead.id &&
+              b.thread === topicRoot.seq &&
+              b.lastSeenSeq !== undefined,
+          ),
+        );
+        const leadTopicBinding = leadTurn.bindings.find(
+          (b) =>
+            b.channelId === channelId && b.assistantId === lead.id && b.thread === topicRoot.seq,
+        )!;
+        const leadTopicPrompts = promptsByThread.get(leadTopicBinding.threadId) ?? [];
+        expect(leadTopicPrompts).toHaveLength(1);
+        expect(leadTopicPrompts[0]).not.toContain("<outer_channel_background>");
+
+        // 4. Push 7 more unrelated outer messages so other's outer reply falls outside the recent 10;
+        // opening a new topic now should NOT inject unrelated outer messages for other.
+        for (let i = 6; i <= 12; i += 1) {
+          latest = yield* bot.command({
+            type: "postMessage",
+            channelId,
+            text: `@${helper.name} 群里背景消息-${i}`,
+          });
+        }
+        const staleTopicRoot = latest.messages.find(
+          (m) => m.channelId === channelId && m.text === `@${helper.name} 群里背景消息-12`,
+        )!;
+        yield* bot.command({
+          type: "postMessage",
+          channelId,
+          thread: staleTopicRoot.seq,
+          text: `@${other.name} 很久以后开的新话题`,
+        });
+        const staleTurn = yield* waitFor((snapshot) =>
+          snapshot.bindings.some(
+            (b) =>
+              b.channelId === channelId &&
+              b.assistantId === other.id &&
+              b.thread === staleTopicRoot.seq &&
+              b.lastSeenSeq !== undefined,
+          ),
+        );
+        const staleBinding = staleTurn.bindings.find(
+          (b) =>
+            b.channelId === channelId &&
+            b.assistantId === other.id &&
+            b.thread === staleTopicRoot.seq,
+        )!;
+        const stalePrompts = promptsByThread.get(staleBinding.threadId) ?? [];
+        expect(stalePrompts).toHaveLength(1);
+        expect(stalePrompts[0]).not.toContain("<outer_channel_background>");
+
+        // 5. Dispatched task assistant (chat_start_task) does not get outer channel background either.
+        const leadPost = yield* bot.command({
+          type: "postMessage",
+          channelId: "general",
+          text: `@${lead.name} 派个任务`,
+        });
+        const leadGeneralBinding = leadPost.bindings.find(
+          (b) => b.channelId === "general" && b.assistantId === lead.id && b.thread === undefined,
+        )!;
+        yield* bot.startTask(leadGeneralBinding.threadId, {
+          title: "独立派活测试",
+          brief: "处理这个任务",
+          say: `交给 ${other.name}`,
+          assistant: other.id,
+          channel: channelId,
+        });
+        const afterTask = yield* waitFor((snapshot) =>
+          snapshot.tasks.some((task) => task.title === "独立派活测试" && task.threadId !== null),
+        );
+        const dispatchedTask = afterTask.tasks.find((task) => task.title === "独立派活测试")!;
+        const taskPrompt = launchPromptByThread.get(dispatchedTask.threadId!);
+        expect(taskPrompt).toBeDefined();
+        expect(taskPrompt).not.toContain("<outer_channel_background>");
       }).pipe(Effect.provide(layer));
     }),
 );
