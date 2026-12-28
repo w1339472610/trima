@@ -7,6 +7,8 @@ import type {
   BotEarlierMessagesInput,
   BotEarlierMessagesResult,
   BotMessage,
+  BotSearchMessagesInput,
+  BotSearchMessagesResult,
   BotSnapshot,
   EnvironmentId,
 } from "@t3tools/contracts";
@@ -20,6 +22,8 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { mergeEarlierMessages } from "./spaceModel";
 
 interface CachedEarlierMessages {
+  readonly channelId: string;
+  readonly isTopic: boolean;
   readonly messages: ReadonlyArray<BotMessage>;
   readonly remaining: number;
 }
@@ -36,6 +40,9 @@ export interface MobileBotSpace {
   readonly loadEarlierMessages: (
     input: BotEarlierMessagesInput,
   ) => Promise<BotEarlierMessagesResult | null>;
+  readonly searchMessages: (
+    input: BotSearchMessagesInput,
+  ) => Promise<BotSearchMessagesResult | null>;
 }
 
 /** Resolves the environment backing the mobile Space view, preferring a connected environment. */
@@ -62,9 +69,7 @@ export function useSpaceEnvironmentId(requestedEnvironmentId?: EnvironmentId | n
 export function useBotSpace(requestedEnvironmentId?: EnvironmentId | null): MobileBotSpace {
   const gt = useGT();
   const { environmentId, environmentLabel } = useSpaceEnvironmentId(requestedEnvironmentId);
-  const [earlierByChannel, setEarlierByChannel] = useState<Record<string, CachedEarlierMessages>>(
-    {},
-  );
+  const [earlierByKey, setEarlierByKey] = useState<Record<string, CachedEarlierMessages>>({});
   const [loadingEarlierChannelId, setLoadingEarlierChannelId] = useState<string | null>(null);
 
   const live = useEnvironmentQuery(
@@ -78,17 +83,22 @@ export function useBotSpace(requestedEnvironmentId?: EnvironmentId | null): Mobi
     label: "load earlier space messages",
     reportFailure: false,
   });
+  const runSearch = useAtomCommand(serverEnvironment.botSearchMessages, {
+    label: "search space messages",
+    reportFailure: false,
+  });
 
   const command = async (input: BotCommand): Promise<string | null> => {
     if (environmentId === null) return gt`Not connected to an Trima server.`;
     const result = await runCommand({ environmentId, input });
     if (result._tag === "Success" || isAtomCommandInterrupted(result)) {
       if (input.type === "clearChannelHistory" || input.type === "deleteChannel") {
-        setEarlierByChannel((previous) => {
-          if (!(input.channelId in previous)) return previous;
-          const next = { ...previous };
-          delete next[input.channelId];
-          return next;
+        setEarlierByKey((previous) => {
+          const nextEntries = Object.entries(previous).filter(
+            ([, entry]) => entry.channelId !== input.channelId,
+          );
+          if (nextEntries.length === Object.keys(previous).length) return previous;
+          return Object.fromEntries(nextEntries);
         });
       }
       return null;
@@ -101,14 +111,16 @@ export function useBotSpace(requestedEnvironmentId?: EnvironmentId | null): Mobi
     input: BotEarlierMessagesInput,
   ): Promise<BotEarlierMessagesResult | null> => {
     if (environmentId === null) return null;
-    setLoadingEarlierChannelId(input.channelId);
+    const cacheKey =
+      input.thread !== undefined ? `${input.channelId}:topic:${input.thread}` : input.channelId;
+    setLoadingEarlierChannelId(cacheKey);
     const result = await runEarlier({ environmentId, input }).finally(() => {
-      setLoadingEarlierChannelId((current) => (current === input.channelId ? null : current));
+      setLoadingEarlierChannelId((current) => (current === cacheKey ? null : current));
     });
     if (result._tag !== "Success") return null;
     const fetched = result.value;
-    setEarlierByChannel((previous) => {
-      const existing = previous[input.channelId]?.messages ?? [];
+    setEarlierByKey((previous) => {
+      const existing = previous[cacheKey]?.messages ?? [];
       const seen = new Set<number>();
       const merged: BotMessage[] = [];
       for (const message of [...fetched.messages, ...existing]) {
@@ -119,7 +131,9 @@ export function useBotSpace(requestedEnvironmentId?: EnvironmentId | null): Mobi
       merged.sort((left, right) => left.seq - right.seq);
       return {
         ...previous,
-        [input.channelId]: {
+        [cacheKey]: {
+          channelId: input.channelId,
+          isTopic: input.thread !== undefined,
           messages: merged,
           remaining: fetched.remaining,
         },
@@ -128,7 +142,15 @@ export function useBotSpace(requestedEnvironmentId?: EnvironmentId | null): Mobi
     return fetched;
   };
 
-  const snapshot = live.data === null ? null : mergeEarlierMessages(live.data, earlierByChannel);
+  const searchMessages = async (
+    input: BotSearchMessagesInput,
+  ): Promise<BotSearchMessagesResult | null> => {
+    if (environmentId === null) return null;
+    const result = await runSearch({ environmentId, input });
+    return result._tag === "Success" ? result.value : null;
+  };
+
+  const snapshot = live.data === null ? null : mergeEarlierMessages(live.data, earlierByKey);
 
   return {
     environmentId,
@@ -140,5 +162,6 @@ export function useBotSpace(requestedEnvironmentId?: EnvironmentId | null): Mobi
     refresh: live.refresh,
     command,
     loadEarlierMessages,
+    searchMessages,
   };
 }

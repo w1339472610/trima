@@ -2,9 +2,10 @@ import { describe, expect, it } from "vite-plus/test";
 import type { BotSnapshot } from "@t3tools/contracts";
 
 import {
+  deriveSpaceAllTopics,
   deriveSpaceMentionTopics,
-  deriveSpaceTasks,
   deriveSpaceMessages,
+  deriveSpaceRoomFocus,
   deriveSpaceRooms,
   formatSpaceRelativeTime,
   mergeEarlierMessages,
@@ -180,16 +181,14 @@ describe("spaceModel", () => {
       [...shelves.active, ...shelves.all].map((room) => [room.id, room.avatar]),
     );
     expect(avatars.get("dm-lead")).toMatchObject({ kind: "face", face: { id: "lead" } });
-    // A plain channel shows its first letter; only the lobby gathers its members.
     expect(avatars.get("lobby")).toMatchObject({ kind: "glyph", label: "核" });
     expect(avatars.get("general")).toMatchObject({ kind: "cluster" });
-    // A cluster channel with one member shows that one face at full size.
     expect(avatars.get("design")).toMatchObject({ kind: "face", face: { id: "lead" } });
     expect(avatars.get("announce")).toMatchObject({ kind: "glyph", label: "公" });
     expect(avatars.get("fun")).toMatchObject({ kind: "emoji", emoji: "🎉" });
   });
 
-  it("derives main-flow messages with attached task route and thread id", () => {
+  it("derives main-flow messages with attached task, process trail, and topic summary", () => {
     const messages = deriveSpaceMessages(makeSnapshot(), "dm-lead");
     expect(messages).toHaveLength(2);
     expect(messages[0]?.isUser).toBe(true);
@@ -197,51 +196,90 @@ describe("spaceModel", () => {
     expect(messages[1]?.task?.routeLabel).toBe("主管 → 开发助手");
     expect(messages[1]?.task?.threadId).toBe("thread-42");
     expect(messages[1]?.task?.lastTrailText).toBe("edit InviteBanner.tsx");
+    expect(messages[1]?.process).toHaveLength(1);
+    expect(messages[1]?.topic?.rootSeq).toBe(2);
+    expect(messages[1]?.topic?.status).toBe("working");
   });
 
-  it("groups assistant work, queued tasks and unanswered approvals without losing settled history", () => {
+  it("derives topic reply streams, forwarded bundles, and room focus buckets", () => {
     const base = makeSnapshot();
-    const task = base.tasks[0]!;
     const snapshot: BotSnapshot = {
       ...base,
-      tasks: [
-        task,
-        { ...task, id: "queued", status: "queued" },
-        { ...task, id: "dependency", status: "waiting_dependency" },
-        { ...task, id: "done", status: "done" },
-        { ...task, id: "failed", status: "failed" },
-        { ...task, id: "settled", status: "done", archived: true },
-      ],
       messages: [
         ...base.messages,
         {
-          ...base.messages[0]!,
           seq: 4,
-          by: "lead",
-          choice: { title: "Approve release", options: [{ label: "Approve" }] },
+          channelId: "dm-lead",
+          thread: 2,
+          by: "dev",
+          text: "正在调整顶栏间距",
+          mentions: [],
+          createdAt: "2026-12-10T08:03:00.000Z",
         },
         {
-          ...base.messages[0]!,
           seq: 5,
-          by: "lead",
-          choice: { title: "Answered", options: [{ label: "Yes" }], answer: "Yes" },
+          channelId: "dm-lead",
+          thread: 2,
+          by: "user",
+          replyTo: 4,
+          text: "顺便检查暗色模式",
+          mentions: ["dev"],
+          createdAt: "2026-12-10T08:04:00.000Z",
+        },
+        {
+          seq: 6,
+          channelId: "lobby",
+          by: "user",
+          text: "",
+          mentions: [],
+          forwardedBundle: {
+            title: "来自「主管」的聊天记录",
+            sourceChannelId: "dm-lead",
+            sourceThread: 2,
+            forked: true,
+            items: [
+              {
+                seq: 1,
+                by: "user",
+                text: "帮我改通讯录顶栏",
+                createdAt: "2026-12-10T08:01:00.000Z",
+              },
+            ],
+          },
+          choice: { title: "Approve release", options: [{ label: "Approve" }] },
+          createdAt: "2026-12-10T08:05:00.000Z",
+        },
+      ],
+      bindings: [
+        {
+          channelId: "lobby",
+          assistantId: "dev",
+          thread: 6,
+          threadId: "thread-forked",
+          projectId: "proj-1",
         },
       ],
     };
-    const groups = deriveSpaceTasks(snapshot);
-    expect(groups.inProgress.map((item) => item.taskId)).toEqual([
-      "task-1",
-      "queued",
-      "dependency",
-    ]);
-    expect(groups.needsYou.map((item) => item.id)).toEqual([
-      "task:done",
-      "task:failed",
-      "choice:dm-lead:4",
-    ]);
-    expect(groups.settled.map((item) => item.taskId)).toEqual(["settled"]);
-    expect(deriveSpaceTasks(snapshot, "Approve").needsYou).toHaveLength(1);
-    expect(deriveSpaceTasks(snapshot, "settled").settled).toHaveLength(0);
+
+    const topicMessages = deriveSpaceMessages(snapshot, "dm-lead", 2);
+    expect(topicMessages.map((item) => item.seq)).toEqual([2, 4, 5]);
+    expect(topicMessages[2]?.replyTo).toEqual({
+      seq: 4,
+      senderName: "开发助手",
+      excerpt: "正在调整顶栏间距",
+    });
+
+    const allTopics = deriveSpaceAllTopics(snapshot);
+    expect(allTopics.find((t) => t.key === "dm-lead:2")?.replyCount).toBe(2);
+    expect(allTopics.find((t) => t.key === "lobby:6")?.forked).toBe(true);
+
+    const dmFocus = deriveSpaceRoomFocus(snapshot, "dm-lead");
+    expect(dmFocus.active).toHaveLength(1);
+    expect(dmFocus.active[0]?.title).toBe("移除通讯录顶部 Now");
+
+    const lobbyMessages = deriveSpaceMessages(snapshot, "lobby");
+    expect(lobbyMessages.at(-1)?.forwardedBundle?.forked).toBe(true);
+    expect(lobbyMessages.at(-1)?.choice?.title).toBe("Approve release");
   });
 
   it("merges earlier paged messages in ascending seq order without duplicates", () => {
@@ -250,6 +288,7 @@ describe("spaceModel", () => {
       { ...base, olderMessageCounts: { "dm-lead": 3 } },
       {
         "dm-lead": {
+          channelId: "dm-lead",
           remaining: 1,
           messages: [
             {

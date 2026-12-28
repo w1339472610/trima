@@ -1,16 +1,21 @@
-import type { BotAssistant, BotProactiveConfig } from "@t3tools/contracts";
+import { StackActions, useNavigation } from "@react-navigation/native";
+import type { BotProactiveConfig } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { AppText as Text } from "../../components/ui/AppText";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { ErrorBanner } from "../../components/ui/ErrorBanner";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
+import { useControlTheme } from "../../components/ui/useControlTheme";
 import { SettingsRow } from "../settings/components/SettingsRow";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { SettingsSwitchRow } from "../settings/components/SettingsSwitchRow";
+import { BotFaceIcon } from "./BotFaceIcon";
 import { useBotSpace } from "./useBotSpace";
 
 const DEFAULT_PROACTIVE: BotProactiveConfig = {
@@ -34,12 +39,16 @@ const DEFAULT_PROACTIVE: BotProactiveConfig = {
 
 export function SettingsSpaceRouteScreen() {
   const gt = useGT();
+  const navigation = useNavigation();
+  const { colors } = useControlTheme();
   const space = useBotSpace();
   const [error, setError] = useState<string | null>(null);
   const [briefingSent, setBriefingSent] = useState(false);
+  const [tidying, setTidying] = useState(false);
 
   const proactive = space.snapshot?.proactive ?? DEFAULT_PROACTIVE;
   const assistants = space.snapshot?.assistants ?? [];
+  const syncSessionMessages = space.snapshot?.syncSessionMessages !== false;
 
   const updateProactive = async (patch: Partial<BotProactiveConfig>) => {
     setError(null);
@@ -50,12 +59,18 @@ export function SettingsSpaceRouteScreen() {
     if (err !== null) setError(err);
   };
 
-  const toggleAssistantMemory = async (assistant: BotAssistant, nextEnabled: boolean) => {
+  const toggleSessionSync = async (enabled: boolean) => {
     setError(null);
-    const err = await space.command({
-      type: "saveAssistant",
-      assistant: { ...assistant, memoryEnabled: nextEnabled },
-    });
+    const err = await space.command({ type: "setSessionSync", enabled });
+    if (err !== null) setError(err);
+  };
+
+  const handleTidyAllMemory = async () => {
+    if (tidying) return;
+    setTidying(true);
+    setError(null);
+    const err = await space.command({ type: "tidyMemory" });
+    setTidying(false);
     if (err !== null) setError(err);
   };
 
@@ -95,19 +110,62 @@ export function SettingsSpaceRouteScreen() {
           <>
             <SettingsSection title={gt`Assistants`}>
               {assistants.map((assistant) => (
-                <SettingsSwitchRow
+                <Pressable
                   key={assistant.id}
-                  label={assistant.name}
-                  subtitle={[
-                    assistant.modelSelection?.model,
-                    assistant.tagline || gt`Cross-session memory`,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                  value={assistant.memoryEnabled !== false}
-                  onValueChange={(next) => void toggleAssistantMemory(assistant, next)}
-                />
+                  accessibilityRole="button"
+                  onPress={() =>
+                    navigation.dispatch(
+                      StackActions.push("SettingsSpaceAssistant", {
+                        assistantId: assistant.id,
+                      }),
+                    )
+                  }
+                  className="flex-row items-center gap-3 px-4 py-3 active:bg-row-hover"
+                >
+                  <BotFaceIcon
+                    seed={assistant.id}
+                    shape={assistant.avatarShape}
+                    color={assistant.avatarInk}
+                    eyes={assistant.avatarEyes}
+                    size={34}
+                  />
+                  <View className="min-w-0 flex-1">
+                    <Text className="text-[15px] font-t3-bold text-foreground" numberOfLines={1}>
+                      {assistant.name}
+                    </Text>
+                    <Text className="text-[12.5px] text-foreground-muted" numberOfLines={1}>
+                      {[assistant.modelSelection?.model, assistant.tagline || gt`Persona & memory`]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </Text>
+                  </View>
+                  <SymbolView
+                    name="chevron.right"
+                    size={14}
+                    tintColor={colors["--color-foreground-tertiary"]}
+                  />
+                </Pressable>
               ))}
+            </SettingsSection>
+
+            <SettingsSection title={gt`Sync & memory`}>
+              <SettingsSwitchRow
+                label={gt`Mirror coding session replies`}
+                subtitle={gt`Sync direct replies from an assistant's coding thread back into Space`}
+                value={syncSessionMessages}
+                onValueChange={(next) => void toggleSessionSync(next)}
+              />
+              <SettingsSwitchRow
+                label={gt`Auto-tidy assistant memory`}
+                subtitle={gt`Consolidate cross-session notes periodically`}
+                value={proactive.autoTidyMemory !== false}
+                onValueChange={(autoTidyMemory) => void updateProactive({ autoTidyMemory })}
+              />
+              <SettingsRow
+                icon="brain"
+                label={tidying ? gt`Tidying memory…` : gt`Tidy all assistant memory now`}
+                onPress={() => void handleTidyAllMemory()}
+              />
             </SettingsSection>
 
             <SettingsSection title={gt`Proactive`}>

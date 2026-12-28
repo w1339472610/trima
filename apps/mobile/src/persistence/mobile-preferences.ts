@@ -129,6 +129,10 @@ const SpaceRoomPreferences = Schema.Record(
   Schema.String,
   Schema.Struct({
     pinned: Schema.Boolean,
+    flagged: Schema.optional(Schema.Boolean),
+    muted: Schema.optional(Schema.Boolean),
+    markedUnread: Schema.optional(Schema.Boolean),
+    solved: Schema.optional(Schema.Boolean),
     dismissedAt: Schema.optional(Schema.Number),
   }),
 );
@@ -136,6 +140,7 @@ const isSpaceRoomPreferences = Schema.is(SpaceRoomPreferences);
 
 export interface Preferences {
   readonly spaceRoomPreferences?: typeof SpaceRoomPreferences.Type;
+  readonly spaceHiddenGroupTabs?: readonly string[];
   readonly hideAssistantThreads?: boolean;
   readonly navigationTabOrder?: readonly string[];
   readonly hiddenNavigationTabs?: readonly string[];
@@ -246,6 +251,7 @@ const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
 function sanitizePreferences(parsed: Preferences): Preferences {
   const preferences: {
     spaceRoomPreferences?: typeof SpaceRoomPreferences.Type;
+    spaceHiddenGroupTabs?: readonly string[];
     hideAssistantThreads?: boolean;
     navigationTabOrder?: readonly string[];
     hiddenNavigationTabs?: readonly string[];
@@ -301,6 +307,12 @@ function sanitizePreferences(parsed: Preferences): Preferences {
 
   if (isSpaceRoomPreferences(parsed.spaceRoomPreferences)) {
     preferences.spaceRoomPreferences = parsed.spaceRoomPreferences;
+  }
+
+  if (Array.isArray(parsed.spaceHiddenGroupTabs)) {
+    preferences.spaceHiddenGroupTabs = parsed.spaceHiddenGroupTabs.filter(
+      (key): key is string => typeof key === "string",
+    );
   }
 
   if (typeof parsed.hideAssistantThreads === "boolean") {

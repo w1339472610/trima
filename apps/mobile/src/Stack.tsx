@@ -45,7 +45,13 @@ import { IssueLabelsScreen } from "./features/issues/IssueLabelsScreen";
 import { IssueFilterSearchScreen } from "./features/issues/IssueFilterSearchScreen";
 import { IssueRouteScreen } from "./features/issues/IssueRouteScreen";
 import { SpaceRoomRouteScreen } from "./features/space/SpaceRoomRouteScreen";
+import { SpaceTopicRouteScreen } from "./features/space/SpaceTopicRouteScreen";
+import { SpaceRoomInspectorSheet } from "./features/space/SpaceRoomInspectorSheet";
+import { SpaceForwardedBundleSheet } from "./features/space/SpaceForwardedBundleCard";
+import { SpaceForwardPickerSheet } from "./features/space/SpaceForwardPickerSheet";
+import { SpaceNewConversationSheet } from "./features/space/SpaceNewConversationSheet";
 import { SettingsSpaceRouteScreen } from "./features/space/SettingsSpaceRouteScreen";
+import { SettingsSpaceAssistantRouteScreen } from "./features/space/SettingsSpaceAssistantRouteScreen";
 import {
   RenderErrorBoundary,
   RenderFailureView,
@@ -205,6 +211,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsVoice: msg("Voice"),
   SettingsFollowUp: msg({ context: "noun, settings page title" })`Chat`,
   SettingsSpace: msg("Space"),
+  SettingsSpaceAssistant: msg("Assistant"),
   SettingsScheduledTasks: msg("Scheduled tasks"),
   SettingsScheduledTaskNew: msg("New scheduled task"),
   SettingsScheduledTaskEdit: msg("Edit scheduled task"),
@@ -388,6 +395,11 @@ const SETTINGS_SCREENS = {
   SettingsSpace: createNativeStackScreen({
     screen: SettingsSpaceRouteScreen,
     linking: "settings/space",
+    options: settingsPage(),
+  }),
+  SettingsSpaceAssistant: createNativeStackScreen({
+    screen: SettingsSpaceAssistantRouteScreen,
+    linking: "settings/space/assistants/:assistantId",
     options: settingsPage(),
   }),
   SettingsScheduledTasks: createNativeStackScreen({
@@ -679,6 +691,30 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: SpaceRoomRouteScreen,
       linking: "space/:environmentId/:channelId",
       options: pageRoute({ duoMinimize: "never" }),
+    }),
+    SpaceTopic: createNativeStackScreen({
+      screen: SpaceTopicRouteScreen,
+      linking: {
+        path: "space/:environmentId/:channelId/topics/:rootSeq",
+        parse: { rootSeq: Number },
+      },
+      options: pageRoute({ duoMinimize: "never" }),
+    }),
+    SpaceRoomSheet: createNativeStackScreen({
+      screen: SpaceRoomInspectorSheet,
+      options: sheetRoute({ detent: 0.78, maxDetent: 0.94 }),
+    }),
+    SpaceForwardedBundle: createNativeStackScreen({
+      screen: SpaceForwardedBundleSheet,
+      options: sheetRoute({ detent: 0.82, maxDetent: 0.95 }),
+    }),
+    SpaceForwardPicker: createNativeStackScreen({
+      screen: SpaceForwardPickerSheet,
+      options: sheetRoute({ detent: 0.68, maxDetent: 0.92 }),
+    }),
+    SpaceNewConversation: createNativeStackScreen({
+      screen: SpaceNewConversationSheet,
+      options: sheetRoute({ detent: 0.68, maxDetent: 0.92 }),
     }),
     Thread: createNativeStackScreen({
       screen: ThreadRouteScreen,

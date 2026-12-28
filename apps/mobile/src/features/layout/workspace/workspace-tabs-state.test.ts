@@ -58,31 +58,25 @@ describe("Duo list clearance", () => {
 
 describe("workspace root navigation", () => {
   it("pairs Settings, chats and pull requests with a detail column, and keeps Usage one page", () => {
-    expect(workspaceUsesColumns("tasks")).toBe(false);
     expect(workspaceUsesColumns("usage")).toBe(false);
     expect(workspaceUsesColumns("workflows")).toBe(false);
     expect(workspaceUsesColumns("usage", true)).toBe(true);
+    expect(workspaceUsesColumns("space")).toBe(true);
     expect(workspaceUsesColumns("threads")).toBe(true);
     expect(workspaceUsesColumns("pullRequests")).toBe(true);
   });
 
-  it("includes assistant tasks and preserves customized navigation", () => {
+  it("keeps the registered defaults while customization is unavailable", () => {
     expect(resolveWorkspaceTabOrder(undefined)).toEqual([
       "space",
-      "tasks",
       "threads",
       "pullRequests",
       "issues",
       "usage",
     ]);
-    expect(resolveWorkspaceTabOrder(["home", "usage", "issues", "threads"])).toEqual([
-      "usage",
-      "issues",
-      "threads",
-      "space",
-      "tasks",
-      "pullRequests",
-    ]);
+    expect(resolveWorkspaceTabOrder(["home", "usage", "issues", "threads"])).toEqual(
+      resolveWorkspaceTabOrder(undefined),
+    );
   });
 
   it("retains separate queries and positions across tabs, and cancels only the current search", () => {
@@ -293,7 +287,6 @@ vi.mock("../../pull-requests/PullRequestFilterMenuContext", () => ({
 }));
 vi.mock("../../pull-requests/PullRequestsScreen", () => ({ PullRequestsScreen: () => null }));
 vi.mock("../../issues/IssuesScreen", () => ({ IssuesScreen: () => null }));
-vi.mock("../../space/SpaceTasksScreen", () => ({ SpaceTasksScreen: () => null }));
 vi.mock("../../space/SpaceScreen", () => ({ SpaceScreen: () => null }));
 vi.mock("./ListSearchToolbar.android", () => ({ ListSearchToolbar: () => null }));
 vi.mock("./AndroidWorkspaceNavigation", () => ({

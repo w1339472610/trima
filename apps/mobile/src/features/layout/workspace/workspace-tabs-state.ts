@@ -19,7 +19,7 @@ export type WorkspaceSearchMode = "resting" | "active" | "expanded";
 
 /** Settings, Chats, pull requests and issues pair a list with a detail column; the others are one page. */
 export function workspaceUsesColumns(tab: WorkspaceTab, settingsOpen = false) {
-  return settingsOpen || (tab !== "usage" && tab !== "workflows" && tab !== "tasks");
+  return settingsOpen || (tab !== "usage" && tab !== "workflows");
 }
 
 export interface WorkspaceTabState {
@@ -49,7 +49,7 @@ function emptyTab(): WorkspaceTabState {
 
 /** The list a workspace page belongs to. */
 export function workspaceTabOf(routeName: string | undefined): WorkspaceTab {
-  if (routeName === "SpaceRoom") return "space";
+  if (routeName === "SpaceRoom" || routeName === "SpaceTopic") return "space";
   if (routeName === "Issue") return "issues";
   return routeName === "PullRequest" ? "pullRequests" : "threads";
 }
@@ -62,7 +62,6 @@ export function initialWorkspaceTabsState(
     selectionRevision: 0,
     tabs: {
       space: emptyTab(),
-      tasks: emptyTab(),
       threads: emptyTab(),
       pullRequests: emptyTab(),
       issues: emptyTab(),

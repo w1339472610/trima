@@ -58,7 +58,7 @@ export const ALL_MOBILE_BOT_SHAPES: ReadonlyArray<BotAvatarShape> = [
   "bite-05",
 ];
 
-const BLOUB_PALETTE = [
+export const BLOUB_PALETTE = [
   "#9a74f7",
   "#36c78c",
   "#f08324",
