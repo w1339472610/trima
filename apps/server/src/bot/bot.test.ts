@@ -287,13 +287,13 @@ it("strips the markdown of an excerpt to its words", () => {
 
 it("tells a dispatcher who it can hand work to, by name and id", () => {
   const text = persona({ assistant: lead, assistants: [lead, dev], channelName: "大厅" });
-  expect(text).toContain("你是「主管」");
-  expect(text).toContain("频道「大厅」");
+  expect(text).toContain('You are "主管"');
+  expect(text).toContain('channel "大厅"');
   expect(text).toContain("把要动手的活派出去。");
-  expect(text).toContain("## 派活");
-  expect(text).toContain("开发助手（id: dev）：写代码");
+  expect(text).toContain("## Dispatchable Assistants");
+  expect(text).toContain("开发助手 (id: dev): 写代码");
   expect(persona({ assistant: dev, assistants: [lead, dev], channelName: "大厅" })).not.toContain(
-    "## 派活",
+    "## Dispatchable Assistants",
   );
   const dmPersona = persona({
     assistant: lead,
@@ -301,24 +301,28 @@ it("tells a dispatcher who it can hand work to, by name and id", () => {
     channelName: "主管",
     channelKind: "dm",
   });
-  expect(dmPersona).toContain("私信里和用户对话");
-  expect(dmPersona).not.toContain("频道「主管」");
+  expect(dmPersona).toContain("chatting with the user in a DM");
+  expect(dmPersona).not.toContain('channel "主管"');
   expect(dmPersona).not.toContain("## 你的话怎么到对方那里");
-  expect(botSystemInstructions(false)).toContain("私信里的内容不要主动带到其他频道");
+  expect(botSystemInstructions(false)).toContain(
+    "Never bring DM contents into other channels unprompted",
+  );
   expect(botSystemInstructions(false)).toContain("memory_read");
   expect(botSystemInstructions(false)).toContain("memory_forget");
   expect(botSystemInstructions(false)).not.toContain("禁止");
-  expect(botSystemInstructions(false)).toContain("`mode` 默认选 `handoff`");
-  expect(botSystemInstructions(false)).toContain("用户能直接看到");
+  expect(botSystemInstructions(false)).toContain("Default `mode` to `handoff`");
+  expect(botSystemInstructions(false)).toContain("for the user to see");
   expect(botSystemInstructions(false)).not.toContain("当成协作的理由");
   expect(botSystemInstructions(false)).not.toContain("默认；协作模式下");
-  expect(botSystemInstructions(true)).toContain("调用 `chat_mention` 工具");
-  expect(botSystemInstructions(true)).toContain("会自动作为新消息发回主线汇报");
+  expect(botSystemInstructions(true)).toContain("Call `chat_mention`");
+  expect(botSystemInstructions(true)).toContain(
+    "automatically echoed as a new message in the main timeline",
+  );
   expect(botSystemInstructions(true)).toContain("memory_add");
   expect(Buffer.byteLength(botSystemInstructions(false), "utf8")).toBeLessThan(4_500);
   expect(Buffer.byteLength(botSystemInstructions(true), "utf8")).toBeLessThan(4_500);
   expect(persona({ assistant: dev, assistants: [lead, dev], channelName: "大厅" })).toContain(
-    "Trima 助手记忆：已开启（当前为空",
+    "Trima assistant memory: enabled (currently empty",
   );
   expect(
     persona({
@@ -326,7 +330,7 @@ it("tells a dispatcher who it can hand work to, by name and id", () => {
       assistants: [lead, dev],
       channelName: "大厅",
     }),
-  ).toContain("Trima 助手记忆：已关闭");
+  ).toContain("Trima assistant memory: disabled");
   const withNotes = persona({
     assistant: dev,
     assistants: [lead, dev],
@@ -334,7 +338,7 @@ it("tells a dispatcher who it can hand work to, by name and id", () => {
     notesPath: "/tmp/secret-notes-path/dev.md",
     notesBlock: "- 12-06 优先使用 pnpm",
   });
-  expect(withNotes).toContain("Trima 助手记忆：已开启");
+  expect(withNotes).toContain("Trima assistant memory: enabled");
   expect(withNotes).toContain("/tmp/secret-notes-path/dev.md");
   expect(withNotes).toContain("优先使用 pnpm");
 });
@@ -358,8 +362,8 @@ it("places user words and task brief before the divider and omits persona on fol
     quoted: undefined,
   });
   expect(firstTurn.indexOf("帮我查一下今天的天气")).toBe(0);
-  expect(firstTurn).not.toContain("你是「主管」");
-  expect(firstTurn).toContain("From 私信「主管」 · 用户 · dm-lead#5");
+  expect(firstTurn).not.toContain('You are "主管"');
+  expect(firstTurn).toContain('From DM "主管" · User · dm-lead#5');
 
   const followUp = messageTurnPrompt({
     assistant: lead,
@@ -371,8 +375,8 @@ it("places user words and task brief before the divider and omits persona on fol
     quoted: undefined,
   });
   expect(followUp.indexOf("顺便看下明天")).toBe(0);
-  expect(followUp).toContain("From 私信「主管」 · 用户 · dm-lead#6");
-  expect(followUp).not.toContain("你是「主管」");
+  expect(followUp).toContain('From DM "主管" · User · dm-lead#6');
+  expect(followUp).not.toContain('You are "主管"');
 
   const taskPrompt = taskTurnPrompt({
     requester: lead,
@@ -387,7 +391,7 @@ it("places user words and task brief before the divider and omits persona on fol
     createdAt: "2026-12-05T05:31:00.000Z",
   });
   expect(taskPrompt.indexOf("帮我查一下今天的天气")).toBeLessThan(taskPrompt.indexOf("---"));
-  expect(taskPrompt).not.toContain("你是「开发助手」");
+  expect(taskPrompt).not.toContain('You are "开发助手"');
 
   const batched = messageTurnPrompt({
     assistant: lead,
@@ -402,10 +406,10 @@ it("places user words and task brief before the divider and omits persona on fol
     ],
     quoted: undefined,
   });
-  expect(batched).toContain("[1] #5（用户）：帮我看下小红书最新文章");
-  expect(batched).toContain("[2] #6（用户）：只要减肥相关的");
-  expect(batched).toContain("共 2 条连续消息");
-  expect(batched).toContain("属于同一件事请合并一次回答");
+  expect(batched).toContain("[1] #5 (User): 帮我看下小红书最新文章");
+  expect(batched).toContain("[2] #6 (User): 只要减肥相关的");
+  expect(batched).toContain("2 consecutive messages");
+  expect(batched).toContain("merge messages about the same topic into a single reply");
 
   const referenced = messageTurnPrompt({
     assistant: lead,
@@ -420,11 +424,11 @@ it("places user words and task brief before the divider and omits persona on fol
     ],
   });
   expect(referenced.indexOf("看看 @话题[查天气] 和 @会话[打招呼]")).toBe(0);
-  expect(referenced).toContain("- 话题「查天气」：任务 id t-1，已完成，开发助手在做");
+  expect(referenced).toContain('- 话题 "查天气": task id t-1, done, assigned to 开发助手');
   expect(referenced).toContain(
-    "- 会话「打招呼」：T3 会话，线程 id 7761f38c，用 `t3_thread_read` 读它",
+    '- 会话 "打招呼": T3 session, thread id 7761f38c; read it via `t3_thread_read`.',
   );
-  expect(referenced.indexOf("线程 id 7761f38c")).toBeLessThan(referenced.indexOf("---"));
+  expect(referenced.indexOf("thread id 7761f38c")).toBeLessThan(referenced.indexOf("---"));
 });
 
 const task = (id: string, title: string, patch: Partial<BotTask> = {}): BotTask => ({
@@ -461,11 +465,11 @@ it("names the task a topic mention stands for and says when nothing does", () =>
       { kind: "file", title: "FDE一页纸.pdf", path: undefined },
     ]).split("\n"),
   ).toStrictEqual([
-    "用户在这条消息里 @ 了这些，对应如下：",
-    "- 话题「查湿度」：空间里没有这个话题，请跟用户确认是哪一件。",
-    "- 会话「不存在的会话」：没有找到同名的 T3 会话，请跟用户确认是哪一个。",
-    "- 文件「/Users/wcl/docs/fde.md」：本地文档路径 `/Users/wcl/docs/fde.md`，请直接读取该文件作为参考材料。",
-    "- 文件「FDE一页纸.pdf」：频道里的历史文档或附件，如本地路径不明确请用 `chat_history` 查看来源消息或向用户确认。",
+    "The user referenced the following items in this message:",
+    '- 话题 "查湿度": no matching topic exists in this space; ask the user to clarify which one.',
+    '- 会话 "不存在的会话": no matching T3 session found; ask the user to clarify which one.',
+    '- 文件 "/Users/wcl/docs/fde.md": local document path `/Users/wcl/docs/fde.md`; read this file directly as reference material.',
+    '- 文件 "FDE一页纸.pdf": historical document or attachment in this channel; if the local path is unclear, inspect the source message via `chat_history` or ask the user.',
   ]);
   expect(referenceBlock([])).toBe("");
 
@@ -480,10 +484,10 @@ it("names the task a topic mention stands for and says when nothing does", () =>
   const topicLine = referenceBlock([
     { kind: "topic", title: "查天气", task: doneTask, doer: "小助手" },
   ]);
-  expect(topicLine).toContain("话题 #42");
-  expect(topicLine).toContain("结果摘要：北京明天晴，22 度。");
+  expect(topicLine).toContain("topic #42");
+  expect(topicLine).toContain("result summary: 北京明天晴，22 度。");
   expect(topicLine).toContain('`chat_history(topic: "#42")`');
-  expect(topicLine).toContain("`t3_thread_read`（线程 id bot:task:t-9）");
+  expect(topicLine).toContain("`t3_thread_read` (thread id bot:task:t-9)");
 });
 
 it("marks the task cards and replies of the channel log it hands over", () => {
@@ -508,7 +512,7 @@ it("marks the task cards and replies of the channel log it hands over", () => {
     ],
     (id) => (id === "user" ? "用户" : "主管"),
   );
-  expect(log).toBe("【用户】#1 第 1 句\n【主管】#2（派了任务「建文件」）");
+  expect(log).toBe('[用户] #1 第 1 句\n[主管] #2 (dispatched task "建文件")');
 });
 
 it("cuts a brief by characters, not by halves of one", () => {
@@ -558,8 +562,8 @@ it("names what a message attached wherever its words are repeated to an assistan
     message: shot,
     quoted: onlyShot,
   });
-  expect(prompt).toContain("> 引用 用户 #6：[附件：截图2.png]");
-  expect(prompt).toContain("[附件：截图1.png]\n这里报错了");
+  expect(prompt).toContain("> Quoting User #6: [Attachments: 截图2.png]");
+  expect(prompt).toContain("[Attachments: 截图1.png]\n这里报错了");
   const batch = messageTurnPrompt({
     assistant: lead,
     assistants: [lead, dev],
@@ -569,11 +573,13 @@ it("names what a message attached wherever its words are repeated to an assistan
     batch: [shot, onlyShot],
     quoted: undefined,
   });
-  expect(batch).toContain("[1] #5（用户）：[附件：截图1.png] 这里报错了");
-  expect(batch).toContain("[2] #6（用户）：[附件：截图2.png]");
-  expect(messageWords(shot, " ")).toBe("[附件：截图1.png] 这里报错了");
+  expect(batch).toContain("[1] #5 (User): [Attachments: 截图1.png] 这里报错了");
+  expect(batch).toContain("[2] #6 (User): [Attachments: 截图2.png]");
+  expect(messageWords(shot, " ")).toBe("[Attachments: 截图1.png] 这里报错了");
   expect(messageWords(carrying(7, [], "没有附件"))).toBe("没有附件");
-  expect(channelContext([shot], () => "用户")).toBe("【用户】#5 [附件：截图1.png] 这里报错了");
+  expect(channelContext([shot], () => "用户")).toBe(
+    "[用户] #5 [Attachments: 截图1.png] 这里报错了",
+  );
   expect(formatMarkdownMirrorLine(shot, "你").line).toBe(
     "- 00:00 **你** [附件:截图1.png]: 这里报错了 <!-- #5 -->",
   );
@@ -597,7 +603,7 @@ it("keeps multiline quoted messages inside a single blockquote line", () => {
   });
   const [quoteLine, blankLine, bodyLine] = prompt.split("\n");
   expect(quoteLine).toBe(
-    "> 引用 用户 #286：小游戏网页已经派给开发助手了。 目前要求是：单文件 game.html。 刚才我检查了一下，还没生成。",
+    "> Quoting User #286: 小游戏网页已经派给开发助手了。 目前要求是：单文件 game.html。 刚才我检查了一下，还没生成。",
   );
   expect(blankLine).toBe("");
   expect(bodyLine).toBe("@电脑管家 你好");
@@ -2444,8 +2450,8 @@ it("lists public channels in supervisor persona and omits DMs", () => {
     channelName: "主管",
     channelKind: "dm",
   });
-  expect(leadPersona).toContain("# 大厅（id: general）");
-  expect(leadPersona).toContain("# 研发（id: c-eng）");
+  expect(leadPersona).toContain("# 大厅 (id: general)");
+  expect(leadPersona).toContain("# 研发 (id: c-eng)");
   expect(leadPersona).not.toContain("dm-dev");
 
   const devPersona = persona({
@@ -2454,7 +2460,7 @@ it("lists public channels in supervisor persona and omits DMs", () => {
     channels,
     channelName: "大厅",
   });
-  expect(devPersona).not.toContain("## 公共频道");
+  expect(devPersona).not.toContain("## Public Channels");
 });
 
 it.effect(
@@ -4183,7 +4189,7 @@ it.effect(
       const wakePrompt = promptsByThread.get(leadBinding.threadId)!.at(-1)!;
       expect(wakePrompt).toContain("开发登录接口");
       expect(wakePrompt).toContain("chat_start_task");
-      expect(wakePrompt).toContain("系统调度");
+      expect(wakePrompt).toContain("System");
 
       // In the woken turn, lead dispatches the QA task; verify followUpDepth increments to 1.
       yield* bot.startTask(leadBinding.threadId, {
@@ -4945,7 +4951,7 @@ it.effect(
       expect(Option.isSome(unlockedSnap)).toBe(true);
       const unlockedState = Option.getOrThrow(unlockedSnap);
       const unlockedB = unlockedState.tasks.find((t) => t.id === taskB.id)!;
-      expect(unlockedB.brief).toContain("前置依赖任务已完成");
+      expect(unlockedB.brief).toContain("Upstream dependency tasks are complete");
       expect(unlockedB.brief).toContain("登录接口已实现");
       // One-shot wait for taskA was auto-cancelled when taskA finished.
       expect((unlockedState.routines ?? []).some((r) => r.waitForTaskId === taskA.id)).toBe(false);
@@ -5130,9 +5136,9 @@ it("selects only unseen delta room messages and trims channelContext under budge
     { facts: ["旧经验", "架构 A"] },
     { facts: ["新经验", "架构 A", "背景 B"] },
   );
-  expect(deltaText).toContain("新增：");
+  expect(deltaText).toContain("Added:");
   expect(deltaText).toContain("- 新经验");
-  expect(deltaText).toContain("移除：");
+  expect(deltaText).toContain("Removed:");
   expect(deltaText).toContain("- 旧经验");
   expect(deltaText).toContain("- 背景 B");
   expect(deltaText).not.toContain("- 架构 A");
@@ -5152,8 +5158,8 @@ it("selects only unseen delta room messages and trims channelContext under budge
       },
     ],
   });
-  expect(dispatchUpdate).toContain("开发助手（id: dev）");
-  expect(dispatchUpdate).toContain("# 大厅（id: lobby）");
+  expect(dispatchUpdate).toContain("开发助手 (id: dev)");
+  expect(dispatchUpdate).toContain("# 大厅 (id: lobby)");
   expect(dispatchUpdate).not.toContain("dm-lead");
 });
 
@@ -5287,13 +5293,13 @@ it.effect(
       expect(promptsAfter3).toHaveLength(4);
       expect(promptsAfter3[2]).toContain("用户在群里补充了一条背景信息");
       const turn3Prompt = promptsAfter3[3]!;
-      expect(turn3Prompt).not.toContain(`你是「${supervisor.name}」`);
+      expect(turn3Prompt).not.toContain(`You are "${supervisor.name}"`);
       expect(turn3Prompt).toContain("<quoted_room_history>");
       expect(turn3Prompt).not.toContain("用户在群里补充了一条背景信息");
       expect(turn3Prompt).toContain("接口返回 500");
       expect(turn3Prompt).not.toContain("第二句");
       expect(turn3Prompt).not.toContain("收到第二句");
-      expect(turn3Prompt).toContain("你的 Trima 助手记忆已在外部更新");
+      expect(turn3Prompt).toContain("Your Trima assistant memory was updated externally");
       expect(turn3Prompt).toContain("回答保持精炼");
 
       // A static persona change is an Orca-style replacement update, not a new session or a silent drop.
@@ -5694,7 +5700,7 @@ it.effect(
       );
       yield* Effect.yieldNow;
       const wakePrompt = promptsByThread.get(leadBinding.threadId)?.at(-1) ?? "";
-      expect(wakePrompt).toContain("当前已关闭 Agent 自动收尾");
+      expect(wakePrompt).toContain("agent auto-close is currently disabled");
       expect(wakePrompt).toContain("涉及字段核对或文档交付时一律标为需要你。");
 
       const blockedArchive = yield* bot.archiveTasksFromThread(leadBinding.threadId, {
@@ -5936,7 +5942,7 @@ it.effect(
       )!.threadId;
       expect(devTopicThread).not.toBe(leadTopicThread);
       const devPrompt = promptsByThread.get(devTopicThread)?.[0] ?? "";
-      expect(devPrompt).toContain(`私信「${dmLead.name}」`);
+      expect(devPrompt).toContain(`DM "${dmLead.name}"`);
       expect(devPrompt).toContain("先看构建日志");
 
       yield* finishTurn(devTopicThread, "日志里发现 3000 端口冲突");
@@ -6370,7 +6376,9 @@ it("injects channel notice into public channel persona only, never DM or task se
     channelKind: "channel",
     channelNotice: notice,
   });
-  expect(channelPersona).toContain("## 群公告（本群共同规范与背景，全群频道助手共同遵守）");
+  expect(channelPersona).toContain(
+    "## Channel Notice (shared rules & context for all assistants in this channel)",
+  );
   expect(channelPersona).toContain(notice);
 
   const dmPersona = persona({
@@ -6380,7 +6388,7 @@ it("injects channel notice into public channel persona only, never DM or task se
     channelKind: "dm",
     channelNotice: notice,
   });
-  expect(dmPersona).not.toContain("## 群公告");
+  expect(dmPersona).not.toContain("## Channel Notice");
 
   const taskPersona = persona({
     assistant: lead,
@@ -6390,7 +6398,7 @@ it("injects channel notice into public channel persona only, never DM or task se
     channelNotice: notice,
     inTask: true,
   });
-  expect(taskPersona).not.toContain("## 群公告");
+  expect(taskPersona).not.toContain("## Channel Notice");
 });
 
 it.effect(
@@ -6470,7 +6478,7 @@ it.effect(
       const leadThread = firstSnap.bindings.find(
         (binding) => binding.channelId === channel.id && binding.assistantId === "lead",
       )!.threadId;
-      expect(botOriginsByThread.get(leadThread)?.personaText).not.toContain("## 群公告");
+      expect(botOriginsByThread.get(leadThread)?.personaText).not.toContain("## Channel Notice");
       yield* finishTurn(leadThread, "好的，我们开始。");
       yield* waitFor((snap) =>
         snap.messages.some(
@@ -6498,9 +6506,9 @@ it.effect(
         channelId: channel.id,
         text: "按群公告准备开工",
       });
-      expect(botOriginsByThread.get(leadThread)?.personaText).toContain("## 群公告");
+      expect(botOriginsByThread.get(leadThread)?.personaText).toContain("## Channel Notice");
       const turn2Prompt = promptsByThread.get(leadThread)?.at(-1) ?? "";
-      expect(turn2Prompt).toContain("[本群公告已更新]");
+      expect(turn2Prompt).toContain("[Channel notice updated]");
       expect(turn2Prompt).toContain("/Volumes/work/t3-mira-bot");
       yield* finishTurn(leadThread, "收到。");
       yield* waitFor(
@@ -6520,7 +6528,7 @@ it.effect(
         text: "继续下一步",
       });
       const turn3Prompt = promptsByThread.get(leadThread)?.at(-1) ?? "";
-      expect(turn3Prompt).not.toContain("[本群公告已更新]");
+      expect(turn3Prompt).not.toContain("[Channel notice updated]");
 
       // Supervisor updates the notice via MCP tool; dispatched task does NOT get the notice in personaText.
       const mcpReply = yield* bot.updateChannelNoticeFromThread(leadThread, {
@@ -6540,7 +6548,9 @@ it.effect(
       });
       const taskSnap = yield* bot.snapshot;
       const task = taskSnap.tasks.find((candidate) => candidate.title === "修复样式")!;
-      expect(botOriginsByThread.get(task.threadId!)?.personaText).not.toContain("## 群公告");
+      expect(botOriginsByThread.get(task.threadId!)?.personaText).not.toContain(
+        "## Channel Notice",
+      );
 
       // A non-dispatching channel member (`dev`) can also update the channel notice from the channel,
       // while a task thread cannot.
@@ -6771,7 +6781,9 @@ it.effect(
       // Dev should be woken in its existing taskThreadId with QA's @mention prompt.
       yield* waitSnapshot(() => (promptsByThread.get(taskThreadId)?.length ?? 0) >= 2);
       const devFollowUpPrompt = promptsByThread.get(taskThreadId)!.at(-1)!;
-      expect(devFollowUpPrompt).toContain("测试助手在任务「制作新年快乐网页」的话题里 @ 了你");
+      expect(devFollowUpPrompt).toContain(
+        '测试助手 mentioned you in the topic for task "制作新年快乐网页"',
+      );
       expect(devFollowUpPrompt).toContain("验证发现按钮偏移");
 
       // Still only the single original task exists.
@@ -7793,7 +7805,7 @@ it.effect(
       // Supervisor's topic prompt carries main task info and anti-DIY dispatch guidance.
       const leadTopicPrompt = promptsByThread.get(leadTopicBinding.threadId)?.at(-1) ?? "";
       expect(leadTopicPrompt).toContain(task.id);
-      expect(leadTopicPrompt).toContain("不要自己动手");
+      expect(leadTopicPrompt).toContain("do not edit code, run commands, or research yourself");
       expect(leadTopicPrompt).toContain("chat_start_task");
       expect(leadTopicPrompt).toContain("chat_tell_task");
 
@@ -8765,11 +8777,11 @@ it("preserves full forwarded topic content and speaker names in topic context, q
     quoted: undefined,
     isFirstTurn: true,
   });
-  expect(prompt).toContain("【主管】#3：");
-  expect(prompt).toContain("【技术方案与调研】#4：");
+  expect(prompt).toContain("[主管] #3:");
+  expect(prompt).toContain("[技术方案与调研] #4:");
   expect(prompt).toContain("结尾标记ALPHA");
   expect(prompt).toContain("结尾标记BETA");
-  expect(prompt).toContain("来源 policy 话题 #3");
+  expect(prompt).toContain("from policy topic #3");
 
   // Quoting a forwarded bundle message must also include its full transcript rather than a 200-char stub.
   const quotedPrompt = messageTurnPrompt({
@@ -8976,13 +8988,13 @@ it("outerChannelContext formats up to 10 outer messages with first-person self l
   expect(lines).toHaveLength(10);
   expect(formatted).not.toContain("#1 ");
   expect(formatted).not.toContain("#4 ");
-  expect(formatted).toContain("【用户】#5 外层消息-5");
-  expect(formatted).toContain("【你（米拉）】#6 外层消息-6");
+  expect(formatted).toContain("[用户] #5 外层消息-5");
+  expect(formatted).toContain("[You (米拉)] #6 外层消息-6");
   expect(formatted).not.toContain("#13");
   expect(formatted).not.toContain("#14");
   // Self messages allow up to 700 chars; others truncate at 300 chars.
-  expect(formatted).toContain(`【你（米拉）】#15 ${"A".repeat(450)}`);
-  expect(formatted).toContain(`【用户】#16 ${"B".repeat(300)}…`);
+  expect(formatted).toContain(`[You (米拉)] #15 ${"A".repeat(450)}`);
+  expect(formatted).toContain(`[用户] #16 ${"B".repeat(300)}…`);
 });
 
 it.effect(
@@ -9126,7 +9138,7 @@ it.effect(
           .split("<outer_channel_background>")[1]!
           .split("</outer_channel_background>")[0]!;
         expect(outerSection).toContain("外层最近讨论");
-        expect(outerSection).toContain(`【你（${other.name}）】`);
+        expect(outerSection).toContain(`[You (${other.name})]`);
         expect(outerSection).toContain("外层回复结论");
         expect(outerSection).toContain("群里背景消息-4");
         expect(outerSection).not.toContain("更早的外层消息-1");

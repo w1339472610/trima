@@ -611,7 +611,7 @@ describe("routine save input", () => {
     const disabledPrompt = buildBriefingTriagePrompt(disabledCandidates, {
       autoCloseEnabled: false,
     });
-    expect(disabledPrompt).toContain("当前已关闭 Agent 自动收尾");
+    expect(disabledPrompt).toContain("Agent auto-close is currently disabled");
     expect(disabledPrompt).toContain('"tier":"needs_you|low"');
 
     // Even if LLM attempts to return auto_closed, it is clamped to needs_you
@@ -656,7 +656,7 @@ describe("routine save input", () => {
       autoCloseEnabled: false,
       needsYouPrompt: "只有报错和需要我拍板的才标需要你。",
     });
-    expect(disabledCustomNeedsYouPrompt).toContain("当前已关闭 Agent 自动收尾");
+    expect(disabledCustomNeedsYouPrompt).toContain("Agent auto-close is currently disabled");
     expect(disabledCustomNeedsYouPrompt).toContain("只有报错和需要我拍板的才标需要你。");
 
     // normalizeProactiveConfig defaults briefingAutoClose=false and drops blank custom prompts

@@ -459,6 +459,36 @@ const ChatDeleteRoutineTool = Tool.make("chat_delete_routine", {
   .annotate(Tool.Destructive, true)
   .annotate(McpSchema.EnabledWhen, insideSpace);
 
+const ChatDocCommentsTool = Tool.make("chat_doc_comments", {
+  ...shared,
+  description:
+    "Read all review comments and replies on a Markdown document in the Trima Library. `doc` can be the document id, filename (e.g. `plan.md`), or title.",
+  parameters: Schema.Struct({ doc: Schema.String }),
+  success: Schema.String,
+})
+  .annotate(Tool.Title, "Read document comments")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, insideSpace);
+
+const ChatDocCommentTool = Tool.make("chat_doc_comment", {
+  ...shared,
+  description:
+    'Add a review comment, reply to an existing comment, or resolve/reopen a comment on a Markdown document in the Trima Library. `doc`: filename, title, or id. `action`: `"add"` (default), `"reply"`, `"resolve"`, or `"reopen"`. `quote`: optional quoted text snippet from the document to anchor the comment. `commentId`: required for reply/resolve/reopen.',
+  parameters: Schema.Struct({
+    doc: Schema.String,
+    action: Schema.optional(Schema.Literals(["add", "reply", "resolve", "reopen"])),
+    commentId: Schema.optional(Schema.String),
+    quote: Schema.optional(Schema.String),
+    text: Schema.optional(Schema.String),
+  }),
+  success: Schema.String,
+})
+  .annotate(Tool.Title, "Comment on a document")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, insideSpace);
+
 export const ChatToolkit = Toolkit.make(
   ChatReplyTool,
   ChatReportTool,
@@ -487,4 +517,6 @@ export const ChatToolkit = Toolkit.make(
   ChatRoutinesTool,
   ChatSaveRoutineTool,
   ChatDeleteRoutineTool,
+  ChatDocCommentsTool,
+  ChatDocCommentTool,
 );

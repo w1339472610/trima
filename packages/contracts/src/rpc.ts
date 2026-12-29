@@ -492,6 +492,9 @@ import {
   BotLibrarySaveInput,
   BotLibraryUpdateMetaInput,
   BotLibraryUpdateMetaResult,
+  BotLibraryCommentsInput,
+  BotLibraryCommentsResult,
+  BotLibraryCommentActionInput,
   BotSnapshot,
 } from "./bot.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
@@ -799,6 +802,8 @@ export const WS_METHODS = {
   botLibraryCreate: "bot.libraryCreate",
   botLibrarySave: "bot.librarySave",
   botLibraryUpdateMeta: "bot.libraryUpdateMeta",
+  botLibraryComments: "bot.libraryComments",
+  botLibraryCommentAction: "bot.libraryCommentAction",
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -2607,6 +2612,18 @@ const WsBotLibraryUpdateMetaRpc = Rpc.make(WS_METHODS.botLibraryUpdateMeta, {
   error: Schema.Union([BotError, EnvironmentAuthorizationError]),
 });
 
+const WsBotLibraryCommentsRpc = Rpc.make(WS_METHODS.botLibraryComments, {
+  payload: BotLibraryCommentsInput,
+  success: BotLibraryCommentsResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotLibraryCommentActionRpc = Rpc.make(WS_METHODS.botLibraryCommentAction, {
+  payload: BotLibraryCommentActionInput,
+  success: BotLibraryCommentsResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
   success: ScheduledTaskListResult,
@@ -2808,6 +2825,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotLibraryCreateRpc,
   WsBotLibrarySaveRpc,
   WsBotLibraryUpdateMetaRpc,
+  WsBotLibraryCommentsRpc,
+  WsBotLibraryCommentActionRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,
   WsScheduledTasksDeleteRpc,

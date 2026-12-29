@@ -2101,6 +2101,14 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:bot:library-update-meta",
       tag: WS_METHODS.botLibraryUpdateMeta,
     }),
+    botLibraryComments: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot:library-comments",
+      tag: WS_METHODS.botLibraryComments,
+    }),
+    botLibraryCommentAction: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot:library-comment-action",
+      tag: WS_METHODS.botLibraryCommentAction,
+    }),
     upsertScheduledTask: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:scheduled-task:upsert",
       tag: WS_METHODS.scheduledTasksUpsert,

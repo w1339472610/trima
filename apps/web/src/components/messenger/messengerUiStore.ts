@@ -106,6 +106,7 @@ const NON_SESSION_ROUTE_PREFIXES = [
   "/space",
   "/settings",
   "/usage",
+  "/library",
   "/pair",
   "/welcome",
   "/connect",

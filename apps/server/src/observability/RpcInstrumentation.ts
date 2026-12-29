@@ -135,6 +135,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.botLibraryCreate]: "bot",
   [WS_METHODS.botLibrarySave]: "bot",
   [WS_METHODS.botLibraryUpdateMeta]: "bot",
+  [WS_METHODS.botLibraryComments]: "bot",
+  [WS_METHODS.botLibraryCommentAction]: "bot",
   [WS_METHODS.scheduledTasksUpsert]: "scheduledTasks",
   [WS_METHODS.scheduledTasksSetEnabled]: "scheduledTasks",
   [WS_METHODS.scheduledTasksDelete]: "scheduledTasks",

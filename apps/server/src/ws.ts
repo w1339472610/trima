@@ -2518,6 +2518,8 @@ export const layerWsRpc = (
         [WS_METHODS.botLibraryCreate]: (input) => bot.libraryCreate(input),
         [WS_METHODS.botLibrarySave]: (input) => bot.librarySave(input),
         [WS_METHODS.botLibraryUpdateMeta]: (input) => bot.libraryUpdateMeta(input),
+        [WS_METHODS.botLibraryComments]: (input) => bot.libraryComments(input),
+        [WS_METHODS.botLibraryCommentAction]: (input) => bot.libraryCommentAction(input),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
         [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),

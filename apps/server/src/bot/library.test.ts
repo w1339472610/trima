@@ -164,6 +164,35 @@ describe("BotLibrary", () => {
           yield* library.updateMeta({ docId: trashedDoc!.id, action: "restore" });
           const afterRestore = yield* library.list({});
           expect(afterRestore.docs.some((d) => d.title === "周报草稿")).toBe(true);
+
+          // 6. Human & Bot document comments (add, reply, resolve, reopen)
+          const added = yield* library.actComment({
+            docId: promoted.doc.id,
+            action: "add",
+            quote: "已人工编辑",
+            text: "这里再补充一下背景说明",
+          });
+          expect(added.comments).toHaveLength(1);
+          expect(added.comments[0]?.authorIsBot).toBe(false);
+          const commentId = added.comments[0]!.id;
+
+          const botReplied = yield* library.actComment(
+            {
+              docId: promoted.doc.id,
+              action: "reply",
+              commentId,
+              text: "收到，已补充背景章节。",
+            },
+            { authorId: "dev-bot", authorName: "开发助手", authorIsBot: true },
+          );
+          expect(botReplied.comments[0]?.replies).toHaveLength(1);
+          expect(botReplied.comments[0]?.replies[0]?.authorIsBot).toBe(true);
+
+          const resolved = yield* library.actComment(
+            { docId: promoted.doc.id, action: "resolve", commentId },
+            { authorId: "dev-bot", authorName: "开发助手", authorIsBot: true },
+          );
+          expect(resolved.comments[0]?.resolvedAt).toBeDefined();
         }),
       ).pipe(Effect.provide(NodeServices.layer)),
   );

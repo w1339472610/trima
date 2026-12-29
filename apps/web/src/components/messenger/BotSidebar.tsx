@@ -17,6 +17,7 @@ import {
   dismissUndoToast,
   getLoadedAt,
   getMessengerUiState,
+  isSessionPath,
   setLastRoomId,
   showUndoToast,
   triggerModeSlide,
@@ -126,11 +127,7 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
         event.preventDefault();
         const currentUi = getMessengerUiState();
         triggerModeSlide("to-sessions");
-        if (
-          currentUi.lastSessionPath &&
-          currentUi.lastSessionPath !== "/" &&
-          !currentUi.lastSessionPath.startsWith("/space")
-        ) {
+        if (isSessionPath(currentUi.lastSessionPath) && currentUi.lastSessionPath !== "/") {
           void router.navigate({ href: currentUi.lastSessionPath });
         } else {
           void navigate({ to: "/", search: { mode: "sessions" } });

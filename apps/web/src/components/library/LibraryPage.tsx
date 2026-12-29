@@ -1,4 +1,8 @@
-import { type BotLibraryDoc, TrimmedNonEmptyString } from "@t3tools/contracts";
+import {
+  type BotLibraryComment,
+  type BotLibraryDoc,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
@@ -17,6 +21,7 @@ import {
   ListIcon,
   ListTreeIcon,
   Loader2Icon,
+  MessageSquareTextIcon,
   PaperclipIcon,
   PlusIcon,
   RotateCcwIcon,
@@ -37,6 +42,7 @@ import { AppRouteModal, AppRouteModalClose } from "../AppRouteModal";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { LibraryBlockNoteEditor, type LibraryHeadingItem } from "./LibraryBlockNoteEditor";
+import { LibraryCommentsPanel } from "./LibraryCommentsPanel";
 
 type ScopeFilter = "all" | "agent" | "mine";
 type NavSection =
@@ -124,6 +130,18 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
     label: "update library doc meta",
     reportFailure: false,
   });
+  const runComments = useAtomCommand(serverEnvironment.botLibraryComments, {
+    label: "load library comments",
+    reportFailure: false,
+  });
+  const runCommentAction = useAtomCommand(serverEnvironment.botLibraryCommentAction, {
+    label: "mutate library comment",
+    reportFailure: false,
+  });
+  const runBotCommand = useAtomCommand(serverEnvironment.botCommand, {
+    label: "send library comment to bot",
+    reportFailure: false,
+  });
 
   const [docs, setDocs] = useState<ReadonlyArray<BotLibraryDoc>>([]);
   const [folders, setFolders] = useState<ReadonlyArray<string>>([]);
@@ -145,6 +163,9 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
   const [tocOpen, setTocOpen] = useState(true);
   const [headings, setHeadings] = useState<ReadonlyArray<LibraryHeadingItem>>([]);
   const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null);
+  const [commentsOpen, setCommentsOpen] = useState(false);
+  const [comments, setComments] = useState<ReadonlyArray<BotLibraryComment>>([]);
+  const [selectedQuote, setSelectedQuote] = useState("");
 
   // Mutable refs for guaranteed flush-on-switch / flush-on-unmount
   const activeDocRef = useRef<BotLibraryDoc | null>(null);
@@ -164,7 +185,33 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
     setEditorContent(content);
     setHeadings(doc ? extractHeadingsFromMarkdown(content) : []);
     setActiveHeadingId(null);
+    setSelectedQuote("");
+    if (!doc) {
+      setComments([]);
+    }
   };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads document comments whenever the active document changes
+  useEffect(() => {
+    const docId = activeDoc?.id;
+    if (!docId || environmentId === null) return;
+    let cancelled = false;
+    void runComments({
+      environmentId,
+      input: { docId: TrimmedNonEmptyString.make(docId) },
+    }).then((res) => {
+      if (cancelled) return;
+      if (res._tag === "Success") {
+        setComments(res.value.comments);
+        if (res.value.comments.some((c) => !c.resolvedAt)) {
+          setCommentsOpen(true);
+        }
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeDoc?.id, environmentId, runComments]);
 
   const refreshList = useEffectEvent(async (envId = environmentId, queryText = debouncedQuery) => {
     if (envId === null) return;
@@ -456,6 +503,102 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
     );
   };
 
+  const handleAddComment = async (text: string, quote?: string) => {
+    const doc = activeDocRef.current;
+    if (!doc || environmentId === null) return;
+    const res = await runCommentAction({
+      environmentId,
+      input: {
+        docId: TrimmedNonEmptyString.make(doc.id),
+        action: "add",
+        text,
+        ...(quote ? { quote } : {}),
+      },
+    });
+    if (res._tag === "Success") {
+      setComments(res.value.comments);
+    } else {
+      toastManager.add({ type: "error", title: "发表评论失败" });
+    }
+  };
+
+  const handleReplyComment = async (commentId: string, text: string) => {
+    const doc = activeDocRef.current;
+    if (!doc || environmentId === null) return;
+    const res = await runCommentAction({
+      environmentId,
+      input: {
+        docId: TrimmedNonEmptyString.make(doc.id),
+        action: "reply",
+        commentId,
+        text,
+      },
+    });
+    if (res._tag === "Success") {
+      setComments(res.value.comments);
+    } else {
+      toastManager.add({ type: "error", title: "回复评论失败" });
+    }
+  };
+
+  const handleResolveComment = async (commentId: string, resolve: boolean) => {
+    const doc = activeDocRef.current;
+    if (!doc || environmentId === null) return;
+    const res = await runCommentAction({
+      environmentId,
+      input: {
+        docId: TrimmedNonEmptyString.make(doc.id),
+        action: resolve ? "resolve" : "reopen",
+        commentId,
+      },
+    });
+    if (res._tag === "Success") {
+      setComments(res.value.comments);
+    }
+  };
+
+  const handleDeleteComment = async (commentId: string) => {
+    const doc = activeDocRef.current;
+    if (!doc || environmentId === null) return;
+    const res = await runCommentAction({
+      environmentId,
+      input: {
+        docId: TrimmedNonEmptyString.make(doc.id),
+        action: "delete",
+        commentId,
+      },
+    });
+    if (res._tag === "Success") {
+      setComments(res.value.comments);
+    }
+  };
+
+  const handleSendCommentToBot = async (comment: BotLibraryComment) => {
+    const doc = activeDocRef.current;
+    if (!doc || environmentId === null) return;
+    const targetChannelId = doc.channelId ?? "general";
+    const quoteLine = comment.quote ? `\n> ${comment.quote}\n` : "\n";
+    const messageText = `请处理文档《${doc.name}》（评论 ID: ${comment.id}）的批注：${quoteLine}\n批注意见：${comment.text}\n\n修改文档后，可直接用 \`chat_doc_comment\` 回复或标记该评论已解决。`;
+    const res = await runBotCommand({
+      environmentId,
+      input: {
+        type: "postMessage",
+        channelId: targetChannelId,
+        text: messageText,
+      },
+    });
+    if (res._tag === "Success") {
+      toastManager.add({
+        type: "success",
+        title: `已发送给「${doc.channelName ?? "大厅"}」处理`,
+      });
+    } else {
+      toastManager.add({ type: "error", title: "发送失败" });
+    }
+  };
+
+  const openCommentCount = comments.filter((c) => !c.resolvedAt).length;
+
   const activeDocs = docs.filter((d) => !d.deletedAt);
   const trashedDocs = docs.filter((d) => Boolean(d.deletedAt));
 
@@ -598,6 +741,17 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
                 onClick={() => setTocOpen((prev) => !prev)}
               >
                 <ListTreeIcon className="size-4" />
+              </Button>
+
+              <Button
+                size="sm"
+                variant={commentsOpen ? "secondary" : "ghost"}
+                aria-label="文档评论"
+                data-testid="library-comments-toggle"
+                onClick={() => setCommentsOpen((prev) => !prev)}
+              >
+                <MessageSquareTextIcon className="size-4" />
+                <span>{openCommentCount > 0 ? `评论 ${openCommentCount}` : "评论"}</span>
               </Button>
 
               <div className="inline-flex items-center rounded-lg border border-border bg-muted/40 p-0.5">
@@ -785,6 +939,9 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
                       scheduleAutoSave();
                     }}
                     onHeadingsChange={setHeadings}
+                    onSelectionTextChange={(text) => {
+                      setSelectedQuote(text);
+                    }}
                     onSave={() => void flushSave()}
                   />
                 </div>
@@ -813,6 +970,19 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
                 </div>
               )}
             </div>
+
+            {commentsOpen && (
+              <LibraryCommentsPanel
+                comments={comments}
+                selectedQuote={selectedQuote}
+                onClearQuote={() => setSelectedQuote("")}
+                onAddComment={handleAddComment}
+                onReplyComment={handleReplyComment}
+                onResolveComment={handleResolveComment}
+                onDeleteComment={handleDeleteComment}
+                onSendToBot={handleSendCommentToBot}
+              />
+            )}
           </div>
         </div>
       ) : (

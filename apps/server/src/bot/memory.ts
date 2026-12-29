@@ -246,7 +246,7 @@ export function formatMemoryForPrompt(raw: string): string {
   if (loadedFacts.length === 0) return "";
   const omitted = facts.length - Math.min(facts.length, MEMORY_INDEX_LINE_CAP);
   return omitted > 0
-    ? `${loadedFacts.join("\n")}\n（另有 ${omitted} 条未加载，需要时用 \`memory_read\` 查看全量）`
+    ? `${loadedFacts.join("\n")}\n(${omitted} more entries not loaded; call \`memory_read\` for the full list when needed)`
     : loadedFacts.join("\n");
 }
 

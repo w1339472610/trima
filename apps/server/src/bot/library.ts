@@ -3,6 +3,11 @@ import {
   type BotChannel,
   BotError,
   type BotFormerAssistant,
+  type BotLibraryComment,
+  type BotLibraryCommentActionInput,
+  type BotLibraryCommentReply,
+  type BotLibraryCommentsInput,
+  type BotLibraryCommentsResult,
   type BotLibraryCreateInput,
   type BotLibraryDoc,
   type BotLibraryListInput,
@@ -23,6 +28,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Random from "effect/Random";
 import * as Schema from "effect/Schema";
 
 import { resolveAttachmentPathById } from "../attachmentStore.ts";
@@ -127,6 +133,7 @@ export function makeBotLibrary(deps: BotLibraryDeps) {
   const libraryDir = path.join(docsDir, LIBRARY_SUBDIR);
   const trashDir = path.join(docsDir, TRASH_SUBDIR);
   const metaFile = path.join(botDir, "library-meta.json");
+  const commentsFile = path.join(botDir, "library-comments.json");
 
   const channelDocsDir = (channelId: string) => path.join(docsDir, safeId(channelId));
   const nowIso = () =>
@@ -164,6 +171,46 @@ export function makeBotLibrary(deps: BotLibraryDeps) {
     yield* writeAtomic(metaFile, encodePrettyJson(meta)).pipe(
       Effect.catchCause((cause) => Effect.logError(`Could not save ${metaFile}`, cause)),
     );
+  });
+
+  const loadCommentsMap = Effect.fn("BotLibrary.loadCommentsMap")(function* () {
+    const raw = yield* fs.readFileString(commentsFile).pipe(Effect.orElseSucceed(() => ""));
+    if (!raw.trim()) return {} as Record<string, Array<BotLibraryComment>>;
+    const parsed = yield* decodeUnknownJson(raw).pipe(Effect.orElseSucceed(() => null));
+    if (typeof parsed !== "object" || parsed === null) {
+      return {} as Record<string, Array<BotLibraryComment>>;
+    }
+    const record = parsed as Record<string, unknown>;
+    const docsMap =
+      typeof record.byDoc === "object" && record.byDoc !== null
+        ? (record.byDoc as Record<string, Array<BotLibraryComment>>)
+        : {};
+    return { ...docsMap };
+  });
+
+  const saveCommentsMap = Effect.fn("BotLibrary.saveCommentsMap")(function* (
+    byDoc: Record<string, Array<BotLibraryComment>>,
+  ) {
+    yield* fs
+      .makeDirectory(botDir, { recursive: true })
+      .pipe(Effect.orElseSucceed(() => undefined));
+    yield* writeAtomic(commentsFile, encodePrettyJson({ version: 1, byDoc })).pipe(
+      Effect.catchCause((cause) => Effect.logError(`Could not save ${commentsFile}`, cause)),
+    );
+  });
+
+  const migrateCommentsKey = Effect.fn("BotLibrary.migrateCommentsKey")(function* (
+    oldDocId: string,
+    newDocId: string,
+  ) {
+    if (oldDocId === newDocId) return;
+    const map = yield* loadCommentsMap();
+    const existing = map[oldDocId];
+    if (!existing || existing.length === 0) return;
+    const target = map[newDocId] ?? [];
+    map[newDocId] = [...target, ...existing.map((c) => ({ ...c, docId: newDocId }))];
+    delete map[oldDocId];
+    yield* saveCommentsMap(map);
   });
 
   const speakerNameOf = (state: BotLibraryStateSnapshot, by: string | undefined): string => {
@@ -609,6 +656,7 @@ export function makeBotLibrary(deps: BotLibraryDeps) {
       };
       delete meta.docs[doc.id];
       yield* saveMeta(meta);
+      yield* migrateCommentsKey(doc.id, newDocId);
       if (onDocsMutated) yield* onDocsMutated();
 
       const refreshed = yield* collectAllDocs(false);
@@ -655,6 +703,7 @@ export function makeBotLibrary(deps: BotLibraryDeps) {
         meta.docs[nextDocId] = { ...existingMeta, lastOpenedAt: now };
         delete meta.docs[doc.id];
       }
+      yield* migrateCommentsKey(doc.id, nextDocId);
     }
 
     yield* writeAtomic(targetPath, input.content).pipe(
@@ -778,11 +827,127 @@ export function makeBotLibrary(deps: BotLibraryDeps) {
     return { ok: true, ...(updated ? { doc: updated } : {}) };
   });
 
+  const listComments = Effect.fn("BotLibrary.listComments")(function* (
+    input: BotLibraryCommentsInput,
+  ): Effect.fn.Return<BotLibraryCommentsResult, BotError> {
+    const map = yield* loadCommentsMap();
+    const comments = [...(map[input.docId] ?? [])].toSorted((left, right) =>
+      left.createdAt.localeCompare(right.createdAt),
+    );
+    return { comments };
+  });
+
+  const actComment = Effect.fn("BotLibrary.actComment")(function* (
+    input: BotLibraryCommentActionInput,
+    actor: {
+      readonly authorId: string;
+      readonly authorName: string;
+      readonly authorIsBot: boolean;
+    } = { authorId: "user", authorName: "我", authorIsBot: false },
+  ): Effect.fn.Return<BotLibraryCommentsResult, BotError> {
+    const map = yield* loadCommentsMap();
+    const list = [...(map[input.docId] ?? [])];
+    const now = yield* nowIso();
+    const nowMs = yield* Clock.currentTimeMillis;
+
+    if (input.action === "add") {
+      const text = input.text?.trim() ?? "";
+      if (!text) {
+        return yield* new BotError({ message: "评论内容不能为空。" });
+      }
+      const quote = input.quote?.trim();
+      const rand = yield* Random.nextIntBetween(1000, 9999);
+      const comment: BotLibraryComment = {
+        id: `cmt-${nowMs.toString(36)}-${rand}`,
+        docId: input.docId,
+        ...(quote ? { quote: quote.slice(0, 400) } : {}),
+        authorId: actor.authorId,
+        authorName: actor.authorName,
+        authorIsBot: actor.authorIsBot,
+        text,
+        createdAt: now,
+        replies: [],
+      };
+      list.push(comment);
+    } else if (input.action === "reply") {
+      const text = input.text?.trim() ?? "";
+      if (!text) {
+        return yield* new BotError({ message: "回复内容不能为空。" });
+      }
+      const idx = list.findIndex((c) => c.id === input.commentId);
+      if (idx < 0) {
+        return yield* new BotError({ message: "找不到要回复的评论。" });
+      }
+      const target = list[idx]!;
+      const rand = yield* Random.nextIntBetween(1000, 9999);
+      const reply: BotLibraryCommentReply = {
+        id: `rep-${nowMs.toString(36)}-${rand}`,
+        authorId: actor.authorId,
+        authorName: actor.authorName,
+        authorIsBot: actor.authorIsBot,
+        text,
+        createdAt: now,
+      };
+      list[idx] = { ...target, replies: [...target.replies, reply] };
+    } else if (input.action === "resolve") {
+      const idx = list.findIndex((c) => c.id === input.commentId);
+      if (idx < 0) {
+        return yield* new BotError({ message: "找不到对应评论。" });
+      }
+      const target = list[idx]!;
+      list[idx] = { ...target, resolvedAt: now, resolvedBy: actor.authorName };
+    } else if (input.action === "reopen") {
+      const idx = list.findIndex((c) => c.id === input.commentId);
+      if (idx < 0) {
+        return yield* new BotError({ message: "找不到对应评论。" });
+      }
+      const { resolvedAt: _ra, resolvedBy: _rb, ...rest } = list[idx]!;
+      list[idx] = rest;
+    } else if (input.action === "delete") {
+      const idx = list.findIndex((c) => c.id === input.commentId);
+      if (idx >= 0) {
+        list.splice(idx, 1);
+      }
+    }
+
+    map[input.docId] = list;
+    yield* saveCommentsMap(map);
+    return { comments: list };
+  });
+
+  const resolveDocByRef = Effect.fn("BotLibrary.resolveDocByRef")(function* (
+    docRef: string,
+    preferredChannelId?: string,
+  ) {
+    const needle = docRef.trim().toLowerCase();
+    if (!needle) return undefined;
+    const { docs } = yield* collectAllDocs(false);
+    const exactId = docs.find((d) => d.id.toLowerCase() === needle);
+    if (exactId) return exactId;
+    const matches = (d: BotLibraryDoc) =>
+      d.name.toLowerCase() === needle ||
+      d.title.toLowerCase() === needle ||
+      d.relativePath?.toLowerCase() === needle ||
+      d.path?.toLowerCase() === needle;
+    if (preferredChannelId) {
+      const inChannel = docs.find((d) => d.channelId === preferredChannelId && matches(d));
+      if (inChannel) return inChannel;
+    }
+    const exactName = docs.find(matches);
+    if (exactName) return exactName;
+    return docs.find(
+      (d) => d.name.toLowerCase().includes(needle) || d.title.toLowerCase().includes(needle),
+    );
+  });
+
   return {
     list,
     read,
     create,
     save,
     updateMeta,
+    listComments,
+    actComment,
+    resolveDocByRef,
   };
 }

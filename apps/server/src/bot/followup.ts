@@ -50,11 +50,13 @@ export function formatUpstreamResultsBlock(
   }>,
 ): string {
   if (upstreams.length === 0) return "";
-  const lines = ["前置依赖任务已完成，以下是上游交付结果供你继续推进："];
+  const lines = [
+    "Upstream dependency tasks are complete. Here are their deliverables for you to continue:",
+  ];
   for (const { task, doerName } of upstreams) {
-    const summary = (task.result ?? "").trim() || "（无文字结果）";
+    const summary = (task.result ?? "").trim() || "(no text result)";
     const clipped = summary.length > 1500 ? `${summary.slice(0, 1500)}…` : summary;
-    lines.push(`- 「${task.title}」（id ${task.id}，执行者：${doerName}）：\n${clipped}`);
+    lines.push(`- "${task.title}" (id ${task.id}, assignee: ${doerName}):\n${clipped}`);
   }
   return lines.join("\n");
 }
@@ -167,58 +169,61 @@ export function formatRequesterWakeText(input: {
 }): string {
   const lines: string[] = [
     input.settled.length === 1
-      ? "你派出的任务刚刚结束了："
-      : `你派出的 ${input.settled.length} 个任务刚刚结束了：`,
+      ? "A task you dispatched has just settled:"
+      : `${input.settled.length} tasks you dispatched have just settled:`,
   ];
   for (const item of input.settled) {
     const statusLabel =
-      item.outcome === "done" ? "已完成" : item.outcome === "stopped" ? "已停止" : "未完成";
-    const modeLabel = resolveEffectiveTaskMode(item.task) === "handoff" ? "移交" : "协作";
-    const summary = item.excerpt.trim() || "（没有留下文字结果）";
+      item.outcome === "done" ? "done" : item.outcome === "stopped" ? "stopped" : "failed";
+    const modeLabel = resolveEffectiveTaskMode(item.task) === "handoff" ? "handoff" : "collaborate";
+    const summary = item.excerpt.trim() || "(no text result)";
     lines.push(
-      `- [${modeLabel}·${statusLabel}]「${item.task.title}」（id ${item.task.id}，执行者：${item.doerName}，话题 #${item.task.recordSeq}）：${summary}`,
+      `- [${modeLabel} · ${statusLabel}] "${item.task.title}" (id ${item.task.id}, assignee: ${item.doerName}, topic #${item.task.recordSeq}): ${summary}`,
     );
   }
   if (input.blockedDownstream !== undefined && input.blockedDownstream.length > 0) {
-    lines.push("", "因上游未完成，以下等待前置的下游任务已自动中止（不会死等）：");
+    lines.push(
+      "",
+      "Because an upstream task did not complete, the following dependent downstream tasks were automatically aborted (so they will not wait indefinitely):",
+    );
     for (const item of input.blockedDownstream) {
       lines.push(
-        `- [已中止]「${item.task.title}」（id ${item.task.id}，执行者：${item.doerName}）：${item.reason}`,
+        `- [aborted] "${item.task.title}" (id ${item.task.id}, assignee: ${item.doerName}): ${item.reason}`,
       );
     }
   }
   if (input.activeSiblings.length > 0) {
-    lines.push("", "同频道当前仍在进行的关联任务：");
+    lines.push("", "Related tasks still active in the same channel:");
     for (const sibling of input.activeSiblings) {
       const stateLabel =
         sibling.task.status === "waiting_dependency"
-          ? "等待前置任务"
+          ? "waiting on dependency"
           : sibling.task.status === "queued"
-            ? "排队中"
+            ? "queued"
             : sibling.task.status === "waiting"
-              ? "在等用户回答"
-              : "进行中";
+              ? "waiting on user"
+              : "in progress";
       lines.push(
-        `- [${stateLabel}]「${sibling.task.title}」（id ${sibling.task.id}，执行者：${sibling.doerName}）`,
+        `- [${stateLabel}] "${sibling.task.title}" (id ${sibling.task.id}, assignee: ${sibling.doerName})`,
       );
     }
   }
   lines.push("");
   if (input.nextDepth >= MAX_FOLLOW_UP_DEPTH) {
     lines.push(
-      `注意：本次自动接力已达到最大深度上限（${MAX_FOLLOW_UP_DEPTH} 轮），请不要继续自动派发新任务，直接向用户汇总当前进度与下一步建议。`,
+      `Note: automatic handoff has reached the maximum depth (${MAX_FOLLOW_UP_DEPTH} rounds). Do not automatically dispatch new tasks; summarize current progress and next steps directly for the user.`,
     );
   } else {
     const autoCloseEnabled = input.autoCloseEnabled === true;
     const needsYouCriteria = input.needsYouPrompt?.trim() || DEFAULT_NEEDS_YOU_PROMPT;
     const autoCloseCriteria = input.autoClosePrompt?.trim() || DEFAULT_BRIEFING_AUTO_CLOSE_PROMPT;
     const settleGuidance = autoCloseEnabled
-      ? `- 如果所有协作步骤均已结束，请按以下空间规则分流，再向用户汇总 1 条简明结论：\n  · 「需要你」判定标准（符合时调用 \`chat_archive_task(tasks: [...], needsYou: true, reason: "简短原因")\`；审批、授权与失败报错始终属于此类）：${needsYouCriteria}\n  · 自动收尾标准（仅当不需要人工介入且符合以下标准时，调用 \`chat_archive_task(tasks: [...], archived: true)\` 收尾；否则保留在「已完成」列表待用户确认）：${autoCloseCriteria}`
-      : `- 如果所有协作步骤均已结束，请按以下「需要你」判定标准决定是否提醒用户处理（当前已关闭 Agent 自动收尾，不要调用 \`chat_archive_task(archived: true)\`，未标「需要你」的事项保留在「已完成」列表待用户手动收尾），再向用户汇总 1 条简明结论：\n  · 「需要你」判定标准（符合时调用 \`chat_archive_task(tasks: [...], needsYou: true, reason: "简短原因")\`；审批、授权与失败报错始终属于此类）：${needsYouCriteria}`;
+      ? `- If all collaboration steps are finished, triage according to the space rules below, then send 1 concise summary to the user:\n  · "Needs you" criteria (when matched, call \`chat_archive_task(tasks: [...], needsYou: true, reason: "short reason")\`; approvals, authorization, and failures always match): ${needsYouCriteria}\n  · Auto-close criteria (only when no human intervention is needed and matched below, call \`chat_archive_task(tasks: [...], archived: true)\`; otherwise leave in the Completed list for user confirmation): ${autoCloseCriteria}`
+      : `- If all collaboration steps are finished, decide whether to alert the user per the "Needs you" criteria below (agent auto-close is currently disabled; do not call \`chat_archive_task(archived: true)\`; leave non-"Needs you" matters in the Completed list for the user to archive manually), then send 1 concise summary to the user:\n  · "Needs you" criteria (when matched, call \`chat_archive_task(tasks: [...], needsYou: true, reason: "short reason")\`; approvals, authorization, and failures always match): ${needsYouCriteria}`;
     lines.push(
-      "请根据以上结果决定下一步（各协作步骤进度已在主线流程卡内原地更新，无需机械复述单步原文）：",
-      "- 如果工作流还有下一阶段：若继续由同一助手在当前话题推进（含失败后调整要求继续），必须调用 `chat_tell_task` 复用原任务会话；仅当需要换其他未在该话题建过会话的助手接力时，才调用 `chat_start_task` 继续推进，无需先发过渡寒暄；",
-      "- 如果同频道还有其他关联任务在跑或等待前置、暂未到最终收口时机，请仅回复 `[silent]`；",
+      "Decide the next step based on the results above (each step's progress is already updated in place in the main timeline card; no need to mechanically repeat raw step output):",
+      "- If the workflow has another stage: to have the same assistant continue in the current topic (including retrying with adjusted instructions after failure), you must call `chat_tell_task` to reuse its session; only call `chat_start_task` when handing off to a new assistant not yet in this topic, without filler preamble;",
+      "- If related tasks in the same channel are still running or waiting on dependencies and it is not yet time to wrap up, reply only `[silent]`;",
       settleGuidance,
     );
   }

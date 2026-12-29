@@ -90,8 +90,8 @@ describe("followup helpers", () => {
     expect(normalWake).toContain("更新文档");
     expect(normalWake).toContain("chat_start_task");
     expect(normalWake).toContain("[silent]");
-    expect(normalWake).toContain("当前已关闭 Agent 自动收尾");
-    expect(normalWake).toContain("不要调用 `chat_archive_task(archived: true)`");
+    expect(normalWake).toContain("agent auto-close is currently disabled");
+    expect(normalWake).toContain("do not call `chat_archive_task(archived: true)`");
 
     const customDisabledWake = formatRequesterWakeText({
       settled: [{ task: devTask, doerName: "开发助手", outcome: "done", excerpt: "已完成" }],
@@ -100,7 +100,7 @@ describe("followup helpers", () => {
       autoCloseEnabled: false,
       needsYouPrompt: "只要涉及接口变更就必须标为需要你。",
     });
-    expect(customDisabledWake).toContain("当前已关闭 Agent 自动收尾");
+    expect(customDisabledWake).toContain("agent auto-close is currently disabled");
     expect(customDisabledWake).toContain("只要涉及接口变更就必须标为需要你。");
 
     const enabledWake = formatRequesterWakeText({
@@ -120,8 +120,8 @@ describe("followup helpers", () => {
       activeSiblings: [],
       nextDepth: MAX_FOLLOW_UP_DEPTH,
     });
-    expect(cappedWake).toContain(`最大深度上限（${MAX_FOLLOW_UP_DEPTH} 轮）`);
-    expect(cappedWake).toContain("不要继续自动派发新任务");
+    expect(cappedWake).toContain(`maximum depth (${MAX_FOLLOW_UP_DEPTH} rounds)`);
+    expect(cappedWake).toContain("Do not automatically dispatch new tasks");
   });
 
   it("detects explicit @我 mentions outside code/quotes and skips false positives", () => {

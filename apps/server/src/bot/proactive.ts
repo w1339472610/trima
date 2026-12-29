@@ -190,9 +190,9 @@ export function isQuietNoUpdateAnswer(text: string): boolean {
 
 export function buildRoutinePrompt(routine: BotRoutine): string {
   const quietInstruction = routine.quiet
-    ? `\n\n静默规则（无事不发）：如果检查后没有需要汇报的新情况或异常，请只回复 ${ROUTINE_NO_UPDATE_MARKER}，不要输出任何客套话。只有在确实有值得关注的进展、结论或异常时，才给出精简总结。`
-    : "\n\n请给出精简、结构化的结论，方便用户一眼看完。";
-  return `【例行任务：${routine.name}】\n${routine.prompt.trim()}${quietInstruction}`;
+    ? `\n\nQuiet mode (report only on updates): if there are no noteworthy updates or issues after checking, reply ONLY with ${ROUTINE_NO_UPDATE_MARKER} and no filler. Only provide a concise summary when there is meaningful progress, a finding, or an issue.`
+    : "\n\nProvide a concise, structured summary so the user can scan it at a glance.";
+  return `[Routine Task: ${routine.name}]\n${routine.prompt.trim()}${quietInstruction}`;
 }
 
 export function isRecoverableInterruption(reason: string): boolean {
@@ -713,31 +713,31 @@ export function buildBriefingTriagePrompt(
     canAutoClose: autoCloseEnabled && c.canAutoClose,
     defaultTier: c.defaultTier,
   }));
-  const needsYouRule = `- "needs_you"：符合以下「需要人工处理」标准时使用（涉及权限/命令审批、失败报错或不可逆决策时务必归入此类，审批/不可逆决策设 "approval": true）：\n  ${needsYouCriteria}`;
+  const needsYouRule = `- "needs_you": use when matching the "Needs human action" criteria below (always include permission/command approvals, failures/errors, or irreversible decisions; set "approval": true for approvals or irreversible decisions):\n  ${needsYouCriteria}`;
   const tierRules = autoCloseEnabled
     ? [
         needsYouRule,
-        `- "auto_closed"：仅当 canAutoClose=true 且符合以下自动收尾标准时使用，由 Agent 自动归档收尾：\n  ${autoCloseCriteria}`,
-        '- "low"：外部等待、可恢复的临时中断、免打扰知会、或非阻塞的低优提醒，默认折叠。',
+        `- "auto_closed": use only when canAutoClose=true and matching the auto-close criteria below so the agent archives it automatically:\n  ${autoCloseCriteria}`,
+        '- "low": external waits, recoverable transient interruptions, FYI updates, or non-blocking low-priority notices (collapsed by default).',
       ]
     : [
         needsYouRule,
-        '- "low"：外部等待、可恢复的临时中断、免打扰知会、或非阻塞的低优提醒，默认折叠。',
-        '- 当前已关闭 Agent 自动收尾：不要输出 "auto_closed"，所有条目仅归类为 "needs_you" 或 "low"。',
+        '- "low": external waits, recoverable transient interruptions, FYI updates, or non-blocking low-priority notices (collapsed by default).',
+        '- Agent auto-close is currently disabled: do not output "auto_closed"; classify every item as either "needs_you" or "low".',
       ];
   const outputFormat = autoCloseEnabled
-    ? '[{"id":"...","tier":"needs_you|auto_closed|low","approval":false,"reason":"不超过30字的中文判定依据"}]'
-    : '[{"id":"...","tier":"needs_you|low","approval":false,"reason":"不超过30字的中文判定依据"}]';
+    ? '[{"id":"...","tier":"needs_you|auto_closed|low","approval":false,"reason":"concise Chinese reason (<=30 chars)"}]'
+    : '[{"id":"...","tier":"needs_you|low","approval":false,"reason":"concise Chinese reason (<=30 chars)"}]';
   return [
-    "你是每日简报的分拣助手。请审阅以下待汇总条目，判断每条是否真正需要人接手，输出严格 JSON 数组，不要输出任何额外解释或 Markdown 之外的废话。",
+    "You are the daily briefing triage assistant. Review the pending items below, decide which truly require human attention, and output a strict JSON array with no extra explanation outside the JSON.",
     "",
-    "分类规则：",
+    "Classification rules:",
     ...tierRules,
     "",
-    "每条输出格式：",
+    "Output format per item:",
     outputFormat,
     "",
-    "待分拣条目：",
+    "Pending items:",
     JSON.stringify(payload, null, 2),
   ].join("\n");
 }

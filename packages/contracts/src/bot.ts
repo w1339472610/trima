@@ -1249,3 +1249,57 @@ export const BotLibraryUpdateMetaResult = Schema.Struct({
   doc: Schema.optionalKey(BotLibraryDoc),
 });
 export type BotLibraryUpdateMetaResult = typeof BotLibraryUpdateMetaResult.Type;
+
+export const BotLibraryCommentReply = Schema.Struct({
+  id: Schema.String,
+  authorId: Schema.String,
+  authorName: Schema.String,
+  authorIsBot: Schema.Boolean,
+  text: Schema.String,
+  createdAt: IsoDateTime,
+});
+export type BotLibraryCommentReply = typeof BotLibraryCommentReply.Type;
+
+export const BotLibraryComment = Schema.Struct({
+  id: Schema.String,
+  docId: Schema.String,
+  /** Optional quoted text snippet from the document that this comment anchors to. */
+  quote: Schema.optionalKey(Schema.String),
+  authorId: Schema.String,
+  authorName: Schema.String,
+  authorIsBot: Schema.Boolean,
+  text: Schema.String,
+  createdAt: IsoDateTime,
+  resolvedAt: Schema.optionalKey(IsoDateTime),
+  resolvedBy: Schema.optionalKey(Schema.String),
+  replies: Schema.Array(BotLibraryCommentReply),
+});
+export type BotLibraryComment = typeof BotLibraryComment.Type;
+
+export const BotLibraryCommentsInput = Schema.Struct({
+  docId: TrimmedNonEmptyString,
+});
+export type BotLibraryCommentsInput = typeof BotLibraryCommentsInput.Type;
+
+export const BotLibraryCommentsResult = Schema.Struct({
+  comments: Schema.Array(BotLibraryComment),
+});
+export type BotLibraryCommentsResult = typeof BotLibraryCommentsResult.Type;
+
+export const BotLibraryCommentActionKind = Schema.Literals([
+  "add",
+  "reply",
+  "resolve",
+  "reopen",
+  "delete",
+]);
+export type BotLibraryCommentActionKind = typeof BotLibraryCommentActionKind.Type;
+
+export const BotLibraryCommentActionInput = Schema.Struct({
+  docId: TrimmedNonEmptyString,
+  action: BotLibraryCommentActionKind,
+  commentId: Schema.optionalKey(Schema.String),
+  quote: Schema.optionalKey(Schema.String),
+  text: Schema.optionalKey(Schema.String),
+});
+export type BotLibraryCommentActionInput = typeof BotLibraryCommentActionInput.Type;

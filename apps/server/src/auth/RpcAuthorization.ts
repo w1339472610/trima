@@ -155,6 +155,8 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.botLibraryCreate]: AuthOrchestrationOperateScope,
   [WS_METHODS.botLibrarySave]: AuthOrchestrationOperateScope,
   [WS_METHODS.botLibraryUpdateMeta]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botLibraryComments]: AuthOrchestrationReadScope,
+  [WS_METHODS.botLibraryCommentAction]: AuthOrchestrationOperateScope,
   [WS_METHODS.secretsAnswerRequest]: AuthOrchestrationOperateScope,
   [WS_METHODS.agentFeedbackAnswerRequest]: AuthOrchestrationOperateScope,
   // Delivery logs hold request bodies, so they need the same scope as the URL.

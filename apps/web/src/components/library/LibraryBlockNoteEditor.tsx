@@ -19,6 +19,7 @@ export interface LibraryBlockNoteEditorProps {
   readonly readOnly?: boolean;
   readonly onChange: (markdown: string) => void;
   readonly onHeadingsChange?: (headings: ReadonlyArray<LibraryHeadingItem>) => void;
+  readonly onSelectionTextChange?: (selectedText: string) => void;
   readonly onSave?: () => void;
 }
 
@@ -100,9 +101,13 @@ export function LibraryBlockNoteEditor(props: LibraryBlockNoteEditorProps) {
   const initializedRef = useRef(false);
   const suppressChangeRef = useRef(false);
 
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const emitChange = useEffectEvent((markdown: string) => props.onChange(markdown));
   const emitHeadings = useEffectEvent((headings: ReadonlyArray<LibraryHeadingItem>) =>
     props.onHeadingsChange?.(headings),
+  );
+  const emitSelectionText = useEffectEvent((selectedText: string) =>
+    props.onSelectionTextChange?.(selectedText),
   );
   const emitSave = useEffectEvent(() => props.onSave?.());
 
@@ -118,6 +123,23 @@ export function LibraryBlockNoteEditor(props: LibraryBlockNoteEditorProps) {
       attributeFilter: ["class"],
     });
     return () => observer.disconnect();
+  }, []);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks non-empty text selection inside BlockNote for inline comment quoting
+  useEffect(() => {
+    const handleSelection = () => {
+      const root = rootRef.current;
+      const sel = window.getSelection();
+      if (!root || !sel || sel.isCollapsed || !sel.anchorNode || !root.contains(sel.anchorNode)) {
+        return;
+      }
+      const text = sel.toString().replace(/\s+/g, " ").trim();
+      if (text.length > 0) {
+        emitSelectionText(text.slice(0, 300));
+      }
+    };
+    document.addEventListener("selectionchange", handleSelection);
+    return () => document.removeEventListener("selectionchange", handleSelection);
   }, []);
 
   const editor = useCreateBlockNote({
@@ -146,6 +168,7 @@ export function LibraryBlockNoteEditor(props: LibraryBlockNoteEditorProps) {
 
   return (
     <div
+      ref={rootRef}
       data-blocknote-root=""
       onKeyDownCapture={(event) => {
         if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
