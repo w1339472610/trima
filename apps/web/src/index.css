@@ -1,6 +1,7 @@
 /* Clerk injects its component styles into the clerk layer (clerkAppearance.cssLayerName). */
 @layer theme, base, clerk, components, utilities;
 @import "tailwindcss";
+@source "../node_modules/@blocknote/shadcn";
 @import "./components/messenger/messenger.css";
 @import "./components/mobile/mobile-web.css";
 

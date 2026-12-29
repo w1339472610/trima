@@ -1,0 +1,52 @@
+/* BlockNote Shadcn theme bridge for Trima light & dark design tokens */
+[data-blocknote-root] {
+  min-height: 100%;
+}
+
+[data-blocknote-root] .bn-container {
+  --bn-colors-editor-text: var(--foreground);
+  --bn-colors-editor-background: transparent;
+  --bn-colors-menu-text: var(--foreground);
+  --bn-colors-menu-background: var(--popover, var(--card));
+  --bn-colors-tooltip-text: var(--foreground);
+  --bn-colors-tooltip-background: var(--popover, var(--card));
+  --bn-colors-hovered-text: var(--foreground);
+  --bn-colors-hovered-background: var(--accent);
+  --bn-colors-selected-text: var(--primary-foreground);
+  --bn-colors-selected-background: var(--primary);
+  --bn-colors-disabled-text: var(--muted-foreground);
+  --bn-colors-disabled-background: var(--muted);
+  --bn-colors-shadow: rgb(0 0 0 / 0.14);
+  --bn-colors-border: var(--border);
+  --bn-colors-side-menu: var(--muted-foreground);
+  --bn-font-family: inherit;
+  background: transparent;
+}
+
+.dark [data-blocknote-root] .bn-container {
+  --bn-colors-menu-background: var(--card);
+  --bn-colors-tooltip-background: var(--card);
+  --bn-colors-shadow: rgb(0 0 0 / 0.5);
+}
+
+[data-blocknote-root] .bn-editor {
+  background: transparent !important;
+  padding-inline: 54px;
+  padding-top: 12px;
+  padding-bottom: 120px;
+  min-height: 520px;
+}
+
+@media (max-width: 768px) {
+  [data-blocknote-root] .bn-editor {
+    padding-inline: 20px;
+    padding-bottom: 80px;
+  }
+}
+
+/* Keep BlockNote menus & floating toolbars above AppRouteModal content */
+.bn-shadcn .bn-suggestion-menu,
+.bn-shadcn .bn-toolbar,
+.bn-shadcn .bn-side-menu {
+  z-index: 60;
+}

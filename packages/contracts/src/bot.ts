@@ -760,6 +760,7 @@ export const BotProactiveConfig = Schema.Struct({
   dailyRunLimit: Schema.Number,
   todayRuns: Schema.optionalKey(Schema.Number),
   todayDate: Schema.optionalKey(Schema.String),
+  lastBriefingDate: Schema.optionalKey(Schema.String),
 });
 export type BotProactiveConfig = typeof BotProactiveConfig.Type;
 

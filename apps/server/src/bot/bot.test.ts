@@ -9352,3 +9352,35 @@ it.effect(
     }).pipe(Effect.provide(makeBotTestLayer(events)));
   },
 );
+
+it.effect(
+  "persists lastBriefingDate on triggerBriefingNow and preserves it across saveProactive",
+  () => {
+    const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
+    return Effect.gen(function* () {
+      const bot = yield* Bot;
+      const initial = yield* bot.snapshot;
+      expect(initial.proactive?.lastBriefingDate).toBeUndefined();
+
+      yield* bot.command({ type: "triggerBriefingNow" });
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust("50 millis");
+
+      const afterBriefing = yield* bot.snapshot;
+      const persistedDate = afterBriefing.proactive?.lastBriefingDate;
+      expect(persistedDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+
+      // Saving user proactive settings without lastBriefingDate must preserve the persisted date.
+      const { lastBriefingDate: _omitted, ...configWithoutDate } = afterBriefing.proactive!;
+      const afterSave = yield* bot.command({
+        type: "saveProactive",
+        config: {
+          ...configWithoutDate,
+          briefingTime: "10:30",
+        },
+      });
+      expect(afterSave.proactive?.briefingTime).toBe("10:30");
+      expect(afterSave.proactive?.lastBriefingDate).toBe(persistedDate);
+    }).pipe(Effect.provide(makeBotTestLayer(events)));
+  },
+);

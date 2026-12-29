@@ -7243,7 +7243,6 @@ ${unseenTopicHistory}
   const deferredDigest: Array<string> = [];
   const runningRoutineIds = new Set<string>();
   const runningTidyAssistants = new Set<string>();
-  let lastBriefingDate: string | null = null;
 
   const managerAssistantOf = (state: StoredState): BotAssistant | undefined =>
     state.assistants.find((a) => a.canDispatch) ?? state.assistants[0];
@@ -7610,7 +7609,23 @@ ${unseenTopicHistory}
       autoCloseEnabled,
     };
     const candidates = collectBriefingCandidates(baseInput);
-    lastBriefingDate = localDateKey(DateTime.makeUnsafe(nowMs));
+    const briefingDate = localDateKey(DateTime.makeUnsafe(nowMs));
+    yield* mutate((latest) => {
+      const latestCfg = normalizeProactiveConfig(latest.proactive);
+      if (latestCfg.lastBriefingDate === briefingDate) {
+        return [undefined, latest] as const;
+      }
+      return [
+        undefined,
+        {
+          ...latest,
+          proactive: {
+            ...latestCfg,
+            lastBriefingDate: briefingDate,
+          },
+        },
+      ] as const;
+    });
     if (candidates.length === 0) {
       if (force) {
         yield* notifyProactive("【每日简报】当前一切正常，暂无待拍板或停顿事项。", {
@@ -7936,7 +7951,7 @@ ${unseenTopicHistory}
       }
     }
 
-    if (isBriefingDue(cfg, lastBriefingDate, nowDate)) {
+    if (isBriefingDue(cfg, cfg.lastBriefingDate ?? null, nowDate)) {
       yield* triggerBriefing(false);
     }
 
@@ -9723,6 +9738,9 @@ ${unseenTopicHistory}
                     : {}),
                   ...(latest.proactive?.todayRuns !== undefined
                     ? { todayRuns: latest.proactive.todayRuns }
+                    : {}),
+                  ...(latest.proactive?.lastBriefingDate !== undefined
+                    ? { lastBriefingDate: latest.proactive.lastBriefingDate }
                     : {}),
                 },
               },

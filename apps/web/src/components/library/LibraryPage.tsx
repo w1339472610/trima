@@ -15,6 +15,7 @@ import {
   HashIcon,
   LayoutGridIcon,
   ListIcon,
+  ListTreeIcon,
   Loader2Icon,
   PaperclipIcon,
   PlusIcon,
@@ -35,7 +36,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { AppRouteModal, AppRouteModalClose } from "../AppRouteModal";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
-import { LibraryMilkdownEditor } from "./LibraryMilkdownEditor";
+import { LibraryBlockNoteEditor, type LibraryHeadingItem } from "./LibraryBlockNoteEditor";
 
 type ScopeFilter = "all" | "agent" | "mine";
 type NavSection =
@@ -75,6 +76,28 @@ function isAgentDoc(doc: BotLibraryDoc): boolean {
   if (doc.authorId && doc.authorId !== "user") return true;
   if (doc.sourceKind === "channel_doc" && doc.authorId !== "user") return true;
   return false;
+}
+
+function extractHeadingsFromMarkdown(markdown: string): ReadonlyArray<LibraryHeadingItem> {
+  const headings: Array<LibraryHeadingItem> = [];
+  let inFence = false;
+  const lines = markdown.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i] ?? "";
+    if (/^\s*```/.test(line)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
+    const match = /^(#{1,4})\s+(.+?)\s*#*\s*$/.exec(line);
+    if (!match) continue;
+    const level = match[1]?.length ?? 1;
+    const text = (match[2] ?? "").replace(/[*_`~]/g, "").trim();
+    if (text) {
+      headings.push({ id: `md-line-${i}`, level, text });
+    }
+  }
+  return headings;
 }
 
 export function LibraryPage(props: { readonly initialDocId?: string | undefined }) {
@@ -119,6 +142,9 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
   const [editorMountKey, setEditorMountKey] = useState(0);
   const [loadingDoc, setLoadingDoc] = useState(false);
   const [saveState, setSaveState] = useState<SaveState>("saved");
+  const [tocOpen, setTocOpen] = useState(true);
+  const [headings, setHeadings] = useState<ReadonlyArray<LibraryHeadingItem>>([]);
+  const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null);
 
   // Mutable refs for guaranteed flush-on-switch / flush-on-unmount
   const activeDocRef = useRef<BotLibraryDoc | null>(null);
@@ -136,6 +162,8 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
     setActiveDoc(doc);
     setEditorTitle(title);
     setEditorContent(content);
+    setHeadings(doc ? extractHeadingsFromMarkdown(content) : []);
+    setActiveHeadingId(null);
   };
 
   const refreshList = useEffectEvent(async (envId = environmentId, queryText = debouncedQuery) => {
@@ -561,6 +589,17 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
                 )}
               </span>
 
+              <Button
+                size="icon-sm"
+                variant={tocOpen ? "secondary" : "ghost"}
+                aria-label={tocOpen ? "隐藏标题目录" : "显示标题目录"}
+                title={tocOpen ? "隐藏标题目录" : "显示标题目录"}
+                data-testid="library-toc-toggle"
+                onClick={() => setTocOpen((prev) => !prev)}
+              >
+                <ListTreeIcon className="size-4" />
+              </Button>
+
               <div className="inline-flex items-center rounded-lg border border-border bg-muted/40 p-0.5">
                 <button
                   type="button"
@@ -675,49 +714,105 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
             <span className="shrink-0">更新于 {formatShortTime(activeDoc.updatedAt)}</span>
           </div>
 
-          <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
-            {loadingDoc ? (
-              <div className="flex h-64 items-center justify-center gap-2 text-sm text-muted-foreground">
-                <Loader2Icon className="size-4 animate-spin" />
-                <span>正在加载文档…</span>
-              </div>
-            ) : editorMode === "wysiwyg" ? (
-              <div className="mx-auto max-w-4xl py-4">
-                <LibraryMilkdownEditor
-                  key={`${activeDoc.id}:${editorMountKey}`}
-                  defaultValue={editorContent}
-                  readOnly={!activeDoc.editable}
-                  onChange={(nextMarkdown) => {
-                    contentRef.current = nextMarkdown;
-                    setEditorContent(nextMarkdown);
-                    scheduleAutoSave();
-                  }}
-                  onSave={() => void flushSave()}
-                />
-              </div>
-            ) : (
-              <div className="mx-auto flex h-full max-w-4xl flex-col px-6 py-5">
-                <textarea
-                  value={editorContent}
-                  readOnly={!activeDoc.editable}
-                  onChange={(event) => {
-                    const nextMarkdown = event.target.value;
-                    contentRef.current = nextMarkdown;
-                    setEditorContent(nextMarkdown);
-                    scheduleAutoSave();
-                  }}
-                  onKeyDown={(event) => {
-                    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
-                      event.preventDefault();
-                      void flushSave();
-                    }
-                  }}
-                  spellCheck={false}
-                  className="min-h-130 w-full flex-1 resize-none bg-transparent font-mono text-sm leading-relaxed text-foreground outline-none focus:outline-none"
-                  placeholder="在此编写 Markdown 源码…"
-                />
-              </div>
+          <div className="flex min-h-0 flex-1 overflow-hidden">
+            {tocOpen && (
+              <aside
+                data-testid="library-toc-sidebar"
+                className="flex w-52 shrink-0 flex-col border-r border-border/70 bg-sidebar/40 px-3 py-3 max-md:hidden"
+              >
+                <div className="mb-2 flex items-center justify-between px-1.5 text-2xs font-medium text-muted-foreground">
+                  <span>目录</span>
+                  {headings.length > 0 && <span className="tabular-nums">{headings.length}</span>}
+                </div>
+                {headings.length === 0 ? (
+                  <div className="px-1.5 py-2 text-xs text-muted-foreground/75">
+                    输入标题（# 或 /h1）后将自动生成目录
+                  </div>
+                ) : (
+                  <nav className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto">
+                    {headings.map((item) => {
+                      const indentClass =
+                        item.level <= 1
+                          ? "pl-1.5 font-medium"
+                          : item.level === 2
+                            ? "pl-3.5"
+                            : item.level === 3
+                              ? "pl-5.5 text-muted-foreground"
+                              : "pl-7.5 text-muted-foreground";
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            setActiveHeadingId(item.id);
+                            const el = document.querySelector(
+                              `[data-blocknote-root] [data-id="${CSS.escape(item.id)}"]`,
+                            );
+                            el?.scrollIntoView({ behavior: "smooth", block: "start" });
+                          }}
+                          className={cn(
+                            "w-full truncate rounded-md py-1 pr-2 text-left text-xs transition-colors cursor-pointer",
+                            indentClass,
+                            activeHeadingId === item.id
+                              ? "bg-accent font-medium text-foreground"
+                              : "text-foreground/80 hover:bg-accent/60 hover:text-foreground",
+                          )}
+                        >
+                          {item.text}
+                        </button>
+                      );
+                    })}
+                  </nav>
+                )}
+              </aside>
             )}
+
+            <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
+              {loadingDoc ? (
+                <div className="flex h-64 items-center justify-center gap-2 text-sm text-muted-foreground">
+                  <Loader2Icon className="size-4 animate-spin" />
+                  <span>正在加载文档…</span>
+                </div>
+              ) : editorMode === "wysiwyg" ? (
+                <div className="mx-auto max-w-4xl py-4">
+                  <LibraryBlockNoteEditor
+                    key={`${activeDoc.id}:${editorMountKey}`}
+                    defaultValue={editorContent}
+                    readOnly={!activeDoc.editable}
+                    onChange={(nextMarkdown) => {
+                      contentRef.current = nextMarkdown;
+                      setEditorContent(nextMarkdown);
+                      scheduleAutoSave();
+                    }}
+                    onHeadingsChange={setHeadings}
+                    onSave={() => void flushSave()}
+                  />
+                </div>
+              ) : (
+                <div className="mx-auto flex h-full max-w-4xl flex-col px-6 py-5">
+                  <textarea
+                    value={editorContent}
+                    readOnly={!activeDoc.editable}
+                    onChange={(event) => {
+                      const nextMarkdown = event.target.value;
+                      contentRef.current = nextMarkdown;
+                      setEditorContent(nextMarkdown);
+                      setHeadings(extractHeadingsFromMarkdown(nextMarkdown));
+                      scheduleAutoSave();
+                    }}
+                    onKeyDown={(event) => {
+                      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
+                        event.preventDefault();
+                        void flushSave();
+                      }
+                    }}
+                    spellCheck={false}
+                    className="min-h-130 w-full flex-1 resize-none bg-transparent font-mono text-sm leading-relaxed text-foreground outline-none focus:outline-none"
+                    placeholder="在此编写 Markdown 源码…"
+                  />
+                </div>
+              )}
+            </div>
           </div>
         </div>
       ) : (
@@ -860,6 +955,17 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
                     className="h-8 w-full rounded-lg border border-border bg-muted/40 pr-3 pl-8 text-xs text-foreground placeholder:text-muted-foreground outline-none focus:border-ring focus:bg-background"
                   />
                 </div>
+
+                <Button
+                  size="icon-sm"
+                  variant={tocOpen ? "secondary" : "ghost"}
+                  aria-label={tocOpen ? "隐藏标题目录" : "显示标题目录"}
+                  title={tocOpen ? "隐藏标题目录" : "显示标题目录"}
+                  data-testid="library-toc-toggle"
+                  onClick={() => setTocOpen((prev) => !prev)}
+                >
+                  <ListTreeIcon className="size-4" />
+                </Button>
 
                 <div className="inline-flex items-center rounded-lg border border-border bg-muted/40 p-0.5">
                   <button
