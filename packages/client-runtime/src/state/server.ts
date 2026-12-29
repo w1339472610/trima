@@ -2081,6 +2081,26 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:bot:search-messages",
       tag: WS_METHODS.botSearchMessages,
     }),
+    botLibraryList: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot:library-list",
+      tag: WS_METHODS.botLibraryList,
+    }),
+    botLibraryRead: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot:library-read",
+      tag: WS_METHODS.botLibraryRead,
+    }),
+    botLibraryCreate: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot:library-create",
+      tag: WS_METHODS.botLibraryCreate,
+    }),
+    botLibrarySave: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot:library-save",
+      tag: WS_METHODS.botLibrarySave,
+    }),
+    botLibraryUpdateMeta: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot:library-update-meta",
+      tag: WS_METHODS.botLibraryUpdateMeta,
+    }),
     upsertScheduledTask: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:scheduled-task:upsert",
       tag: WS_METHODS.scheduledTasksUpsert,

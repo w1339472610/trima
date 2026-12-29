@@ -52,6 +52,7 @@ import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
 import { SidebarSettingsMenu } from "./SidebarSettingsMenu";
+import { SidebarLibraryButton } from "../library/SidebarLibraryButton";
 import { SidebarScheduledTasksButton } from "../scheduledTasks/SidebarScheduledTasksButton";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
@@ -577,6 +578,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
       {extraUtility}
       <SidebarThreadUndoNotice />
       <div className="ml-auto flex min-w-0 items-center gap-1">
+        <SidebarLibraryButton />
         <SidebarScheduledTasksButton />
         <SidebarUpdatePill />
       </div>

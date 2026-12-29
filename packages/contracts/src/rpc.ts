@@ -484,6 +484,14 @@ import {
   BotError,
   BotSearchMessagesInput,
   BotSearchMessagesResult,
+  BotLibraryListInput,
+  BotLibraryListResult,
+  BotLibraryReadInput,
+  BotLibraryReadResult,
+  BotLibraryCreateInput,
+  BotLibrarySaveInput,
+  BotLibraryUpdateMetaInput,
+  BotLibraryUpdateMetaResult,
   BotSnapshot,
 } from "./bot.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
@@ -786,6 +794,11 @@ export const WS_METHODS = {
   botCommand: "bot.command",
   botEarlierMessages: "bot.earlierMessages",
   botSearchMessages: "bot.searchMessages",
+  botLibraryList: "bot.libraryList",
+  botLibraryRead: "bot.libraryRead",
+  botLibraryCreate: "bot.libraryCreate",
+  botLibrarySave: "bot.librarySave",
+  botLibraryUpdateMeta: "bot.libraryUpdateMeta",
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -2564,6 +2577,36 @@ const WsBotSearchMessagesRpc = Rpc.make(WS_METHODS.botSearchMessages, {
   error: Schema.Union([BotError, EnvironmentAuthorizationError]),
 });
 
+const WsBotLibraryListRpc = Rpc.make(WS_METHODS.botLibraryList, {
+  payload: BotLibraryListInput,
+  success: BotLibraryListResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotLibraryReadRpc = Rpc.make(WS_METHODS.botLibraryRead, {
+  payload: BotLibraryReadInput,
+  success: BotLibraryReadResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotLibraryCreateRpc = Rpc.make(WS_METHODS.botLibraryCreate, {
+  payload: BotLibraryCreateInput,
+  success: BotLibraryReadResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotLibrarySaveRpc = Rpc.make(WS_METHODS.botLibrarySave, {
+  payload: BotLibrarySaveInput,
+  success: BotLibraryReadResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotLibraryUpdateMetaRpc = Rpc.make(WS_METHODS.botLibraryUpdateMeta, {
+  payload: BotLibraryUpdateMetaInput,
+  success: BotLibraryUpdateMetaResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
   success: ScheduledTaskListResult,
@@ -2760,6 +2803,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotCommandRpc,
   WsBotEarlierMessagesRpc,
   WsBotSearchMessagesRpc,
+  WsBotLibraryListRpc,
+  WsBotLibraryReadRpc,
+  WsBotLibraryCreateRpc,
+  WsBotLibrarySaveRpc,
+  WsBotLibraryUpdateMetaRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,
   WsScheduledTasksDeleteRpc,

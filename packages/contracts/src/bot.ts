@@ -1153,3 +1153,98 @@ export type BotCommand = typeof BotCommand.Type;
 export class BotError extends Schema.TaggedError<BotError>()("BotError", {
   message: Schema.String,
 }) {}
+
+export const BotLibraryDocSourceKind = Schema.Literals([
+  "library",
+  "channel_doc",
+  "attachment",
+  "workspace_file",
+]);
+export type BotLibraryDocSourceKind = typeof BotLibraryDocSourceKind.Type;
+
+export const BotLibraryDoc = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  name: Schema.String,
+  sourceKind: BotLibraryDocSourceKind,
+  /** Absolute path on host when backed by a disk file (omitted for unpromoted chat attachments). */
+  path: Schema.optionalKey(Schema.String),
+  /** Relative path within `bot/docs/<channelId>/` or `bot/docs/_library/`. */
+  relativePath: Schema.optionalKey(Schema.String),
+  attachmentId: Schema.optionalKey(Schema.String),
+  channelId: Schema.optionalKey(Schema.String),
+  channelName: Schema.optionalKey(Schema.String),
+  seq: Schema.optionalKey(Schema.Number),
+  thread: Schema.optionalKey(Schema.Number),
+  /** `"user"` or assistant id. */
+  authorId: Schema.optionalKey(Schema.String),
+  authorName: Schema.optionalKey(Schema.String),
+  excerpt: Schema.optionalKey(Schema.String),
+  sizeBytes: Schema.Number,
+  updatedAt: IsoDateTime,
+  lastOpenedAt: Schema.optionalKey(IsoDateTime),
+  starred: Schema.Boolean,
+  folder: Schema.optionalKey(Schema.String),
+  deletedAt: Schema.optionalKey(IsoDateTime),
+  editable: Schema.Boolean,
+});
+export type BotLibraryDoc = typeof BotLibraryDoc.Type;
+
+export const BotLibraryListInput = Schema.Struct({
+  query: Schema.optionalKey(Schema.String),
+  includeTrashed: Schema.optionalKey(Schema.Boolean),
+});
+export type BotLibraryListInput = typeof BotLibraryListInput.Type;
+
+export const BotLibraryListResult = Schema.Struct({
+  docs: Schema.Array(BotLibraryDoc),
+  folders: Schema.Array(Schema.String),
+});
+export type BotLibraryListResult = typeof BotLibraryListResult.Type;
+
+export const BotLibraryReadInput = Schema.Struct({
+  docId: TrimmedNonEmptyString,
+});
+export type BotLibraryReadInput = typeof BotLibraryReadInput.Type;
+
+export const BotLibraryReadResult = Schema.Struct({
+  doc: BotLibraryDoc,
+  content: Schema.String,
+});
+export type BotLibraryReadResult = typeof BotLibraryReadResult.Type;
+
+export const BotLibraryCreateInput = Schema.Struct({
+  title: TrimmedNonEmptyString,
+  content: Schema.optionalKey(Schema.String),
+  channelId: Schema.optionalKey(Schema.String),
+  folder: Schema.optionalKey(Schema.String),
+});
+export type BotLibraryCreateInput = typeof BotLibraryCreateInput.Type;
+
+export const BotLibrarySaveInput = Schema.Struct({
+  docId: TrimmedNonEmptyString,
+  content: Schema.String,
+  title: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type BotLibrarySaveInput = typeof BotLibrarySaveInput.Type;
+
+export const BotLibraryUpdateMetaAction = Schema.Literals([
+  "trash",
+  "restore",
+  "delete_permanently",
+]);
+export type BotLibraryUpdateMetaAction = typeof BotLibraryUpdateMetaAction.Type;
+
+export const BotLibraryUpdateMetaInput = Schema.Struct({
+  docId: TrimmedNonEmptyString,
+  starred: Schema.optionalKey(Schema.Boolean),
+  folder: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  action: Schema.optionalKey(BotLibraryUpdateMetaAction),
+});
+export type BotLibraryUpdateMetaInput = typeof BotLibraryUpdateMetaInput.Type;
+
+export const BotLibraryUpdateMetaResult = Schema.Struct({
+  ok: Schema.Boolean,
+  doc: Schema.optionalKey(BotLibraryDoc),
+});
+export type BotLibraryUpdateMetaResult = typeof BotLibraryUpdateMetaResult.Type;

@@ -1,0 +1,111 @@
+/* Milkdown Crepe theme bridge for Trima light & dark tokens */
+[data-crepe-root] {
+  --crepe-color-background: transparent;
+  --crepe-color-on-background: var(--foreground);
+  --crepe-color-surface: var(--popover, var(--card));
+  --crepe-color-surface-low: var(--muted);
+  --crepe-color-on-surface: var(--foreground);
+  --crepe-color-on-surface-variant: var(--muted-foreground);
+  --crepe-color-outline: var(--border);
+  --crepe-color-primary: var(--primary);
+  --crepe-color-secondary: var(--secondary);
+  --crepe-color-on-secondary: var(--secondary-foreground);
+  --crepe-color-inverse: var(--foreground);
+  --crepe-color-on-inverse: var(--background);
+  --crepe-color-inline-code: var(--primary);
+  --crepe-color-error: var(--destructive);
+  --crepe-color-hover: var(--accent);
+  --crepe-color-selected: var(--accent);
+  --crepe-color-inline-area: var(--muted);
+  --crepe-shadow-1: 0 1px 3px 0 rgb(0 0 0 / 0.14);
+  --crepe-shadow-2: 0 6px 20px 0 rgb(0 0 0 / 0.22);
+  --crepe-base-font-size: 14.5px;
+  --crepe-font-default: inherit;
+  --crepe-font-title: inherit;
+  --crepe-font-code: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  min-height: 100%;
+}
+
+[data-crepe-root] .milkdown {
+  background: transparent;
+  color: var(--foreground);
+  min-height: 100%;
+}
+
+[data-crepe-root] .milkdown .ProseMirror {
+  padding: 12px 56px 96px 56px;
+  min-height: 480px;
+  outline: none;
+  font-size: 14.5px;
+  line-height: 1.72;
+}
+
+@media (max-width: 768px) {
+  [data-crepe-root] .milkdown .ProseMirror {
+    padding: 12px 20px 80px 20px;
+  }
+}
+
+[data-crepe-root] .milkdown .ProseMirror h1 {
+  font-size: 1.75rem;
+  font-weight: 700;
+  line-height: 1.3;
+  margin-top: 1.25rem;
+  margin-bottom: 0.75rem;
+  letter-spacing: -0.02em;
+}
+
+[data-crepe-root] .milkdown .ProseMirror h2 {
+  font-size: 1.35rem;
+  font-weight: 650;
+  line-height: 1.35;
+  margin-top: 1.25rem;
+  margin-bottom: 0.6rem;
+  letter-spacing: -0.015em;
+}
+
+[data-crepe-root] .milkdown .ProseMirror h3 {
+  font-size: 1.125rem;
+  font-weight: 600;
+  line-height: 1.4;
+  margin-top: 1rem;
+  margin-bottom: 0.5rem;
+}
+
+[data-crepe-root] .milkdown .ProseMirror p {
+  margin-top: 0.45rem;
+  margin-bottom: 0.45rem;
+}
+
+[data-crepe-root] .milkdown .ProseMirror blockquote {
+  border-left: 3px solid var(--border);
+  padding-left: 1rem;
+  color: var(--muted-foreground);
+  margin: 0.75rem 0;
+}
+
+[data-crepe-root] .milkdown .ProseMirror code {
+  font-family: var(--crepe-font-code);
+  font-size: 0.875em;
+  background: var(--muted);
+  border-radius: 4px;
+  padding: 0.12em 0.35em;
+}
+
+[data-crepe-root] .milkdown .ProseMirror pre code {
+  background: transparent;
+  padding: 0;
+}
+
+[data-crepe-root] .milkdown .milkdown-slash-menu,
+[data-crepe-root] .milkdown .milkdown-toolbar,
+[data-crepe-root] .milkdown .milkdown-link-tooltip {
+  z-index: 60;
+  border: 1px solid var(--border);
+  background: var(--popover, var(--card));
+  color: var(--foreground);
+}
+
+[data-crepe-root][data-readonly="true"] .milkdown .milkdown-block-handle {
+  display: none !important;
+}

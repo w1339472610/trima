@@ -830,6 +830,15 @@
       "name": "iobuffer",
       "license": "MIT",
       "sourceUrl": "https://github.com/image-js/iobuffer"
+    },
+    {
+      "name": "format",
+      "license": "MIT",
+      "sourceUrl": "https://github.com/samsonjs/format",
+      "generatedNotice": {
+        "licenseId": "MIT",
+        "copyrights": ["Copyright (c) Sami Samhuri"]
+      }
     }
   ]
 }

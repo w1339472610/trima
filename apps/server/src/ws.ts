@@ -2513,6 +2513,11 @@ export const layerWsRpc = (
         [WS_METHODS.botCommand]: (input) => bot.command(input),
         [WS_METHODS.botEarlierMessages]: (input) => bot.earlierMessages(input),
         [WS_METHODS.botSearchMessages]: (input) => bot.searchMessages(input),
+        [WS_METHODS.botLibraryList]: (input) => bot.libraryList(input),
+        [WS_METHODS.botLibraryRead]: (input) => bot.libraryRead(input),
+        [WS_METHODS.botLibraryCreate]: (input) => bot.libraryCreate(input),
+        [WS_METHODS.botLibrarySave]: (input) => bot.librarySave(input),
+        [WS_METHODS.botLibraryUpdateMeta]: (input) => bot.libraryUpdateMeta(input),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
         [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),

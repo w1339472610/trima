@@ -11,6 +11,14 @@ import {
   type BotEarlierMessagesInput,
   type BotEarlierMessagesResult,
   BotError,
+  type BotLibraryCreateInput,
+  type BotLibraryListInput,
+  type BotLibraryListResult,
+  type BotLibraryReadInput,
+  type BotLibraryReadResult,
+  type BotLibrarySaveInput,
+  type BotLibraryUpdateMetaInput,
+  type BotLibraryUpdateMetaResult,
   type BotParticipantId,
   type BotRemoteAssistant,
   type BotSearchMessagesInput,
@@ -113,6 +121,7 @@ import {
   snapshotProcess,
   snapshotTrail,
 } from "./liveProgress.ts";
+import { makeBotLibrary } from "./library.ts";
 import {
   attachmentClaimMap,
   attachmentNames,
@@ -1262,6 +1271,21 @@ export class Bot extends Context.Service<
     readonly searchMessages: (
       input: BotSearchMessagesInput,
     ) => Effect.Effect<BotSearchMessagesResult, BotError>;
+    readonly libraryList: (
+      input: BotLibraryListInput,
+    ) => Effect.Effect<BotLibraryListResult, BotError>;
+    readonly libraryRead: (
+      input: BotLibraryReadInput,
+    ) => Effect.Effect<BotLibraryReadResult, BotError>;
+    readonly libraryCreate: (
+      input: BotLibraryCreateInput,
+    ) => Effect.Effect<BotLibraryReadResult, BotError>;
+    readonly librarySave: (
+      input: BotLibrarySaveInput,
+    ) => Effect.Effect<BotLibraryReadResult, BotError>;
+    readonly libraryUpdateMeta: (
+      input: BotLibraryUpdateMetaInput,
+    ) => Effect.Effect<BotLibraryUpdateMetaResult, BotError>;
     /** What an assistant has in a thread the bot layer runs; `threadId` is the calling thread. */
     readonly reply: (threadId: string, text: string) => Effect.Effect<string, BotError>;
     readonly reportTask: (
@@ -11244,6 +11268,29 @@ ${unseenTopicHistory}
     yield* scheduledTaskService.registerResultDeliverer(deliverScheduledTaskResult);
   }
 
+  const library = makeBotLibrary({
+    baseDir: config.baseDir,
+    attachmentsDir: config.attachmentsDir,
+    fs,
+    path,
+    platform,
+    getState: () =>
+      Ref.get(stateRef).pipe(
+        Effect.map((state) => ({
+          channels: state.channels,
+          assistants: state.assistants,
+          ...(state.formerAssistants ? { formerAssistants: state.formerAssistants } : {}),
+          messages: state.messages,
+        })),
+      ),
+    onDocsMutated: Effect.fn("Bot.onDocsMutated")(function* () {
+      const state = yield* Ref.get(stateRef);
+      yield* refreshDocsCache(state.channels);
+      const seq = yield* Ref.updateAndGet(seqRef, (n) => n + 1);
+      yield* publishSnapshot(state, seq);
+    }),
+  });
+
   return {
     snapshot: current,
     get streamChanges() {
@@ -11263,6 +11310,11 @@ ${unseenTopicHistory}
     command,
     earlierMessages,
     searchMessages,
+    libraryList: library.list,
+    libraryRead: library.read,
+    libraryCreate: library.create,
+    librarySave: library.save,
+    libraryUpdateMeta: library.updateMeta,
     reply,
     reportTask,
     postCard,
