@@ -3,6 +3,7 @@ import type {
   BotBinding,
   BotChannel,
   BotChannelDoc,
+  BotFormerAssistant,
   BotInboxItem,
   BotMessage,
   BotProactiveConfig,
@@ -26,6 +27,7 @@ const encodeCompactJson = (value: unknown): string => JSON.stringify(value);
 
 export interface BotMetaState {
   readonly assistants: ReadonlyArray<BotAssistant>;
+  readonly formerAssistants?: ReadonlyArray<BotFormerAssistant>;
   readonly channels: ReadonlyArray<BotChannel>;
   readonly bindings: Readonly<Record<string, BotBinding>>;
   readonly tasks: ReadonlyArray<BotTask>;
@@ -129,6 +131,7 @@ export function makeBotStore(deps: BotStoreDeps) {
   const legacyFile = path.join(botDir, "state.json");
   const channelsFile = path.join(botDir, "channels.json");
   const assistantsFile = path.join(botDir, "assistants.json");
+  const formerAssistantsFile = path.join(botDir, "former-assistants.json");
   const tasksFile = path.join(botDir, "tasks.json");
   const bindingsFile = path.join(botDir, "bindings.json");
   const inboxFile = path.join(botDir, "inbox.json");
@@ -217,6 +220,9 @@ export function makeBotStore(deps: BotStoreDeps) {
       .makeDirectory(botDir, { recursive: true })
       .pipe(Effect.orElseSucceed(() => undefined));
     yield* writeAtomic(assistantsFile, encodePrettyJson(meta.assistants));
+    if (meta.formerAssistants !== undefined) {
+      yield* writeAtomic(formerAssistantsFile, encodePrettyJson(meta.formerAssistants));
+    }
     yield* writeAtomic(channelsFile, encodePrettyJson(meta.channels));
     yield* writeAtomic(tasksFile, encodePrettyJson(meta.tasks));
     yield* writeAtomic(bindingsFile, encodePrettyJson(meta.bindings));
@@ -316,6 +322,10 @@ export function makeBotStore(deps: BotStoreDeps) {
     }
 
     const assistants = yield* readJson<ReadonlyArray<BotAssistant>>(assistantsFile, []);
+    const formerAssistants = yield* readJson<ReadonlyArray<BotFormerAssistant>>(
+      formerAssistantsFile,
+      [],
+    );
     const channels = yield* readJson<ReadonlyArray<BotChannel>>(channelsFile, []);
     const tasks = yield* readJson<ReadonlyArray<BotTask>>(tasksFile, []);
     const bindings = yield* readJson<Readonly<Record<string, BotBinding>>>(bindingsFile, {});
@@ -350,6 +360,7 @@ export function makeBotStore(deps: BotStoreDeps) {
 
     return {
       assistants: effectiveAssistants,
+      ...(formerAssistants.length > 0 ? { formerAssistants } : {}),
       channels: effectiveChannels,
       bindings,
       tasks,

@@ -48,8 +48,10 @@ import { MessengerComposer } from "./MessengerComposer";
 import { useAutoScroll, useVisibleMessages } from "./messengerHooks";
 import {
   ME,
+  anyAssistantOf,
   assistantOf,
   dayLabel,
+  isDepartedAssistant,
   isGrouped,
   roomMessages,
   spaceTasks,
@@ -330,6 +332,8 @@ export function MessengerConversation(props: {
     </div>
   ));
   const assistant = assistantOf(space, room.assistantId);
+  const displayAssistant = anyAssistantOf(space, room.assistantId);
+  const departedDm = room.kind === "dm" && isDepartedAssistant(space, room.assistantId);
   const live = main.find(
     (message) =>
       message.state === "working" &&
@@ -640,7 +644,7 @@ export function MessengerConversation(props: {
       </span>
     );
   } else if (room.kind === "dm") {
-    sub = assistant?.tagline ?? "";
+    sub = departedDm ? "该助手已离职" : (assistant?.tagline ?? "");
   } else {
     sub = `${room.members.length - 1} 个助手`;
   }
@@ -677,10 +681,15 @@ export function MessengerConversation(props: {
                 {room.kind === "channel" ? (
                   <RoomFace size={28} room={room} assistants={space.assistants} />
                 ) : (
-                  <AssistantFace assistant={assistant} size={28} working={live !== undefined} />
+                  <AssistantFace
+                    assistant={displayAssistant}
+                    size={28}
+                    working={live !== undefined}
+                  />
                 )}
               </span>
               <span className="truncate text-sm font-semibold tracking-tight">{room.title}</span>
+              {departedDm ? <span className="mx-departed-tag">已离职</span> : null}
               {note !== null ? <span className="mx-tag">演示</span> : null}
             </button>
 
@@ -729,16 +738,20 @@ export function MessengerConversation(props: {
             type="button"
             className="mx-head-agent-btn"
             data-on={props.settingsOpen || undefined}
-            data-tip={sub || "点击展开 / 收起助手或频道设置"}
+            data-tip={
+              departedDm ? "该助手已离职，仅保留历史对话" : sub || "点击展开 / 收起助手或频道设置"
+            }
             data-tip-pos="below"
-            onClick={props.onToggleSettings}
+            disabled={departedDm}
+            onClick={departedDm ? undefined : props.onToggleSettings}
           >
             {room.kind === "channel" ? (
               <RoomFace size={28} room={room} assistants={space.assistants} />
             ) : (
-              <AssistantFace assistant={assistant} size={28} working={live !== undefined} />
+              <AssistantFace assistant={displayAssistant} size={28} working={live !== undefined} />
             )}
             <span className="mx-head-name">{room.title}</span>
+            {departedDm && <span className="mx-departed-tag">已离职</span>}
             {note !== null && <span className="mx-tag">演示</span>}
           </button>
 
@@ -959,6 +972,10 @@ export function MessengerConversation(props: {
           onForward={() => setForwardOpen(true)}
           onNewTopic={() => void handleOpenNewTopic()}
         />
+      ) : departedDm ? (
+        <div className="mx-departed-composer" role="status">
+          该助手已离职，仅可查看历史对话
+        </div>
       ) : (
         <MessengerComposer
           space={space}

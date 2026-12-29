@@ -105,6 +105,22 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
     };
   });
   const assistants = [...localAssistants, ...remoteAssistants];
+  const formerAssistants: MxAssistant[] = (snapshot.formerAssistants ?? []).map((former) => {
+    const look = botLook(former.id, former.avatarInk, former.avatarShape);
+    return {
+      id: former.id,
+      name: former.name,
+      tagline: former.tagline ?? "",
+      canDispatch: false,
+      ink: look.ink,
+      shape: look.shape,
+      ...(former.avatarShape !== undefined ? { avatarShape: former.avatarShape } : {}),
+      ...(former.avatarEyes !== undefined ? { avatarEyes: former.avatarEyes } : {}),
+      ...(former.avatarEmoji !== undefined ? { avatarEmoji: former.avatarEmoji } : {}),
+      ...(former.avatarImage !== undefined ? { avatarImage: former.avatarImage } : {}),
+      departed: true,
+    };
+  });
 
   const tasksById = new Map<string, MxTask>();
   for (const task of snapshot.tasks) {
@@ -393,6 +409,7 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
 
   return {
     assistants,
+    ...(formerAssistants.length > 0 ? { formerAssistants } : {}),
     rooms,
     messages,
     ...(snapshot.olderMessageCounts !== undefined

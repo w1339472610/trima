@@ -197,6 +197,20 @@ export const BotAssistant = Schema.Struct({
 });
 export type BotAssistant = typeof BotAssistant.Type;
 
+/** Preserved identity of an offboarded assistant so historical messages keep its name and avatar. */
+export const BotFormerAssistant = Schema.Struct({
+  id: BotAssistantId,
+  name: TrimmedNonEmptyString,
+  tagline: Schema.optionalKey(Schema.String),
+  avatarInk: Schema.optionalKey(Schema.String),
+  avatarShape: Schema.optionalKey(BotAvatarShape),
+  avatarEyes: Schema.optionalKey(BotAvatarEyes),
+  avatarEmoji: Schema.optionalKey(Schema.String),
+  avatarImage: Schema.optionalKey(Schema.String),
+  departedAt: IsoDateTime,
+});
+export type BotFormerAssistant = typeof BotFormerAssistant.Type;
+
 export const BotRemotePeerState = Schema.Literals([
   "reachable",
   "unreachable",
@@ -822,6 +836,8 @@ export type BotMemoryHistoryEntry = typeof BotMemoryHistoryEntry.Type;
 export const BotSnapshot = Schema.Struct({
   seq: Schema.Number,
   assistants: Schema.Array(BotAssistant),
+  /** Offboarded assistants retained so historical messages preserve their name, avatar, and departed status. */
+  formerAssistants: Schema.optionalKey(Schema.Array(BotFormerAssistant)),
   channels: Schema.Array(BotChannel),
   messages: Schema.Array(BotMessage),
   /** Number of older main-flow messages omitted from this snapshot, keyed by channel id. */

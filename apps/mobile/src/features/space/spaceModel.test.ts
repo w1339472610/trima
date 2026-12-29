@@ -383,4 +383,54 @@ describe("spaceModel", () => {
     expect(spaceMentionQueryAtEnd("me@example.com")).toBeNull();
     expect(spaceMentionQueryAtEnd("@话题[排查白屏] ")).toBeNull();
   });
+
+  it("marks departed assistants on DM rooms and historical messages while preserving display names", () => {
+    const base = makeSnapshot();
+    const snapshot: BotSnapshot = {
+      ...base,
+      formerAssistants: [
+        {
+          id: "architect",
+          name: "技术方案与调研",
+          avatarInk: "#fb7185",
+          avatarShape: "pillow",
+          departedAt: "2026-12-10T09:00:00.000Z",
+        },
+      ],
+      channels: [
+        ...base.channels,
+        {
+          id: "dm-architect",
+          name: "技术方案与调研",
+          kind: "dm",
+          assistantId: "architect",
+          createdAt: "2026-12-10T07:00:00.000Z",
+        },
+      ],
+      messages: [
+        ...base.messages,
+        {
+          seq: 10,
+          channelId: "lobby",
+          by: "architect",
+          text: "历史架构拆解",
+          mentions: [],
+          createdAt: "2026-12-10T08:30:00.000Z",
+        },
+      ],
+    };
+
+    const shelves = deriveSpaceRooms(snapshot);
+    const rooms = [...shelves.active, ...shelves.all];
+    const departedDm = rooms.find((room) => room.id === "dm-architect");
+    expect(departedDm?.title).toBe("技术方案与调研");
+    expect(departedDm?.assistantDeparted).toBe(true);
+    expect(rooms.find((room) => room.id === "dm-lead")?.assistantDeparted).toBe(false);
+
+    const lobbyMessages = deriveSpaceMessages(snapshot, "lobby");
+    const historical = lobbyMessages.find((message) => message.seq === 10);
+    expect(historical?.senderName).toBe("技术方案与调研");
+    expect(historical?.senderDeparted).toBe(true);
+    expect(historical?.senderColor).toBe("#fb7185");
+  });
 });

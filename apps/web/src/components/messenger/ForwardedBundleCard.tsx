@@ -16,6 +16,7 @@ import ChatMarkdown from "~/components/ChatMarkdown";
 import { AssistantFace, IdentityFace } from "./Faces";
 import {
   ME,
+  anyAssistantOf,
   assistantOf,
   dayLabel,
   fullDateTime,
@@ -41,7 +42,7 @@ function bundleSpeakerName(space: MxSpace, by: string, userName: string): string
 function bundleSpeakerColor(space: MxSpace, by: string): string | undefined {
   const id = normalizeParticipantId(by);
   if (id === ME) return "var(--mx-ok)";
-  return assistantOf(space, id)?.ink;
+  return anyAssistantOf(space, id)?.ink;
 }
 
 function bundleParticipantIds(bundle: BotForwardedBundle): ReadonlyArray<string> {

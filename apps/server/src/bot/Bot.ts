@@ -18,6 +18,7 @@ import {
   type BotTopicSearchHit,
   type BotAssistantId,
   type BotFileRef,
+  type BotFormerAssistant,
   type BotForwardedBundle,
   type BotForwardedBundleItem,
   type BotHtmlRenderRef,
@@ -139,6 +140,7 @@ import {
   firstParagraph,
   formatChannelNoticeUpdate,
   formatDispatchTargetsUpdate,
+  formatForwardedBundle,
   formatMemoryDeltaUpdate,
   formatOpenMattersBlock,
   inferLastSeenSeq,
@@ -1532,12 +1534,18 @@ const make = Effect.gen(function* () {
     }
   });
 
-  const speakerLabel = (assistants: ReadonlyArray<BotAssistant>, by: string) =>
+  const speakerLabel = (
+    assistants: ReadonlyArray<BotAssistant>,
+    by: string,
+    formerAssistants?: ReadonlyArray<BotFormerAssistant>,
+  ) =>
     by === "user"
       ? "用户"
       : by === "host"
         ? "系统"
-        : (assistants.find((assistant) => assistant.id === by)?.name ?? by);
+        : (assistants.find((assistant) => assistant.id === by)?.name ??
+          formerAssistants?.find((assistant) => assistant.id === by)?.name ??
+          by);
 
   const seed = (at: string): StoredState => ({
     assistants: structuredClone(SEED_ASSISTANTS),
@@ -1637,12 +1645,36 @@ const make = Effect.gen(function* () {
     }
     const recent = recentMessagesPerChannel(state.messages, MAX_SNAPSHOT_MESSAGES_PER_CHANNEL);
     const hasOlderMessages = Object.keys(recent.olderMessageCounts).length > 0;
+    const activeAssistantIds = new Set(state.assistants.map((assistant) => assistant.id));
+    const formerById = new Map<string, BotFormerAssistant>();
+    for (const former of state.formerAssistants ?? []) {
+      if (!activeAssistantIds.has(former.id)) {
+        formerById.set(former.id, former);
+      }
+    }
+    for (const channel of state.channels) {
+      if (
+        channel.kind === "dm" &&
+        channel.assistantId !== undefined &&
+        !isRemoteAssistantId(channel.assistantId) &&
+        !activeAssistantIds.has(channel.assistantId) &&
+        !formerById.has(channel.assistantId)
+      ) {
+        formerById.set(channel.assistantId, {
+          id: channel.assistantId,
+          name: channel.name,
+          departedAt: channel.createdAt,
+        });
+      }
+    }
+    const formerAssistants = [...formerById.values()];
     return {
       seq,
       assistants: state.assistants.map((assistant) => ({
         ...assistant,
         workspaceRoot: rootOf(assistant),
       })),
+      ...(formerAssistants.length > 0 ? { formerAssistants } : {}),
       channels: [...state.channels],
       messages: recent.messages.map((message) => {
         if (message.card?.state !== "working") return message;
@@ -4860,7 +4892,7 @@ const make = Effect.gen(function* () {
       attachments: turnAttachments([request], quoted),
       prompt: `${senderPrefix}
 
-${messageWords(request)}
+${messageWords(request, "\n", (id) => speakerLabel(state.assistants, id))}
 
 ${
   references === ""
@@ -5193,7 +5225,13 @@ ${unseenTopicHistory}
           title: task.title,
           brief: task.brief,
           additions: [],
-          ...(originMessage !== undefined ? { originText: originMessage.text } : {}),
+          ...(originMessage !== undefined
+            ? {
+                originText: messageWords(originMessage, "\n", (id) =>
+                  speakerLabel(state.assistants, id),
+                ),
+              }
+            : {}),
           ...(task.workspaceRoot === undefined ? {} : { workspaceRoot: task.workspaceRoot }),
           channelId: task.channelId,
           channelName,
@@ -7093,10 +7131,16 @@ ${unseenTopicHistory}
       const replyTo = message.replyTo !== undefined ? `（回复 #${message.replyTo}）` : "";
       const attached = attachmentNames(message);
       const attachmentMark = attached === "" ? "" : `（附件：${attached}）`;
-      return `#${message.seq} 【${who}】${replyTo}${mark}${attachmentMark} ${brief(
-        plainText(message.text).replace(/\s+/g, " "),
-        600,
-      )}`;
+      const body = brief(plainText(message.text).replace(/\s+/g, " "), 600);
+      const bundleBlock =
+        message.forwardedBundle === undefined
+          ? ""
+          : `\n${formatForwardedBundle(
+              message.forwardedBundle,
+              (id) => speakerLabel(state.assistants, id),
+              16_000,
+            )}`;
+      return `#${message.seq} 【${who}】${replyTo}${mark}${attachmentMark}${body ? ` ${body}` : ""}${bundleBlock}`;
     };
 
     const topicQuery = topic?.trim();
@@ -7962,7 +8006,7 @@ ${unseenTopicHistory}
           })
           .pipe(Effect.option);
         const latestRun = Option.isSome(records)
-          ? (records.value.runs.find((candidate) => candidate.id === activeTurn.runId) ?? null)
+          ? (records.value?.runs?.find((candidate) => candidate.id === activeTurn.runId) ?? null)
           : null;
         // If interrupting failed or the underlying run is already settled, wake/finish the turn immediately.
         if (Option.isNone(interruptResult) || (latestRun !== null && !isActiveRun(latestRun))) {
@@ -8069,6 +8113,15 @@ ${unseenTopicHistory}
         const state = yield* Ref.get(stateRef);
         const channel = state.channels.find((candidate) => candidate.id === input.channelId);
         if (channel === undefined) return yield* fail("这个频道不在了。");
+        if (
+          input.thread === undefined &&
+          channel.kind === "dm" &&
+          channel.assistantId !== undefined &&
+          !isRemoteAssistantId(channel.assistantId) &&
+          !state.assistants.some((candidate) => candidate.id === channel.assistantId)
+        ) {
+          return yield* fail("这个助手已离职，无法继续发送消息。");
+        }
         const text = input.text.trim();
         const attachments = input.attachments ?? [];
         if (text === "" && attachments.length === 0) return yield* fail("消息是空的。");
@@ -8453,6 +8506,13 @@ ${unseenTopicHistory}
               assistants: exists
                 ? state.assistants.map((assistant) => (assistant.id === id ? next : assistant))
                 : [...state.assistants, next],
+              ...(state.formerAssistants !== undefined
+                ? {
+                    formerAssistants: state.formerAssistants.filter(
+                      (candidate) => candidate.id !== id,
+                    ),
+                  }
+                : {}),
             },
           ] as const;
         });
@@ -8498,18 +8558,38 @@ ${unseenTopicHistory}
         const assistant = state.assistants.find((candidate) => candidate.id === input.id);
         if (assistant === undefined || assistant.builtin === true)
           return yield* fail("内置的助手不能删。");
-        yield* mutate(
-          (latest) =>
-            [
-              undefined,
-              {
-                ...latest,
-                bindings: Object.fromEntries(
-                  Object.entries(latest.bindings).filter(
-                    ([, binding]) => binding.assistantId !== input.id,
-                  ),
+        const departedAt = yield* now();
+        const formerEntry: BotFormerAssistant = {
+          id: assistant.id,
+          name: assistant.name,
+          ...(assistant.tagline !== "" ? { tagline: assistant.tagline } : {}),
+          ...(assistant.avatarInk !== undefined ? { avatarInk: assistant.avatarInk } : {}),
+          ...(assistant.avatarShape !== undefined ? { avatarShape: assistant.avatarShape } : {}),
+          ...(assistant.avatarEyes !== undefined ? { avatarEyes: assistant.avatarEyes } : {}),
+          ...(assistant.avatarEmoji !== undefined ? { avatarEmoji: assistant.avatarEmoji } : {}),
+          ...(assistant.avatarImage !== undefined ? { avatarImage: assistant.avatarImage } : {}),
+          departedAt,
+        };
+        yield* mutate((latest) => {
+          const dmChannelId = `dm-${input.id}`;
+          const dmHasMessages = latest.messages.some(
+            (message) => message.channelId === dmChannelId,
+          );
+          return [
+            undefined,
+            {
+              ...latest,
+              bindings: Object.fromEntries(
+                Object.entries(latest.bindings).filter(
+                  ([, binding]) => binding.assistantId !== input.id,
                 ),
-                channels: latest.channels.map((channel) => {
+              ),
+              channels: latest.channels
+                .filter(
+                  (channel) =>
+                    !(channel.kind === "dm" && channel.assistantId === input.id && !dmHasMessages),
+                )
+                .map((channel) => {
                   const nextMemberIds =
                     channel.memberIds === undefined
                       ? undefined
@@ -8525,10 +8605,14 @@ ${unseenTopicHistory}
                       : {}),
                   };
                 }),
-                assistants: latest.assistants.filter((candidate) => candidate.id !== input.id),
-              },
-            ] as const,
-        );
+              assistants: latest.assistants.filter((candidate) => candidate.id !== input.id),
+              formerAssistants: [
+                ...(latest.formerAssistants ?? []).filter((candidate) => candidate.id !== input.id),
+                formerEntry,
+              ],
+            },
+          ] as const;
+        });
         if (feishuBridge !== undefined) {
           yield* feishuBridge.disconnect(input.id);
         }
@@ -10387,14 +10471,27 @@ ${unseenTopicHistory}
     const state = yield* Ref.get(stateRef);
     const max = Math.min(Math.max(1, limit ?? 20), 50);
     const hits = state.messages
-      .filter((message) => message.text.toLowerCase().includes(needle))
+      .filter(
+        (message) =>
+          message.text.toLowerCase().includes(needle) ||
+          message.forwardedBundle?.title.toLowerCase().includes(needle) === true ||
+          message.forwardedBundle?.items.some((item) =>
+            item.text.toLowerCase().includes(needle),
+          ) === true,
+      )
       .slice(-max);
     if (hits.length === 0) return `整个空间里没有找到包含「${query}」的消息。`;
     return hits
       .map((message) => {
         const who = speakerLabel(state.assistants, message.by);
         const loc = `${message.channelId}#${message.seq}${message.thread !== undefined ? ` (话题 #${message.thread})` : ""}`;
-        return `- ${loc} 【${who}】${brief(plainText(message.text).replace(/\s+/g, " "), 180)}`;
+        const raw =
+          message.text.trim() !== ""
+            ? plainText(message.text)
+            : message.forwardedBundle !== undefined
+              ? `[聊天记录：${message.forwardedBundle.title}] ${message.forwardedBundle.items.map((item) => item.text).join(" ")}`
+              : "";
+        return `- ${loc} 【${who}】${brief(raw.replace(/\s+/g, " "), 180)}`;
       })
       .join("\n");
   });

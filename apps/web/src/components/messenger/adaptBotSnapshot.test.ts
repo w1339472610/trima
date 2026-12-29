@@ -2,7 +2,14 @@ import type { BotSnapshot } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { adaptBotSnapshot } from "./adaptBotSnapshot";
-import { ME, roomMessages, roomPreview, spaceTasks } from "./messengerModel";
+import {
+  ME,
+  isDepartedAssistant,
+  roomMessages,
+  roomPreview,
+  spaceTasks,
+  speakerName,
+} from "./messengerModel";
 
 describe("adaptBotSnapshot", () => {
   it("maps channels, DMs, unread counts, live progress, and task results", () => {
@@ -838,5 +845,74 @@ describe("adaptBotSnapshot", () => {
     const space = adaptBotSnapshot(snapshot, Date.parse("2026-12-07T01:02:00.000Z"));
     expect(space.syncSessionMessages).toBe(false);
     expect(space.messages[0]?.fromSession).toBe("bot:task:abc");
+  });
+
+  it("retains former assistants for historical speaker names and departed flags without adding them to active assistants", () => {
+    const snapshot: BotSnapshot = {
+      seq: 2,
+      assistants: [
+        {
+          id: "lead",
+          name: "主管",
+          tagline: "派活",
+          job: "",
+          canDispatch: true,
+          workspaceRoot: "/tmp/lead",
+          modelSelection: null,
+          runtimeMode: "full-access",
+          builtin: true,
+        },
+      ],
+      formerAssistants: [
+        {
+          id: "architect",
+          name: "技术方案与调研",
+          avatarInk: "#fb7185",
+          avatarShape: "pillow",
+          departedAt: "2026-12-07T01:05:00.000Z",
+        },
+      ],
+      channels: [
+        {
+          id: "general",
+          name: "大厅",
+          kind: "channel",
+          createdAt: "2026-12-07T01:00:00.000Z",
+        },
+        {
+          id: "dm-architect",
+          name: "技术方案与调研",
+          kind: "dm",
+          assistantId: "architect",
+          createdAt: "2026-12-07T01:00:00.000Z",
+        },
+      ],
+      messages: [
+        {
+          seq: 1,
+          channelId: "general",
+          by: "architect",
+          text: "这是当时的技术拆解。",
+          mentions: [],
+          createdAt: "2026-12-07T01:02:00.000Z",
+        },
+      ],
+      tasks: [],
+      inbox: [],
+      bindings: [],
+    };
+
+    const space = adaptBotSnapshot(snapshot, Date.parse("2026-12-07T01:10:00.000Z"));
+    expect(space.assistants.map((a) => a.id)).toEqual(["lead"]);
+    expect(
+      space.formerAssistants?.map((a) => ({ id: a.id, name: a.name, departed: a.departed })),
+    ).toEqual([{ id: "architect", name: "技术方案与调研", departed: true }]);
+    expect(speakerName(space, "architect", "你")).toBe("技术方案与调研");
+    expect(isDepartedAssistant(space, "architect")).toBe(true);
+    expect(isDepartedAssistant(space, "unknown-former")).toBe(true);
+    expect(isDepartedAssistant(space, "lead")).toBe(false);
+    expect(isDepartedAssistant(space, ME)).toBe(false);
+    expect(isDepartedAssistant(space, "remote:env-1:dev")).toBe(false);
+    expect(roomPreview(space, space.rooms[0]!)).toBe("技术方案与调研：这是当时的技术拆解。");
   });
 });

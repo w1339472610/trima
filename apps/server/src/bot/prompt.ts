@@ -301,13 +301,50 @@ function formatPromptTime(iso: string): string {
   return iso.slice(0, 16).replace("T", " ");
 }
 
-/** A message's words for a prompt, with what it attached named before them. */
-function formatForwardedBundle(bundle: NonNullable<BotMessage["forwardedBundle"]>): string {
-  const lines = [`[聊天记录：${bundle.title}（共 ${bundle.items.length} 条）]`];
+const FORWARDED_BUNDLE_MAX_CHARS = 24_000;
+
+/** Formats a forwarded chat/topic transcript for prompts with speaker names and full message text. */
+export function formatForwardedBundle(
+  bundle: NonNullable<BotMessage["forwardedBundle"]>,
+  speaker?: (id: string) => string,
+  maxTotalChars = FORWARDED_BUNDLE_MAX_CHARS,
+): string {
+  const resolveSpeaker = (id: string) =>
+    speaker !== undefined ? speaker(id) : id === "user" ? "用户" : id === "host" ? "系统" : id;
+  const sourceHint =
+    bundle.sourceThread !== undefined
+      ? `，来源 ${bundle.sourceChannelId} 话题 #${bundle.sourceThread}`
+      : `，来源 ${bundle.sourceChannelId}`;
+  const header = `[转发的聊天记录：${bundle.title}（共 ${bundle.items.length} 条${sourceHint}）]`;
+  const lines = [header];
+  let used = header.length;
+  let truncated = false;
   for (const item of bundle.items) {
-    const who = item.by === "user" ? "用户" : item.by === "host" ? "系统" : item.by;
-    const body = item.text.replace(/\s+/g, " ").trim();
-    lines.push(`- ${who} #${item.seq}: ${brief(body, 500)}`);
+    const who = resolveSpeaker(item.by);
+    const body = item.text.trim() || "（空消息）";
+    const prefix = `【${who}】#${item.seq}：\n`;
+    const remaining = maxTotalChars - used - prefix.length - 2;
+    if (remaining <= 0) {
+      truncated = true;
+      break;
+    }
+    const entry =
+      body.length > remaining
+        ? `${prefix}${brief(body, Math.max(80, remaining))}`
+        : `${prefix}${body}`;
+    if (body.length > remaining) {
+      truncated = true;
+    }
+    lines.push(entry);
+    used += entry.length + 1;
+    if (truncated) break;
+  }
+  if (truncated) {
+    lines.push(
+      bundle.sourceThread !== undefined
+        ? `（内容较长已截断；如需完整记录可调用 chat_history(channel: "${bundle.sourceChannelId}", topic: "#${bundle.sourceThread}") 查看）`
+        : `（内容较长已截断；如需完整记录可调用 chat_history(channel: "${bundle.sourceChannelId}") 查看）`,
+    );
   }
   return lines.join("\n");
 }
@@ -315,11 +352,14 @@ function formatForwardedBundle(bundle: NonNullable<BotMessage["forwardedBundle"]
 export function messageWords(
   message: Pick<BotMessage, "text" | "attachments" | "forwardedBundle">,
   separator = "\n",
+  speaker?: (id: string) => string,
 ): string {
   const names = attachmentNames(message);
   const text = message.text.trim();
   const bundle =
-    message.forwardedBundle === undefined ? "" : formatForwardedBundle(message.forwardedBundle);
+    message.forwardedBundle === undefined
+      ? ""
+      : formatForwardedBundle(message.forwardedBundle, speaker);
   const parts = [names === "" ? "" : `[附件：${names}]`, bundle, text].filter(
     (part) => part !== "",
   );
@@ -368,14 +408,25 @@ export function messageTurnPrompt(input: {
     lines.push(input.wakeText);
   } else if (batch.length === 1) {
     if (quoted !== undefined) {
-      const quotedSummary = brief(messageWords(quoted, " ").replace(/\s+/g, " "), 200);
-      lines.push(`> 引用 ${speaker(quoted.by)} #${quoted.seq}：${quotedSummary}`);
-      lines.push("");
+      if (quoted.forwardedBundle !== undefined) {
+        const quotedNote = quoted.text.trim();
+        lines.push(
+          `> 引用 ${speaker(quoted.by)} #${quoted.seq}：${quotedNote === "" ? "" : brief(quotedNote.replace(/\s+/g, " "), 200)}`,
+          formatForwardedBundle(quoted.forwardedBundle, speaker, 16_000),
+          "",
+        );
+      } else {
+        const quotedSummary = brief(messageWords(quoted, " ", speaker).replace(/\s+/g, " "), 200);
+        lines.push(`> 引用 ${speaker(quoted.by)} #${quoted.seq}：${quotedSummary}`);
+        lines.push("");
+      }
     }
-    lines.push(messageWords(message));
+    lines.push(messageWords(message, "\n", speaker));
   } else {
     for (const [index, item] of batch.entries()) {
-      lines.push(`[${index + 1}] #${item.seq}（${speaker(item.by)}）：${messageWords(item, " ")}`);
+      lines.push(
+        `[${index + 1}] #${item.seq}（${speaker(item.by)}）：${messageWords(item, item.forwardedBundle !== undefined ? "\n" : " ", speaker)}`,
+      );
     }
   }
   const references = referenceBlock(input.references ?? []);
@@ -564,11 +615,26 @@ export function channelContext(
           : card?.kind === "task-result" || card?.kind === "task-report"
             ? `（任务「${card.title ?? ""}」的结果）`
             : "";
-      const text = brief(messageWords(message, " ").replace(/\s+/g, " "), 400);
       const reply =
         message.replyTo !== undefined && message.by === "user"
           ? `（回复 #${message.replyTo}）`
           : "";
+      if (message.forwardedBundle !== undefined) {
+        const names = attachmentNames(message);
+        const note = message.text.trim();
+        const bundleBlock = formatForwardedBundle(
+          message.forwardedBundle,
+          speaker,
+          Math.min(18_000, Math.floor(maxChars * 0.75)),
+        );
+        const parts = [
+          names === "" ? "" : `[附件：${names}]`,
+          note === "" ? "" : brief(note.replace(/\s+/g, " "), 400),
+          bundleBlock,
+        ].filter((part) => part !== "");
+        return `【${speaker(message.by)}】#${message.seq}${reply}${suffix}\n${parts.join("\n")}`;
+      }
+      const text = brief(messageWords(message, " ", speaker).replace(/\s+/g, " "), 400);
       return `【${speaker(message.by)}】#${message.seq}${reply}${text ? ` ${text}` : ""}${suffix}`;
     });
   if (formatted.length === 0) return "";
@@ -619,10 +685,21 @@ export function outerChannelContext(
           ? `（任务「${card.title ?? ""}」的结果）`
           : "";
     const isSelf = message.by === assistant.id;
-    const text = brief(messageWords(message, " ").replace(/\s+/g, " "), isSelf ? 700 : 300);
     const reply =
       message.replyTo !== undefined && message.by === "user" ? `（回复 #${message.replyTo}）` : "";
     const label = isSelf ? `你（${assistant.name}）` : speaker(message.by);
+    if (message.forwardedBundle !== undefined) {
+      const note = message.text.trim();
+      const bundleBlock = formatForwardedBundle(message.forwardedBundle, speaker, 4_000);
+      const parts = [note === "" ? "" : brief(note.replace(/\s+/g, " "), 300), bundleBlock].filter(
+        (part) => part !== "",
+      );
+      return `【${label}】#${message.seq}${reply}${suffix}\n${parts.join("\n")}`;
+    }
+    const text = brief(
+      messageWords(message, " ", speaker).replace(/\s+/g, " "),
+      isSelf ? 700 : 300,
+    );
     return `【${label}】#${message.seq}${reply}${text ? ` ${text}` : ""}${suffix}`;
   });
   if (formatted.length === 0) return "";

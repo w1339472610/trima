@@ -1,6 +1,7 @@
-import type {
-  BotAssistantProposal,
-  BotAssistantProposalOverride,
+import {
+  isRemoteAssistantId,
+  type BotAssistantProposal,
+  type BotAssistantProposalOverride,
   BotAvatarEyes,
   BotAvatarShape,
   BotChannelAvatar,
@@ -54,6 +55,8 @@ export interface MxAssistant {
   avatarEyes?: BotAvatarEyes | undefined;
   avatarEmoji?: string | undefined;
   avatarImage?: string | undefined;
+  /** True when this assistant has been offboarded and is retained for historical display. */
+  departed?: boolean | undefined;
   /** Present when this assistant was discovered from a linked remote environment. */
   remote?:
     | {
@@ -318,6 +321,8 @@ export interface MxDoc {
 
 export interface MxSpace {
   assistants: MxAssistant[];
+  /** Offboarded assistants retained so historical conversations keep their name, avatar, and departed badge. */
+  formerAssistants?: MxAssistant[];
   rooms: MxRoom[];
   messages: MxMessage[];
   /** Number of older main-flow messages still on the server beyond the loaded window, by room id. */
@@ -453,11 +458,32 @@ export function assistantOf(space: MxSpace, id: string | undefined): MxAssistant
   return space.assistants.find((assistant) => assistant.id === id);
 }
 
+function formerAssistantOf(space: MxSpace, id: string | undefined): MxAssistant | undefined {
+  return space.formerAssistants?.find((assistant) => assistant.id === id);
+}
+
+export function anyAssistantOf(space: MxSpace, id: string | undefined): MxAssistant | undefined {
+  return assistantOf(space, id) ?? formerAssistantOf(space, id);
+}
+
+export function allAssistants(space: MxSpace): ReadonlyArray<MxAssistant> {
+  return space.formerAssistants !== undefined && space.formerAssistants.length > 0
+    ? [...space.assistants, ...space.formerAssistants]
+    : space.assistants;
+}
+
+export function isDepartedAssistant(space: MxSpace, id: string | undefined): boolean {
+  if (id === undefined || id === "" || id === ME || id === HOST) return false;
+  if (assistantOf(space, id) !== undefined) return false;
+  if (formerAssistantOf(space, id) !== undefined) return true;
+  return !isRemoteAssistantId(id);
+}
+
 /** Who said it, as a name. */
 export function speakerName(space: MxSpace, by: string, userName: string): string {
   if (by === ME) return userName;
   if (by === HOST) return "Mira";
-  return assistantOf(space, by)?.name ?? by;
+  return anyAssistantOf(space, by)?.name ?? by;
 }
 
 export function roomMessage(space: MxSpace, roomId: string, seq: number): MxMessage | undefined {
@@ -1327,11 +1353,12 @@ export function roomPreview(space: MxSpace, room: MxRoom): string {
   const last = roomMessages(space, room.id).at(-1);
   if (last === undefined) {
     return room.kind === "dm"
-      ? (assistantOf(space, room.assistantId)?.tagline ?? "")
+      ? (anyAssistantOf(space, room.assistantId)?.tagline ?? "")
       : `${room.members.length} 个助手`;
   }
   if (last.kind === "task-mirror" && last.task !== undefined) {
-    const requesterName = assistantOf(space, last.task.requesterId)?.name ?? last.task.requesterId;
+    const requesterName =
+      anyAssistantOf(space, last.task.requesterId)?.name ?? last.task.requesterId;
     return `${requesterName} 交来：${last.task.title}`;
   }
   const text =
@@ -1339,7 +1366,7 @@ export function roomPreview(space: MxSpace, room: MxRoom): string {
     (last.task !== undefined ? last.task.title : "") ||
     (last.forwardedBundle !== undefined ? `[聊天记录] ${last.forwardedBundle.title}` : "");
   return room.kind === "channel"
-    ? `${last.by === ME ? "你" : (assistantOf(space, last.by)?.name ?? last.by)}：${text}`
+    ? `${last.by === ME ? "你" : (anyAssistantOf(space, last.by)?.name ?? last.by)}：${text}`
     : text;
 }
 

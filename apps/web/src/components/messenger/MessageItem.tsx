@@ -50,8 +50,10 @@ import {
 } from "lucide-react";
 import { useLayoutEffect, useState, type CSSProperties, type ReactNode } from "react";
 
-import { useAssetUrlState } from "~/assets/assetUrls";
+import { useAssetUrls, useAssetUrlState } from "~/assets/assetUrls";
 import ChatMarkdown from "~/components/ChatMarkdown";
+import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
+import type { ExpandedImagePreview } from "~/components/chat/ExpandedImagePreview";
 import { HtmlRenderFrame } from "~/components/chat/HtmlRenderFrame";
 import { ProviderInstanceIcon } from "~/components/chat/ProviderInstanceIcon";
 import {
@@ -88,11 +90,14 @@ import { useFlash } from "./messengerContext";
 import {
   ME,
   HOST,
+  allAssistants,
+  anyAssistantOf,
   assistantOf,
   elapsedText,
   fullDateTime,
   groupProcessItems,
   hhmm,
+  isDepartedAssistant,
   messageTime,
   oneLine,
   partitionLiveProcess,
@@ -747,7 +752,7 @@ function TaskMirrorCard(props: {
 }) {
   const { space, task } = props;
   const gt = useGT();
-  const requesterName = assistantOf(space, task.requesterId)?.name ?? task.requesterId;
+  const requesterName = anyAssistantOf(space, task.requesterId)?.name ?? task.requesterId;
   const originRoom = space.rooms.find((candidate) => candidate.id === task.roomId);
   const source =
     originRoom?.kind === "channel"
@@ -860,9 +865,9 @@ function ThreadEntry(props: {
     primaryTask: activeTask,
     activeActorId,
   } = topicState;
-  const doer = activeTask === undefined ? undefined : assistantOf(space, activeTask.doerId);
+  const doer = activeTask === undefined ? undefined : anyAssistantOf(space, activeTask.doerId);
   const activeActor =
-    activeActorId === undefined ? doer : (assistantOf(space, activeActorId) ?? doer);
+    activeActorId === undefined ? doer : (anyAssistantOf(space, activeActorId) ?? doer);
   const failed = !live && !archived && status === "failed";
   const allDone = !live && !archived && status === "done" && topicTasks.length > 0;
   const authorIds = [
@@ -872,7 +877,7 @@ function ThreadEntry(props: {
     authorIds.length === 0 && doer !== undefined
       ? [doer]
       : authorIds
-          .map((id) => assistantOf(space, id))
+          .map((id) => anyAssistantOf(space, id))
           .filter((assistant) => assistant !== undefined)
           .slice(0, 4);
   let label: ReactNode;
@@ -971,47 +976,123 @@ function Pictures(props: {
   readonly pictures: ReadonlyArray<MxPicture>;
   readonly environmentId?: EnvironmentId | undefined;
 }) {
+  const attachmentResources = props.pictures.flatMap((picture) =>
+    picture.previewUrl === undefined && picture.attachment?.type === "image"
+      ? [{ _tag: "attachment" as const, attachmentId: picture.attachment.id }]
+      : [],
+  );
+  if (props.environmentId !== undefined && attachmentResources.length > 0) {
+    return (
+      <EnvironmentPictures
+        pictures={props.pictures}
+        environmentId={props.environmentId}
+        attachmentResources={attachmentResources}
+      />
+    );
+  }
+  return <PicturesGrid pictures={props.pictures} environmentId={props.environmentId} />;
+}
+
+/** Resolves server-stored attachment URLs for a message's pictures. */
+function EnvironmentPictures(props: {
+  readonly pictures: ReadonlyArray<MxPicture>;
+  readonly environmentId: EnvironmentId;
+  readonly attachmentResources: ReadonlyArray<{
+    readonly _tag: "attachment";
+    readonly attachmentId: string;
+  }>;
+}) {
+  const resolvedUrls = useAssetUrls(props.environmentId, props.attachmentResources);
+  const urlByAttachmentId = new Map<string, string>();
+  for (const [index, resource] of props.attachmentResources.entries()) {
+    const url = resolvedUrls[index];
+    if (url !== null && url !== undefined) {
+      urlByAttachmentId.set(resource.attachmentId, url);
+    }
+  }
   return (
-    <div className="mx-pics">
-      {props.pictures.map((picture) => {
-        const attachmentId =
-          picture.attachment?.type === "image" ? picture.attachment.id : undefined;
-        return (
+    <PicturesGrid
+      pictures={props.pictures}
+      environmentId={props.environmentId}
+      urlByAttachmentId={urlByAttachmentId}
+    />
+  );
+}
+
+function PicturesGrid(props: {
+  readonly pictures: ReadonlyArray<MxPicture>;
+  readonly environmentId?: EnvironmentId | undefined;
+  readonly urlByAttachmentId?: ReadonlyMap<string, string> | undefined;
+}) {
+  const gt = useGT();
+  const [expandedPreview, setExpandedPreview] = useState<ExpandedImagePreview | null>(null);
+  const resolvedPictures = props.pictures.map((picture) => {
+    const attachmentId = picture.attachment?.type === "image" ? picture.attachment.id : undefined;
+    const src =
+      picture.previewUrl ??
+      (attachmentId !== undefined ? props.urlByAttachmentId?.get(attachmentId) : undefined) ??
+      null;
+    return { picture, attachmentId, src };
+  });
+
+  const openPicturePreview = (clickedPicture: MxPicture) => {
+    const previewable = resolvedPictures.filter(
+      (entry): entry is typeof entry & { readonly src: string } => entry.src !== null,
+    );
+    const selectedIndex = previewable.findIndex((entry) => entry.picture === clickedPicture);
+    if (selectedIndex < 0) return;
+    setExpandedPreview({
+      images: previewable.map(({ picture, attachmentId, src }) => ({
+        src,
+        name: picture.name,
+        ...(picture.attachment?.mimeType ? { mimeType: picture.attachment.mimeType } : {}),
+        actionsSource: {
+          kind: "image",
+          name: picture.name,
+          src,
+          ...(attachmentId !== undefined && props.environmentId !== undefined
+            ? {
+                asset: {
+                  environmentId: props.environmentId,
+                  resource: { _tag: "attachment" as const, attachmentId },
+                },
+              }
+            : {}),
+        },
+      })),
+      index: selectedIndex,
+    });
+  };
+
+  return (
+    <>
+      <div className="mx-pics">
+        {resolvedPictures.map(({ picture, src }, index) => (
           <div
-            key={picture.attachment?.id ?? picture.name}
+            key={picture.attachment?.id ?? `${picture.name}:${index}`}
             className="mx-pic"
             style={
               picture.hue === undefined ? undefined : ({ "--pic-h": picture.hue } as CSSProperties)
             }
           >
-            {picture.previewUrl !== undefined ? (
-              <img src={picture.previewUrl} alt={picture.name} />
-            ) : attachmentId !== undefined && props.environmentId !== undefined ? (
-              <ServerPicture
-                environmentId={props.environmentId}
-                attachmentId={attachmentId}
-                name={picture.name}
-              />
+            {src !== null ? (
+              <button
+                type="button"
+                className="mx-pic-btn mx-pic-btn-zoom"
+                aria-label={gt`Preview ${{ label: picture.name }}`}
+                onClick={() => openPicturePreview(picture)}
+              >
+                <img src={src} alt={picture.name} loading="lazy" />
+              </button>
             ) : null}
           </div>
-        );
-      })}
-    </div>
+        ))}
+      </div>
+      {expandedPreview !== null && (
+        <ExpandedImageDialog preview={expandedPreview} onClose={() => setExpandedPreview(null)} />
+      )}
+    </>
   );
-}
-
-/** A picture the server keeps, resolved to a URL this viewer may read. */
-function ServerPicture(props: {
-  readonly environmentId: EnvironmentId;
-  readonly attachmentId: string;
-  readonly name: string;
-}) {
-  const asset = useAssetUrlState(props.environmentId, {
-    _tag: "attachment",
-    attachmentId: props.attachmentId,
-  });
-  if (asset._tag !== "Success") return null;
-  return <img src={asset.url} alt={props.name} loading="lazy" />;
 }
 
 function Files(props: { readonly files: ReadonlyArray<MxFile> }) {
@@ -2837,7 +2918,11 @@ export function MessageItem(props: MessageItemProps) {
     );
   } else if (message.forwardedBundle !== undefined && message.text === "") {
     bubble = (
-      <div className="mx-bundle-wrap" data-own={own || undefined}>
+      <div
+        className="mx-bundle-wrap"
+        data-own={own || undefined}
+        data-has-thread={dockedThread || undefined}
+      >
         {quote}
         <MessageArtifacts
           message={message}
@@ -2845,24 +2930,26 @@ export function MessageItem(props: MessageItemProps) {
           threadRef={markdownContext.threadRef}
           cwd={markdownContext.cwd}
         />
-        <ForwardedBundleCard
-          space={space}
-          bundle={message.forwardedBundle}
-          userName={userName}
-          actions={actions}
-          now={now}
-          markdownContext={markdownContext}
-        />
-        {dockedThread && (
-          <ThreadEntry
+        <div className="mx-bundle-shell" data-has-thread={dockedThread || undefined}>
+          <ForwardedBundleCard
             space={space}
-            message={message}
+            bundle={message.forwardedBundle}
             userName={userName}
-            docked
-            active={props.threadActive}
-            onOpen={openThread}
+            actions={actions}
+            now={now}
+            markdownContext={markdownContext}
           />
-        )}
+          {dockedThread && (
+            <ThreadEntry
+              space={space}
+              message={message}
+              userName={userName}
+              docked
+              active={props.threadActive}
+              onOpen={openThread}
+            />
+          )}
+        </div>
       </div>
     );
   } else if (message.assistantProposal !== undefined && message.text === "") {
@@ -3038,7 +3125,7 @@ export function MessageItem(props: MessageItemProps) {
           <IdentityFace
             id={message.by}
             size={props.avatarSize ?? 32}
-            assistants={space.assistants}
+            assistants={allAssistants(space)}
             userName={userName}
             working={working}
           />
@@ -3086,6 +3173,9 @@ export function MessageItem(props: MessageItemProps) {
         {!grouped && (
           <div className="mx-meta">
             {!own && <span className="mx-name">{speakerName(space, message.by, userName)}</span>}
+            {!own && isDepartedAssistant(space, message.by) && (
+              <span className="mx-departed-tag">已离职</span>
+            )}
             {mentionsMe && !message.text.includes("@我") && (
               <span className="mx-mention mx-mention-me-meta" data-kind="user">
                 @我

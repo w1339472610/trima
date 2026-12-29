@@ -476,6 +476,13 @@ function SpaceMessageRow(props: {
             >
               {item.senderName}
             </Text>
+            {item.senderDeparted ? (
+              <View className="rounded-[5px] bg-grouped-card px-1.5 py-0.5">
+                <Text className="text-[10px] font-t3-medium text-foreground-tertiary">
+                  {gt({ context: "short badge for offboarded assistant" })`Departed`}
+                </Text>
+              </View>
+            ) : null}
             {item.senderPeerLabel ? (
               <View className="rounded-[5px] bg-warning/15 px-1.5 py-0.5">
                 <Text className="text-[10px] font-t3-medium text-warning-foreground">

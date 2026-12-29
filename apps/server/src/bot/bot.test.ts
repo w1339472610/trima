@@ -8695,6 +8695,97 @@ it.effect(
     }),
 );
 
+it("preserves full forwarded topic content and speaker names in topic context, quotes, and messageWords", () => {
+  const lead: BotAssistant = {
+    id: "lead",
+    name: "主管",
+    tagline: "协调与拆分",
+    job: "",
+    canDispatch: true,
+    workspaceRoot: "",
+    modelSelection: null,
+    runtimeMode: "full-access",
+  };
+  const researcher: BotAssistant = {
+    id: "researcher",
+    name: "技术方案与调研",
+    tagline: "调研技术方案",
+    job: "",
+    canDispatch: false,
+    workspaceRoot: "",
+    modelSelection: null,
+    runtimeMode: "full-access",
+  };
+  const longFirst = `第一段详细背景：${"策略配置全量切换步骤说明。".repeat(45)}结尾标记ALPHA`;
+  const longSecond = `第二段技术结论：${"reward_type 由任务引擎侧驱动，字段含义如下。".repeat(45)}结尾标记BETA`;
+  const forwardedRoot: BotMessage = {
+    seq: 10,
+    channelId: "general",
+    by: "user",
+    text: "",
+    mentions: [],
+    forwardedBundle: {
+      title: "来自「解读 management_strategy_config TCC 全量」的聊天记录",
+      sourceChannelId: "policy",
+      sourceThread: 3,
+      items: [
+        { seq: 3, by: lead.id, text: longFirst, createdAt: "2026-01-01T00:00:00.000Z" },
+        { seq: 4, by: researcher.id, text: longSecond, createdAt: "2026-01-01T00:01:00.000Z" },
+      ],
+    },
+    createdAt: "2026-01-01T00:02:00.000Z",
+  };
+  const followUp: BotMessage = {
+    seq: 11,
+    channelId: "general",
+    thread: 10,
+    by: "user",
+    text: "@开发助手 总结一下进度",
+    mentions: [],
+    createdAt: "2026-01-01T00:03:00.000Z",
+  };
+  const quotedFollowUp: BotMessage = {
+    seq: 11,
+    channelId: "general",
+    replyTo: 10,
+    by: "user",
+    text: "@开发助手 总结一下进度",
+    mentions: [],
+    createdAt: "2026-01-01T00:03:00.000Z",
+  };
+
+  // Topic root in `earlier` must NOT be chopped to 400 chars by channelContext.
+  const prompt = messageTurnPrompt({
+    assistant: lead,
+    assistants: [lead, researcher],
+    channelName: "常规",
+    channelKind: "channel",
+    earlier: [forwardedRoot],
+    message: followUp,
+    quoted: undefined,
+    isFirstTurn: true,
+  });
+  expect(prompt).toContain("【主管】#3：");
+  expect(prompt).toContain("【技术方案与调研】#4：");
+  expect(prompt).toContain("结尾标记ALPHA");
+  expect(prompt).toContain("结尾标记BETA");
+  expect(prompt).toContain("来源 policy 话题 #3");
+
+  // Quoting a forwarded bundle message must also include its full transcript rather than a 200-char stub.
+  const quotedPrompt = messageTurnPrompt({
+    assistant: lead,
+    assistants: [lead, researcher],
+    channelName: "常规",
+    channelKind: "channel",
+    earlier: [],
+    message: quotedFollowUp,
+    quoted: forwardedRoot,
+    isFirstTurn: true,
+  });
+  expect(quotedPrompt).toContain("结尾标记ALPHA");
+  expect(quotedPrompt).toContain("结尾标记BETA");
+});
+
 it.effect(
   "reconciles a working turn when the underlying run has already completed without a stream event",
   () =>
@@ -9178,4 +9269,86 @@ it.effect(
         expect(taskPrompt).not.toContain("<outer_channel_background>");
       }).pipe(Effect.provide(layer));
     }),
+);
+
+it.effect(
+  "deleteAssistant archives former assistant identity, drops empty DMs, keeps non-empty DM history read-only, and clears archive on re-create",
+  () => {
+    const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
+    return Effect.gen(function* () {
+      const bot = yield* Bot;
+
+      // Create an assistant (which also creates a DM channel with intro messages).
+      yield* bot.command({
+        type: "saveAssistant",
+        assistant: {
+          id: "architect",
+          name: "技术方案与调研",
+          tagline: "架构与调研",
+          avatarInk: "#fb7185",
+          avatarShape: "pillow",
+          job: "做方案调研",
+          canDispatch: false,
+          workspaceRoot: "",
+          modelSelection: null,
+          runtimeMode: "full-access",
+        },
+      });
+
+      // Offboard the assistant: its DM has intro messages so the DM history stays,
+      // while the assistant moves to formerAssistants with its name and avatar intact.
+      const afterDelete = yield* bot.command({
+        type: "deleteAssistant",
+        id: "architect",
+      });
+      expect(afterDelete.assistants.some((a) => a.id === "architect")).toBe(false);
+      expect(afterDelete.formerAssistants).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: "architect",
+            name: "技术方案与调研",
+            avatarInk: "#fb7185",
+            avatarShape: "pillow",
+          }),
+        ]),
+      );
+      expect(afterDelete.channels.some((c) => c.id === "dm-architect")).toBe(true);
+
+      // Sending new top-level messages to a departed assistant's DM is rejected.
+      const exitPost = yield* Effect.exit(
+        bot.command({
+          type: "postMessage",
+          channelId: "dm-architect",
+          text: "还能发消息吗？",
+        }),
+      );
+      expect(exitPost._tag).toBe("Failure");
+
+      // Re-creating the assistant clears it from formerAssistants.
+      const recreated = yield* bot.command({
+        type: "saveAssistant",
+        assistant: {
+          id: "architect",
+          name: "技术方案与调研",
+          tagline: "回归",
+          job: "做方案调研",
+          canDispatch: false,
+          workspaceRoot: "",
+          modelSelection: null,
+          runtimeMode: "full-access",
+        },
+      });
+      expect(recreated.assistants.some((a) => a.id === "architect")).toBe(true);
+      expect(recreated.formerAssistants?.some((a) => a.id === "architect") ?? false).toBe(false);
+
+      // Clearing the DM history and deleting again removes the now-empty DM channel.
+      yield* bot.command({ type: "clearChannelHistory", channelId: "dm-architect" });
+      const afterEmptyDelete = yield* bot.command({
+        type: "deleteAssistant",
+        id: "architect",
+      });
+      expect(afterEmptyDelete.channels.some((c) => c.id === "dm-architect")).toBe(false);
+      expect(afterEmptyDelete.formerAssistants?.some((a) => a.id === "architect")).toBe(true);
+    }).pipe(Effect.provide(makeBotTestLayer(events)));
+  },
 );

@@ -10,6 +10,7 @@ import {
   selectActiveRightPanelSurface,
   useRightPanelStore,
 } from "../../rightPanelStore";
+import { useAssetUrls } from "../../assets/assetUrls";
 import { readThreadShell, useProjects, useQuietThreadShell } from "../../state/entities";
 import type { Project, Thread } from "../../types";
 import appStyles from "~/index.css?inline";
@@ -25,6 +26,7 @@ import {
 } from "./messengerModel";
 import "./messenger.css";
 
+vi.mock("../../assets/assetUrls", { spy: true });
 vi.mock("../../state/entities", { spy: true });
 
 const assistant: MxAssistant = {
@@ -2461,4 +2463,172 @@ it("renders active subagent live status and folded subagent process in assistant
   expect(doneEl.querySelector(".mx-work-body")?.textContent).toContain(
     "已启动代码审查子代理，请稍候。",
   );
+});
+
+it("opens expanded image preview when clicking user-sent pictures and navigates between them", async () => {
+  const firstImage =
+    "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='90'%3E%3Crect width='120' height='90' fill='%233b82f6'/%3E%3C/svg%3E";
+  const secondImage =
+    "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='90'%3E%3Crect width='120' height='90' fill='%2310b981'/%3E%3C/svg%3E";
+  const userMessage: MxMessage = {
+    seq: 60,
+    roomId: room.id,
+    by: ME,
+    at: 2_000,
+    text: "新增了一下 task tag 和 reward type",
+    kind: "text",
+    pictures: [
+      { name: "reward-type.png", previewUrl: firstImage },
+      { name: "task-tag.png", previewUrl: secondImage },
+    ],
+  };
+
+  await using screen = await render(
+    <div className="mx-root" style={{ width: 680 }}>
+      <style>{appStyles}</style>
+      <div className="mx-scroll-inner">
+        <MessageItem
+          space={{ ...space, messages: [userMessage] }}
+          message={userMessage}
+          now={2_000}
+          userName="你"
+          actions={makeActions()}
+          onOpenThread={vi.fn()}
+        />
+      </div>
+    </div>,
+    { router: false },
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "Preview reward-type.png" }));
+
+  const dialog = page.getByRole("dialog");
+  await expect.element(dialog).toBeVisible();
+  await expect.element(dialog.getByAltText("reward-type.png")).toBeVisible();
+
+  await userEvent.click(dialog.getByRole("button", { name: "Next media" }));
+  await expect.element(dialog.getByAltText("task-tag.png")).toBeVisible();
+
+  await userEvent.click(dialog.getByRole("button", { name: "Close image preview" }));
+  await expect.element(dialog).not.toBeInTheDocument();
+});
+
+it("resolves server-stored user pictures and opens them in the expanded image preview", async () => {
+  const resolvedUrl =
+    "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='90'%3E%3Crect width='120' height='90' fill='%23f59e0b'/%3E%3C/svg%3E";
+  vi.mocked(useAssetUrls).mockReturnValue([resolvedUrl]);
+  const envId = EnvironmentId.make("env-pictures");
+  const userMessage: MxMessage = {
+    seq: 61,
+    roomId: room.id,
+    by: ME,
+    at: 3_000,
+    text: "看看这张截图",
+    kind: "text",
+    pictures: [
+      {
+        name: "server-shot.png",
+        attachment: {
+          type: "image",
+          id: "att-1",
+          name: "server-shot.png",
+          mimeType: "image/png",
+          sizeBytes: 1024,
+        },
+      },
+    ],
+  };
+
+  try {
+    await using screen = await render(
+      <div className="mx-root" style={{ width: 680 }}>
+        <style>{appStyles}</style>
+        <div className="mx-scroll-inner">
+          <MessageItem
+            space={{ ...space, messages: [userMessage] }}
+            message={userMessage}
+            now={3_000}
+            userName="你"
+            actions={makeActions()}
+            environmentId={envId}
+            onOpenThread={vi.fn()}
+          />
+        </div>
+      </div>,
+      { router: false },
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Preview server-shot.png" }));
+
+    const dialog = page.getByRole("dialog");
+    await expect.element(dialog).toBeVisible();
+    await expect.element(dialog.getByAltText("server-shot.png")).toBeVisible();
+  } finally {
+    vi.mocked(useAssetUrls).mockReset();
+  }
+});
+
+it("docks the topic entry seamlessly inside the same card shell as a forwarded bundle", async () => {
+  const forwardedRoot: MxMessage = {
+    seq: 70,
+    roomId: room.id,
+    by: ME,
+    at: 4_000,
+    text: "",
+    kind: "text",
+    forwardedBundle: {
+      title: "来自「解读 management_strategy_config TCC 全量」的聊天记录",
+      sourceChannelId: "general",
+      sourceThread: 12,
+      items: [
+        { seq: 12, by: "lead", text: "第一条转发内容", createdAt: "2026-01-01T00:00:00.000Z" },
+        { seq: 13, by: "dev", text: "第二条转发内容", createdAt: "2026-01-01T00:01:00.000Z" },
+      ],
+    },
+  };
+  const replyInTopic: MxMessage = {
+    seq: 71,
+    roomId: room.id,
+    thread: 70,
+    by: ME,
+    at: 4_100,
+    text: "@开发助手 总结一下进度",
+    kind: "text",
+  };
+  const bundleSpace: MxSpace = {
+    ...space,
+    messages: [forwardedRoot, replyInTopic],
+  };
+
+  await using screen = await render(
+    <div className="mx-root" style={{ width: 680 }}>
+      <style>{appStyles}</style>
+      <div className="mx-scroll-inner">
+        <MessageItem
+          space={bundleSpace}
+          message={forwardedRoot}
+          now={4_200}
+          userName="你"
+          actions={makeActions()}
+          threadActive
+          onOpenThread={vi.fn()}
+        />
+      </div>
+    </div>,
+    { router: false },
+  );
+
+  const shell = screen.container.querySelector(".mx-bundle-shell[data-has-thread]") as HTMLElement;
+  const card = shell.querySelector(".mx-bundle-card") as HTMLElement;
+  const docked = shell.querySelector(".mx-thread[data-docked]") as HTMLElement;
+  expect(shell).not.toBeNull();
+  expect(card).not.toBeNull();
+  expect(docked).not.toBeNull();
+
+  const cardRect = card.getBoundingClientRect();
+  const dockedRect = docked.getBoundingClientRect();
+  // Docked thread must share exact horizontal alignment and touch the bottom of the card with zero gap.
+  expect(Math.abs(cardRect.left - dockedRect.left)).toBeLessThanOrEqual(1);
+  expect(Math.abs(cardRect.width - dockedRect.width)).toBeLessThanOrEqual(1);
+  expect(Math.abs(dockedRect.top - cardRect.bottom)).toBeLessThanOrEqual(1);
 });

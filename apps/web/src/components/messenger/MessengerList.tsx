@@ -34,7 +34,9 @@ import { SidebarSearchField } from "../sidebar/SidebarSearchField";
 import { CreateChannelDialog } from "./CreateChannelDialog";
 import { AssistantFace, isLobbyRoom, RoomFace, TopicFace } from "./Faces";
 import {
+  anyAssistantOf,
   assistantOf,
+  isDepartedAssistant,
   listTime,
   oneLine,
   roomMessages,
@@ -271,8 +273,11 @@ export function MessengerList(props: {
   );
   const freshAssistants = space.assistants.filter((assistant) => !talkedTo.has(assistant.id));
 
+  const isActiveDmRoom = (room: MxRoom) =>
+    room.kind === "dm" && assistantOf(space, room.assistantId) !== undefined;
+
   const dmRooms = sortedRooms.filter(
-    (room) => room.kind === "dm" && (matches(room.title) || matches(roomPreview(space, room))),
+    (room) => isActiveDmRoom(room) && (matches(room.title) || matches(roomPreview(space, room))),
   );
   const dmFresh = freshAssistants.filter(
     (assistant) =>
@@ -415,7 +420,8 @@ export function MessengerList(props: {
     const isMarkedUnread = ui.markedUnreadRoomIds.includes(room.id);
     const unreadCount = room.unread > 0 ? room.unread : isMarkedUnread ? 1 : 0;
     const hasUnreadMentionMe = (room.unreadMentions ?? 0) > 0;
-    const assistant = room.kind === "dm" ? assistantOf(space, room.assistantId) : undefined;
+    const assistant = room.kind === "dm" ? anyAssistantOf(space, room.assistantId) : undefined;
+    const isDepartedDm = room.kind === "dm" && isDepartedAssistant(space, room.assistantId);
 
     const isWorking = workingInRoom(room.id);
     const isWaiting = !isWorking && liveWaitingInRoom(room.id);
@@ -470,6 +476,7 @@ export function MessengerList(props: {
           <div className="mx-v2-row-top">
             <span className="mx-v2-row-title">
               {room.title}
+              {isDepartedDm && <span className="mx-departed-tag">已离职</span>}
               {isSolved && <span className="mx-v2-solved-tag">已收起</span>}
               {isFlagged && <FlagIcon className="mx-v2-flagged-ico" aria-label="已标记" />}
               {isMuted && <BellOffIcon className="mx-v2-muted-ico" aria-label="免打扰" />}
@@ -713,7 +720,7 @@ export function MessengerList(props: {
     mention: sortedRooms.filter(
       (room) => !ui.solvedRoomIds.includes(room.id) && (room.unreadMentions ?? 0) > 0,
     ).length,
-    dm: sortedRooms.filter((room) => room.kind === "dm").length + freshAssistants.length,
+    dm: sortedRooms.filter(isActiveDmRoom).length + freshAssistants.length,
     channel: sortedRooms.filter((room) => room.kind === "channel").length,
     topic: allOpenTopics.length,
     settled: allSettledTopics.length,
@@ -1057,7 +1064,7 @@ export function MessengerList(props: {
               <div className="mx-v2-pinned-grid">
                 {pinnedRooms.map((room) => {
                   const assistant =
-                    room.kind === "dm" ? assistantOf(space, room.assistantId) : undefined;
+                    room.kind === "dm" ? anyAssistantOf(space, room.assistantId) : undefined;
                   const isSelected = room.id === props.roomId;
                   return (
                     <button
@@ -1279,19 +1286,24 @@ export function MessengerList(props: {
                         <BellOffIcon className="size-3.5" />
                         <span>{isMuted ? "取消免打扰" : "免打扰"}</span>
                       </button>
-                      <div className="mx-v2-ctx-sep" />
-                      <button
-                        type="button"
-                        className="mx-v2-ctx-item"
-                        onClick={() => {
-                          props.onOpenSettings(r.id);
-                          setContextMenu(null);
-                        }}
-                      >
-                        <PencilIcon className="size-3.5" />
-                        <span>编辑</span>
-                      </button>
-                      {(r.kind === "dm" || (r.kind === "channel" && !isLobbyRoom(r))) && (
+                      {!(r.kind === "dm" && isDepartedAssistant(space, r.assistantId)) && (
+                        <>
+                          <div className="mx-v2-ctx-sep" />
+                          <button
+                            type="button"
+                            className="mx-v2-ctx-item"
+                            onClick={() => {
+                              props.onOpenSettings(r.id);
+                              setContextMenu(null);
+                            }}
+                          >
+                            <PencilIcon className="size-3.5" />
+                            <span>编辑</span>
+                          </button>
+                        </>
+                      )}
+                      {((r.kind === "dm" && !isDepartedAssistant(space, r.assistantId)) ||
+                        (r.kind === "channel" && !isLobbyRoom(r))) && (
                         <button
                           type="button"
                           className="mx-v2-ctx-item danger"

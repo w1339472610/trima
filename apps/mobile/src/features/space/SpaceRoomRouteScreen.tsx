@@ -1,5 +1,5 @@
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { isRemoteAssistantId, type EnvironmentId } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
 import { part, plural, useGT } from "gt-react-native";
 import { useEffect } from "react";
@@ -156,6 +156,11 @@ export function SpaceRoomRouteScreen({ route }: StaticScreenProps<SpaceRoomParam
     : new Map<string, SpaceResolvedAssistant>();
   const dmAssistant =
     isDm && channel?.assistantId ? assistantById.get(channel.assistantId) : undefined;
+  const dmDeparted =
+    isDm &&
+    channel?.assistantId !== undefined &&
+    (dmAssistant?.departed === true ||
+      (dmAssistant === undefined && !isRemoteAssistantId(channel.assistantId)));
   const roomAvatar = channel
     ? resolveSpaceRoomAvatar(channel, assistantById)
     : { kind: "hash" as const };
@@ -218,6 +223,13 @@ export function SpaceRoomRouteScreen({ route }: StaticScreenProps<SpaceRoomParam
                 >
                   {title}
                 </Text>
+                {dmDeparted ? (
+                  <View className="rounded-[5px] bg-grouped-card px-1.5 py-0.5">
+                    <Text className="text-[10px] font-t3-medium text-foreground-tertiary">
+                      {gt({ context: "short badge for offboarded assistant" })`Departed`}
+                    </Text>
+                  </View>
+                ) : null}
               </GlassSurface>
             </Pressable>
           }

@@ -14,7 +14,8 @@ import { CollapsibleMessageBody } from "./CollapsibleMessageBody";
 import { IdentityFace } from "./Faces";
 import {
   ME,
-  assistantOf,
+  allAssistants,
+  anyAssistantOf,
   resolveTaskModelDisplay,
   type MxSpace,
   type MxTask,
@@ -37,10 +38,11 @@ export function TaskDispatchRelay(props: {
 }) {
   const { space, task, userName } = props;
   const [open, setOpen] = useState(false);
-  const requester = assistantOf(space, task.requesterId);
-  const doer = assistantOf(space, task.doerId);
+  const requester = anyAssistantOf(space, task.requesterId);
+  const doer = anyAssistantOf(space, task.doerId);
   const doerName = doer?.name ?? "助手";
   const requesterName = requester?.name ?? "你";
+  const faces = allAssistants(space);
   const isCollaborate = task.mode === "collaborate";
   const phrase = isCollaborate ? `拉${doerName}协作` : `转交给${doerName}`;
   const modeLabel = isCollaborate ? "协作模式" : "Handoff 移交";
@@ -65,7 +67,7 @@ export function TaskDispatchRelay(props: {
             <IdentityFace
               id={requester?.id ?? ME}
               size={17}
-              assistants={space.assistants}
+              assistants={faces}
               userName={userName}
             />
           </span>
@@ -73,12 +75,7 @@ export function TaskDispatchRelay(props: {
             {isCollaborate ? <ArrowLeftRightIcon /> : <ArrowRightIcon />}
           </span>
           <span className="mx-relay-face">
-            <IdentityFace
-              id={task.doerId}
-              size={17}
-              assistants={space.assistants}
-              userName={userName}
-            />
+            <IdentityFace id={task.doerId} size={17} assistants={faces} userName={userName} />
           </span>
         </span>
         <span className="mx-relay-phrase">{phrase}</span>

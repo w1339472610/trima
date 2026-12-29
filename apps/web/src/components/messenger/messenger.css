@@ -1419,6 +1419,34 @@
   line-height: 1;
 }
 
+.mx-departed-tag {
+  flex: none;
+  align-self: center;
+  height: 16px;
+  padding: 0 5px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 4px;
+  background: var(--mx-hover);
+  color: var(--mx-fg-4);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.mx-departed-composer {
+  flex: none;
+  margin: 0 16px 14px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px dashed var(--mx-edge-default);
+  background: var(--mx-hover);
+  color: var(--mx-fg-4);
+  font-size: 12.5px;
+  text-align: center;
+}
+
 .mx-time {
   flex: none;
   color: var(--mx-fg-5);
@@ -2871,6 +2899,11 @@
   box-shadow:
     0 -14px 0 #fff6,
     0 14px 0 #fff4;
+  pointer-events: none;
+}
+
+.mx-pic:has(img)::after {
+  display: none;
 }
 
 /* ---------- what you can do with a message: a bar by the bubble, on hover ---------- */
@@ -8509,6 +8542,10 @@ button.mx-brief-fold-title:hover {
   border: 0;
   background: transparent;
   cursor: pointer;
+}
+
+.mx-pic-btn-zoom {
+  cursor: zoom-in;
 }
 
 .mx-msg-html-renders {
@@ -16453,6 +16490,26 @@ button.mx-botdesk-row:hover {
   align-items: flex-end;
 }
 
+.mx-bundle-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 360px;
+  border-radius: 14px;
+  border: 1px solid var(--mx-edge-default);
+  background: var(--mx-surface);
+  overflow: hidden;
+  box-shadow: 0 2px 8px -4px color-mix(in srgb, var(--mx-fg) 10%, transparent);
+  transition:
+    border-color var(--mx-dur-1) var(--mx-ease),
+    box-shadow var(--mx-dur-1) var(--mx-ease);
+}
+
+.mx-bundle-shell:hover {
+  border-color: var(--mx-edge-strong);
+  box-shadow: 0 4px 14px -6px color-mix(in srgb, var(--mx-fg) 14%, transparent);
+}
+
 .mx-bundle-card {
   display: flex;
   flex-direction: column;
@@ -16465,6 +16522,7 @@ button.mx-botdesk-row:hover {
   overflow: hidden;
   box-shadow: 0 2px 8px -4px color-mix(in srgb, var(--mx-fg) 10%, transparent);
   transition:
+    background var(--mx-dur-1) var(--mx-ease),
     border-color var(--mx-dur-1) var(--mx-ease),
     box-shadow var(--mx-dur-1) var(--mx-ease);
 }
@@ -16472,6 +16530,40 @@ button.mx-botdesk-row:hover {
 .mx-bundle-card:hover {
   border-color: var(--mx-edge-strong);
   box-shadow: 0 4px 14px -6px color-mix(in srgb, var(--mx-fg) 14%, transparent);
+}
+
+.mx-bundle-shell > .mx-bundle-card {
+  max-width: none;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.mx-bundle-shell > .mx-bundle-card:hover {
+  background: color-mix(in srgb, var(--mx-fg) 2.5%, transparent);
+  box-shadow: none;
+}
+
+.mx-bundle-shell[data-has-thread] .mx-bundle-foot {
+  background: transparent;
+}
+
+.mx-bundle-shell > .mx-thread[data-docked] {
+  width: 100%;
+  margin: 0;
+  padding: 9px 13px 10px;
+  border-radius: 0;
+  border-top: 1px solid var(--mx-edge-faint);
+}
+
+.mx-bundle-shell > .mx-thread[data-docked][data-active] {
+  background: color-mix(in srgb, var(--mx-brand-ink) 12%, transparent);
+  border-top-color: color-mix(in srgb, var(--mx-brand-ink) 22%, transparent);
+}
+
+.mx-bubble > .mx-bundle-card {
+  margin-bottom: 6px;
 }
 
 .mx-bundle-head {

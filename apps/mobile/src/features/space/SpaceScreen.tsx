@@ -201,7 +201,13 @@ function SpaceRoomRow(props: {
                 >
                   {room.title}
                 </Text>
-                {room.remotePeerLabel ? (
+                {room.assistantDeparted ? (
+                  <View className="rounded-[5px] bg-grouped-card px-1.5 py-0.5">
+                    <Text className="text-[10px] font-t3-medium text-foreground-tertiary">
+                      {gt({ context: "short badge for offboarded assistant" })`Departed`}
+                    </Text>
+                  </View>
+                ) : room.remotePeerLabel ? (
                   <View className="rounded-[5px] bg-warning/15 px-1.5 py-0.5">
                     <Text className="text-[10px] font-t3-medium text-warning-foreground">
                       {room.remotePeerLabel}
@@ -524,7 +530,7 @@ export function SpaceScreen() {
     mention:
       activeRooms.filter((room) => room.unreadMentions > 0).length +
       openTopics.filter((topic) => topic.mentionsUser).length,
-    dm: activeRooms.filter((room) => room.kind === "dm").length,
+    dm: activeRooms.filter((room) => room.kind === "dm" && !room.assistantDeparted).length,
     channel: activeRooms.filter((room) => room.kind === "channel").length,
     docs: activeRooms.filter((room) => room.hasDocs).length,
     topic: openTopics.length,
@@ -569,7 +575,7 @@ export function SpaceScreen() {
       if (scope === "unread") return effectiveUnreadOf(room) > 0;
       if (scope === "waiting") return prefs.isFlagged(room.id) || room.needsYouCount > 0;
       if (scope === "mention") return room.unreadMentions > 0;
-      if (scope === "dm") return room.kind === "dm";
+      if (scope === "dm") return room.kind === "dm" && !room.assistantDeparted;
       if (scope === "channel") return room.kind === "channel";
       if (scope === "docs") return room.hasDocs;
       if (scope.startsWith("peer:")) {

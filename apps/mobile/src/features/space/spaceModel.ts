@@ -1,6 +1,7 @@
-import type {
-  BotAssistantProposal,
-  BotAvatarEyes,
+import {
+  isRemoteAssistantId,
+  type BotAssistantProposal,
+  type BotAvatarEyes,
   BotAvatarShape,
   BotChannel,
   BotChannelAvatar,
@@ -61,6 +62,7 @@ export interface SpaceResolvedAssistant {
   readonly environmentLabel: string | null;
   readonly peerStatus: BotRemotePeerState | null;
   readonly canDispatch: boolean;
+  readonly departed: boolean;
 }
 
 export interface SpaceRoomItem {
@@ -83,6 +85,7 @@ export interface SpaceRoomItem {
   readonly notice: string | null;
   readonly remotePeerId: string | null;
   readonly remotePeerLabel: string | null;
+  readonly assistantDeparted: boolean;
 }
 
 export interface SpaceRoomShelves {
@@ -135,6 +138,7 @@ export interface SpaceMessageItem {
   readonly senderEyes: BotAvatarEyes | null;
   readonly senderIsRemote: boolean;
   readonly senderPeerLabel: string | null;
+  readonly senderDeparted: boolean;
   readonly text: string;
   readonly mentionsUser: boolean;
   readonly createdAtMs: number;
@@ -247,6 +251,7 @@ export function buildSpaceAssistantLookup(
       environmentLabel: null,
       peerStatus: null,
       canDispatch: assistant.canDispatch,
+      departed: false,
     });
   }
   for (const remote of snapshot.remoteAssistants ?? []) {
@@ -264,6 +269,26 @@ export function buildSpaceAssistantLookup(
       environmentLabel: remote.environmentLabel,
       peerStatus: remote.status,
       canDispatch: remote.canDispatch,
+      departed: false,
+    });
+  }
+  for (const former of snapshot.formerAssistants ?? []) {
+    if (map.has(former.id)) continue;
+    map.set(former.id, {
+      id: former.id,
+      name: former.name,
+      tagline: former.tagline ?? "",
+      avatarShape: former.avatarShape ?? null,
+      avatarInk: former.avatarInk ?? null,
+      avatarEyes: former.avatarEyes ?? null,
+      avatarEmoji: former.avatarEmoji ?? null,
+      avatarImage: former.avatarImage ?? null,
+      isRemote: false,
+      environmentId: null,
+      environmentLabel: null,
+      peerStatus: null,
+      canDispatch: false,
+      departed: true,
     });
   }
   return map;
@@ -570,6 +595,12 @@ export function deriveSpaceRooms(snapshot: BotSnapshot, query = ""): SpaceRoomSh
       }
     }
 
+    const assistantDeparted =
+      kind === "dm" &&
+      channel.assistantId !== undefined &&
+      (assistant?.departed === true ||
+        (assistant === undefined && !isRemoteAssistantId(channel.assistantId)));
+
     const item: SpaceRoomItem = {
       id: channel.id,
       kind,
@@ -590,6 +621,7 @@ export function deriveSpaceRooms(snapshot: BotSnapshot, query = ""): SpaceRoomSh
       notice: channel.notice?.trim() || null,
       remotePeerId,
       remotePeerLabel,
+      assistantDeparted,
     };
 
     if (normalizedQuery) {
@@ -1109,6 +1141,9 @@ export function deriveSpaceMessages(
         senderColor: sender?.avatarInk ?? null,
         senderIsRemote: sender?.isRemote === true,
         senderPeerLabel: sender?.environmentLabel ?? null,
+        senderDeparted:
+          !isUser &&
+          (sender?.departed === true || (sender === undefined && !isRemoteAssistantId(message.by))),
         reactions: message.reacts ?? [],
         text: message.text,
         mentionsUser: !isUser && message.mentions.includes("user"),
