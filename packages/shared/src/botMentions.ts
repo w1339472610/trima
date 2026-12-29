@@ -2,16 +2,22 @@
  * What a person can `@` in a Mira Bot space besides an assistant, by the word that names it in
  * the message. The brackets keep a title with spaces in it one mention: `@话题[按文档重构 bot 界面]`.
  */
-export const BOT_REF_KEYWORDS = { session: "会话", topic: "话题", file: "文件" } as const;
+export const BOT_REF_KEYWORDS = {
+  session: "会话",
+  topic: "话题",
+  file: "文件",
+  doc: "文档",
+} as const;
 export type BotRefKind = keyof typeof BOT_REF_KEYWORDS;
 
 const KIND_BY_KEYWORD: Record<string, BotRefKind> = {
   [BOT_REF_KEYWORDS.session]: "session",
   [BOT_REF_KEYWORDS.topic]: "topic",
   [BOT_REF_KEYWORDS.file]: "file",
+  [BOT_REF_KEYWORDS.doc]: "doc",
 };
 
-const REF_PATTERN = /@(会话|话题|文件)\[([^\]\n]*)\]/g;
+const REF_PATTERN = /@(会话|话题|文件|文档)\[([^\]\n]*)\]/g;
 
 export interface BotRef {
   readonly kind: BotRefKind;
@@ -56,7 +62,7 @@ export type BotMentionPart =
   | { readonly type: "name"; readonly name: string }
   | { readonly type: "ref"; readonly kind: BotRefKind; readonly title: string };
 
-const MENTION_PATTERN = /@(?:(会话|话题|文件)\[([^\]\n]*)\]|([^\s@[\]，。！？、,.!?：:]+))/g;
+const MENTION_PATTERN = /@(?:(会话|话题|文件|文档)\[([^\]\n]*)\]|([^\s@[\]，。！？、,.!?：:]+))/g;
 
 /** A message's text cut into what is plain and what is a mention, for drawing the mentions. */
 export function splitBotMentions(text: string): ReadonlyArray<BotMentionPart> {

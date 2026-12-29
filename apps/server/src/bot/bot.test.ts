@@ -463,6 +463,13 @@ it("names the task a topic mention stands for and says when nothing does", () =>
       { kind: "session", title: "不存在的会话", threadId: undefined },
       { kind: "file", title: "/Users/wcl/docs/fde.md", path: "/Users/wcl/docs/fde.md" },
       { kind: "file", title: "FDE一页纸.pdf", path: undefined },
+      {
+        kind: "doc",
+        title: "架构设计",
+        docId: "lib:架构设计.md",
+        path: "/tmp/bot/docs/_library/架构设计.md",
+      },
+      { kind: "doc", title: "不存在的文档", docId: undefined, path: undefined },
     ]).split("\n"),
   ).toStrictEqual([
     "The user referenced the following items in this message:",
@@ -470,6 +477,8 @@ it("names the task a topic mention stands for and says when nothing does", () =>
     '- 会话 "不存在的会话": no matching T3 session found; ask the user to clarify which one.',
     '- 文件 "/Users/wcl/docs/fde.md": local document path `/Users/wcl/docs/fde.md`; read this file directly as reference material.',
     '- 文件 "FDE一页纸.pdf": historical document or attachment in this channel; if the local path is unclear, inspect the source message via `chat_history` or ask the user.',
+    '- 文档 "架构设计": library document (docId: `lib:架构设计.md`), local path `/tmp/bot/docs/_library/架构设计.md`; read this file directly as reference material.',
+    '- 文档 "不存在的文档": no matching library document found; ask the user to clarify which document.',
   ]);
   expect(referenceBlock([])).toBe("");
 

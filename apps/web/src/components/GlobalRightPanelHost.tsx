@@ -372,6 +372,13 @@ export function GlobalRightPanelHost(props: {
     useRightPanelStore.getState().open(panelRef, "files", effectiveFileWorkspace);
   });
 
+  const openLibraryDocStable = useStableCallback(
+    (doc: { readonly docId: string; readonly title: string }) => {
+      if (!panelRef) return;
+      useRightPanelStore.getState().openLibraryDoc(panelRef, doc);
+    },
+  );
+
   const handleChangeFilesRootStable = useStableCallback((workspace: FileSurfaceWorkspace) => {
     if (threadBridge !== null || activeEnvironmentId === null) return;
     setPreferredFilesRoots((current) => ({
@@ -739,6 +746,7 @@ export function GlobalRightPanelHost(props: {
             onAddTerminal={addTerminalSurfaceStable}
             onAddDiff={addDiffSurfaceStable}
             onAddFiles={addFilesSurfaceStable}
+            onOpenLibraryDoc={openLibraryDocStable}
             onAddPullRequest={threadBridge?.onAddPullRequest ?? NOOP}
             onAddPullRequests={threadBridge?.onAddPullRequests ?? NOOP}
             onAddDevice={addDeviceSurfaceStable}
@@ -747,6 +755,7 @@ export function GlobalRightPanelHost(props: {
             terminalAvailable={Boolean(effectiveWorkspaceRoot) && canOperateTerminal}
             diffAvailable={threadBridge?.diffAvailable ?? false}
             filesAvailable={activeEnvironmentId !== null}
+            libraryDocsAvailable={activeEnvironmentId !== null}
             pullRequestAvailable={threadBridge?.pullRequestAvailable ?? false}
             pullRequestsAvailable={threadBridge?.pullRequestsAvailable ?? false}
             deviceAvailable={panelRef !== null}

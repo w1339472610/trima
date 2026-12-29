@@ -1788,6 +1788,9 @@ const make = Effect.gen(function* () {
       ...(state.archivedTopics !== undefined && Object.keys(state.archivedTopics).length > 0
         ? { archivedTopics: state.archivedTopics }
         : {}),
+      ...(state.topicTitles !== undefined && Object.keys(state.topicTitles).length > 0
+        ? { topicTitles: state.topicTitles }
+        : {}),
       ...(state.syncSessionMessages === false ? { syncSessionMessages: false } : {}),
       ...(latestRemoteRosters.assistants.length > 0
         ? { remoteAssistants: [...latestRemoteRosters.assistants] }
@@ -1930,6 +1933,7 @@ const make = Effect.gen(function* () {
       prev.routines !== next.routines ||
       prev.topicSubscriptions !== next.topicSubscriptions ||
       prev.archivedTopics !== next.archivedTopics ||
+      prev.topicTitles !== next.topicTitles ||
       prev.syncSessionMessages !== next.syncSessionMessages;
     if (metaChanged) {
       yield* store.saveMeta(next);
@@ -4479,6 +4483,18 @@ const make = Effect.gen(function* () {
             kind: "file",
             title: rawTitle,
             path: resolvedPath,
+          });
+          continue;
+        }
+        if (ref.kind === "doc") {
+          const matchedDoc = yield* library
+            .resolveDocByRef(ref.title, channelId)
+            .pipe(Effect.orElseSucceed(() => undefined));
+          references.push({
+            kind: "doc",
+            title: ref.title,
+            docId: matchedDoc?.id,
+            path: matchedDoc?.path,
           });
           continue;
         }
@@ -9177,12 +9193,21 @@ ${unseenTopicHistory}
         const before = yield* Ref.get(stateRef);
         const task = before.tasks.find((candidate) => candidate.id === input.taskId);
         if (task === undefined) return yield* current;
+        const topicKey = `${task.channelId}:${task.recordSeq}`;
         yield* mutate(
           (state) =>
             [
               undefined,
               {
                 ...patchTaskCards(state, task, (card) => ({ ...card, title: input.title })),
+                ...(task.recordSeq > 0
+                  ? {
+                      topicTitles: {
+                        ...state.topicTitles,
+                        [topicKey]: input.title,
+                      },
+                    }
+                  : {}),
                 tasks: state.tasks.map((candidate) =>
                   candidate.id === input.taskId ? { ...candidate, title: input.title } : candidate,
                 ),
@@ -9196,6 +9221,48 @@ ${unseenTopicHistory}
               type: "thread.metadata.update",
               commandId: cmdId,
               threadId: ThreadId.make(task.threadId),
+              title: input.title,
+            })
+            .pipe(Effect.ignore);
+        }
+        return yield* current;
+      }
+      case "renameTopic": {
+        const key = `${input.channelId}:${input.thread}`;
+        const before = yield* Ref.get(stateRef);
+        const topicTasks = before.tasks.filter(
+          (candidate) =>
+            candidate.channelId === input.channelId && candidate.recordSeq === input.thread,
+        );
+        const primaryTask = topicTasks[0];
+        yield* mutate((state) => {
+          let nextState: BotStoredState = {
+            ...state,
+            topicTitles: {
+              ...state.topicTitles,
+              [key]: input.title,
+            },
+          };
+          if (primaryTask !== undefined) {
+            nextState = {
+              ...patchTaskCards(nextState, primaryTask, (card) => ({
+                ...card,
+                title: input.title,
+              })),
+              tasks: nextState.tasks.map((candidate) =>
+                candidate.id === primaryTask.id ? { ...candidate, title: input.title } : candidate,
+              ),
+            };
+          }
+          return [undefined, nextState] as const;
+        });
+        if (primaryTask !== undefined && primaryTask.threadId !== null) {
+          const cmdId = CommandId.make(`bot:rename:${yield* uuid}`);
+          yield* orchestrator
+            .dispatch({
+              type: "thread.metadata.update",
+              commandId: cmdId,
+              threadId: ThreadId.make(primaryTask.threadId),
               title: input.title,
             })
             .pipe(Effect.ignore);

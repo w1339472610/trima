@@ -63,7 +63,14 @@ import {
   type MxRoom,
   type MxSpace,
 } from "./messengerModel";
-import { assistantMentions, matchMentions, topicMentions, type MentionItem } from "./mentions";
+import {
+  assistantMentions,
+  docMentions,
+  matchMentions,
+  topicMentions,
+  type MentionItem,
+} from "./mentions";
+import { useMentionDocs } from "./useMentionDocs";
 
 /** Keys that move the caret away from the `@` someone was typing. */
 const CARET_KEYS = new Set(["Home", "End"]);
@@ -225,12 +232,14 @@ export function MessengerComposer(props: {
     baseChannelAssistant.id !== activeChannelRecipient.id
       ? baseChannelAssistant
       : undefined;
-  // DM main timeline stays 1v1 for assistants, while recent topics of the current room can always be `@`ed.
+  const recentDocs = useMentionDocs(environmentId, picker.mention !== null);
+  // DM main timeline stays 1v1 for assistants, while recent topics and library docs can always be `@`ed.
   const items: ReadonlyArray<MentionItem> = [
     ...(room.kind === "channel" || props.thread !== undefined
       ? assistantMentions(channelAssistants)
       : []),
     ...topicMentions(space, room.id, props.thread),
+    ...docMentions(recentDocs),
   ];
   const open = picker.mention !== null && items.length > 0;
   const rows = open ? matchMentions(items, picker.mention.query) : [];

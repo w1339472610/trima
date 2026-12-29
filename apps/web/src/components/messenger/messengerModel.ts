@@ -335,6 +335,8 @@ export interface MxSpace {
   topicSubscriptions?: Readonly<Record<string, boolean>>;
   /** Explicit per-topic archived flags keyed by `${roomId}:${rootSeq}`. */
   archivedTopics?: Readonly<Record<string, boolean>>;
+  /** Explicit per-topic custom titles keyed by `${roomId}:${rootSeq}`. */
+  topicTitles?: Readonly<Record<string, string>>;
   /** Whether direct turns in a topic/DM assistant session mirror back into the topic or DM (defaults to true). */
   syncSessionMessages?: boolean;
   /** Linked remote peer environments probed for remote bots. */
@@ -371,6 +373,7 @@ export interface MxActions {
     snoozedUntil?: string,
   ) => void;
   renameTask?: (taskId: string, title: string) => void;
+  renameTopic?: (roomId: string, seq: number, title: string) => void;
   setTopicSubscription?: (roomId: string, seq: number, subscribed: boolean) => void;
   archiveTopic?: (roomId: string, seq: number, archived: boolean) => void;
   setSessionSync?: (enabled: boolean) => void;
@@ -806,6 +809,25 @@ function topicSubscriptionKey(roomId: string, recordSeq: number): string {
   return `${roomId}:${recordSeq}`;
 }
 
+export function resolveTopicTitle(
+  space: MxSpace,
+  roomId: string,
+  recordSeq: number,
+  options?: {
+    readonly root?: MxMessage | undefined;
+    readonly task?: MxTask | undefined;
+    readonly fallback?: string | undefined;
+  },
+): string {
+  const custom = space.topicTitles?.[topicSubscriptionKey(roomId, recordSeq)]?.trim();
+  if (custom) return custom;
+  if (options?.task?.title?.trim()) return options.task.title.trim();
+  const root = options?.root;
+  const fromRoot = root ? oneLine(root.text) || root.forwardedBundle?.title || "" : "";
+  if (fromRoot) return fromRoot;
+  return options?.fallback || "话题";
+}
+
 /**
  * Whether the person is subscribed to a topic. Explicit server-synced toggles win;
  * otherwise participating in the topic subscribes by default and non-participation stays unsubscribed.
@@ -900,17 +922,18 @@ function spaceTopicViews(space: MxSpace): Array<MxSubscribedTopic> {
     });
     const effectiveStatus = topicState.status ?? entry.task?.status;
     const primaryTask = entry.task ?? topicState.primaryTask;
-    const title =
-      primaryTask?.title ??
-      (root ? oneLine(root.text) || root.forwardedBundle?.title || "" : "") ??
-      "话题";
+    const title = resolveTopicTitle(space, entry.roomId, entry.recordSeq, {
+      root,
+      task: primaryTask,
+      fallback: "话题",
+    });
     const lastReply = topicState.replies.at(-1);
     const lastAt = lastReply?.at ?? primaryTask?.startedAt ?? root?.at ?? 0;
     topics.push({
       key,
       roomId: entry.roomId,
       recordSeq: entry.recordSeq,
-      title: title || "话题",
+      title,
       root,
       task: primaryTask,
       topicState,

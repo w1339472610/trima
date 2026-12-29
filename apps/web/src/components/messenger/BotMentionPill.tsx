@@ -1,8 +1,8 @@
-import { ListChecksIcon, MessagesSquareIcon } from "lucide-react";
+import { FileTextIcon, ListChecksIcon, MessagesSquareIcon } from "lucide-react";
 
 import { PierreEntryIcon } from "~/components/chat/PierreEntryIcon";
 
-export type BotMentionChipKind = "session" | "topic" | "assistant" | "file" | "user";
+export type BotMentionChipKind = "session" | "topic" | "doc" | "assistant" | "file" | "user";
 
 function fileRefBaseName(filePath: string): string {
   const normalized = filePath.replace(/[/\\]+$/, "");
@@ -15,6 +15,8 @@ function mentionTooltip(kind: BotMentionChipKind, label: string): string | undef
       return `会话：${label}`;
     case "topic":
       return `话题：${label}`;
+    case "doc":
+      return `文档：${label}`;
     case "file":
       return label;
     case "assistant":
@@ -43,6 +45,8 @@ export function BotMentionPill(props: {
         <MessagesSquareIcon className="mx-mention-pill-icon" aria-hidden="true" />
       ) : props.kind === "topic" ? (
         <ListChecksIcon className="mx-mention-pill-icon" aria-hidden="true" />
+      ) : props.kind === "doc" ? (
+        <FileTextIcon className="mx-mention-pill-icon" aria-hidden="true" />
       ) : props.kind === "file" ? (
         <PierreEntryIcon
           pathValue={props.label}

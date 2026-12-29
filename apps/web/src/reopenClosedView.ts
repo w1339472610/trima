@@ -165,6 +165,12 @@ export async function reopenClosedView(
       break;
     case "workflow-run":
       return false;
+    case "library-doc":
+      panels.openLibraryDoc(ref, {
+        docId: surface.docId,
+        ...(surface.title !== undefined ? { title: surface.title } : {}),
+      });
+      break;
     default:
       panels.open(ref, surface.kind);
   }

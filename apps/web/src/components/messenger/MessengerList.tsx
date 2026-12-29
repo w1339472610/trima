@@ -141,6 +141,7 @@ export function MessengerList(props: {
   readonly now: number;
   readonly roomId: string | undefined;
   readonly activeThreadKey?: string | undefined;
+  readonly standaloneTopic?: boolean | undefined;
   readonly onOpenRoom: (roomId: string) => void;
   readonly onOpenThread: (roomId: string, seq: number) => void;
   readonly onOpenSettings: (roomId: string) => void;
@@ -317,7 +318,16 @@ export function MessengerList(props: {
   );
 
   const allTopics = spaceAllTopics(space);
-  const allMessageTopics = spaceMessageTopics(space);
+  const baseMessageTopics = spaceMessageTopics(space);
+  const allMessageTopics =
+    props.standaloneTopic &&
+    props.activeThreadKey !== undefined &&
+    !baseMessageTopics.some((topic) => topic.key === props.activeThreadKey)
+      ? (() => {
+          const active = allTopics.find((topic) => topic.key === props.activeThreadKey);
+          return active !== undefined ? [active, ...baseMessageTopics] : baseMessageTopics;
+        })()
+      : baseMessageTopics;
   const allOpenTopics = allTopics.filter((topic) => !topic.topicState.archived);
   const allSettledTopics = allTopics.filter((topic) => topic.topicState.archived);
   const allFlaggedTopics = allTopics.filter((topic) => ui.flaggedTopicKeys.includes(topic.key));

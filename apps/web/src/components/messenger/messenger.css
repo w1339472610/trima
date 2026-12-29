@@ -361,6 +361,20 @@
   translate: -50% -2px;
 }
 
+[data-tip][data-tip-align="end"]::after {
+  left: auto;
+  right: 0;
+  translate: 0 0;
+}
+
+[data-tip][data-tip-align="end"]:hover::after {
+  translate: 0 2px;
+}
+
+[data-tip][data-tip-pos="above"][data-tip-align="end"]:hover::after {
+  translate: 0 -2px;
+}
+
 .mx-avatar-btn[data-tip][data-tip-pos="below"]::after {
   left: 0;
   translate: 0 0;
@@ -1589,14 +1603,16 @@
   background: color-mix(in oklab, var(--mx-brand) 20%, transparent);
 }
 
-.mx-mention[data-kind="file"] {
+.mx-mention[data-kind="file"],
+.mx-mention[data-kind="doc"] {
   gap: 4px;
   color: var(--info-foreground, var(--mx-brand-ink));
   background: color-mix(in oklab, var(--info, var(--mx-brand)) 12%, transparent);
   padding: 1px 7px;
 }
 
-.dark .mx-mention[data-kind="file"] {
+.dark .mx-mention[data-kind="file"],
+.dark .mx-mention[data-kind="doc"] {
   background: color-mix(in oklab, var(--info, var(--mx-brand)) 20%, transparent);
 }
 
@@ -4423,7 +4439,8 @@ button.mx-brief-fold-title:hover {
   padding-top: 2px;
 }
 
-.mx-mention-topic-icon {
+.mx-mention-topic-icon,
+.mx-mention-doc-icon {
   flex: none;
   width: 22px;
   height: 22px;
@@ -4435,7 +4452,8 @@ button.mx-brief-fold-title:hover {
   color: var(--mx-fg-4);
 }
 
-.mx-mention-topic-icon svg {
+.mx-mention-topic-icon svg,
+.mx-mention-doc-icon svg {
   width: 13px;
   height: 13px;
 }
@@ -4968,13 +4986,65 @@ button.mx-brief-fold-title:hover {
   outline: none;
 }
 
+.mx-thread-title-input {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  margin: -3px 0 -3px -6px;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
 .mx-thread-heading {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--mx-fg);
   font-size: 13.5px;
   font-weight: 600;
   line-height: 18px;
+}
+
+.mx-thread-title-btn {
+  appearance: none;
+  border: none;
+  background: none;
+  padding: 1px 4px;
+  margin: -1px 0 -1px -4px;
+  border-radius: 5px;
+  min-width: 0;
+  max-width: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  color: inherit;
+  text-align: left;
+  transition: background-color 120ms ease;
+}
+
+.mx-thread-title-btn:hover,
+.mx-thread-title-btn:focus-visible {
+  background: var(--mx-hover);
+  outline: none;
+}
+
+.mx-thread-title-edit-ico {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  color: var(--mx-fg-5);
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.mx-thread-title-btn:hover .mx-thread-title-edit-ico,
+.mx-thread-title-btn:focus-visible .mx-thread-title-edit-ico {
+  opacity: 1;
 }
 
 .mx-thread-room {

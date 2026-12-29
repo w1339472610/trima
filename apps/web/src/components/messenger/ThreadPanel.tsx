@@ -6,10 +6,12 @@ import {
   BookmarkPlusIcon,
   ChevronLeftIcon,
   CircleCheckIcon,
+  ExternalLinkIcon,
   ListChecksIcon,
   Maximize2Icon,
   Minimize2Icon,
   MoreHorizontalIcon,
+  PencilIcon,
   RefreshCwIcon,
   RotateCcwIcon,
   Share2Icon,
@@ -28,7 +30,9 @@ import {
   MenuSubTrigger,
   MenuTrigger,
 } from "~/components/ui/menu";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 
+import { isElectron } from "~/env";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { LoadEarlierMessages } from "./LoadEarlierMessages";
 import { ForwardMessagesDialog, MultiSelectActionBar } from "./ForwardedBundleCard";
@@ -44,6 +48,7 @@ import {
   isTopicSubscribed,
   oneLine,
   resolveTopicState,
+  resolveTopicTitle,
   speakerName,
   type MxActions,
   type MxAssistant,
@@ -68,6 +73,7 @@ export function ThreadPanel(props: {
   readonly expanded?: boolean;
   readonly standalone?: boolean;
   readonly onToggleExpand?: () => void;
+  readonly onOpenStandalone?: () => void;
   readonly onRestoreDraftRef?: ((restore: (text: string) => boolean) => void) | undefined;
   /** The page runs on made-up content; nothing is uploaded. */
   readonly demo?: boolean;
@@ -179,7 +185,13 @@ export function ThreadPanel(props: {
           ? previousDistinctAssistant
           : undefined;
   const name = doer?.name ?? replies.at(-1)?.by ?? "";
-  const title = task?.title ?? (oneLine(root.text) || speakerName(space, root.by, props.userName));
+  const title = resolveTopicTitle(space, props.room.id, root.seq, {
+    root,
+    task,
+    fallback: speakerName(space, root.by, props.userName) || "话题",
+  });
+  const canRename =
+    actions.renameTopic !== undefined || (task !== undefined && actions.renameTask !== undefined);
   const showArchiveButton =
     !inProgress && (actions.archiveTopic !== undefined || allTopicTasks.length > 0);
   const archiveLabel = archived ? "重新打开" : "收尾";
@@ -220,16 +232,22 @@ export function ThreadPanel(props: {
   };
   const quoteRef = useRef<(text: string) => boolean>(() => false);
   const startRename = () => {
-    if (task === undefined || actions.renameTask === undefined) return;
+    if (!canRename) return;
     setDraftTitle(title);
     setRenaming(true);
   };
   const commitRename = () => {
     setRenaming(false);
-    if (task === undefined || actions.renameTask === undefined) return;
+    if (!canRename) return;
     const next = draftTitle.trim();
     if (!next || next === title) return;
-    actions.renameTask(task.id, next);
+    if (actions.renameTopic !== undefined) {
+      actions.renameTopic(props.room.id, root.seq, next);
+      return;
+    }
+    if (task !== undefined && actions.renameTask !== undefined) {
+      actions.renameTask(task.id, next);
+    }
   };
   const shareToRoom = (target: MxRoom) => {
     const latestReply = [...replies].reverse().find((reply) => oneLine(reply.text) !== "");
@@ -321,7 +339,7 @@ export function ThreadPanel(props: {
 
   return (
     <aside className="mx-drawer" data-kind="thread" aria-label="话题">
-      <div className="mx-drawer-head">
+      <div className={isElectron ? "mx-drawer-head drag-region" : "mx-drawer-head"}>
         <button
           type="button"
           className="mx-icon-btn mx-mobile-only-btn mx-mobile-back-btn"
@@ -333,8 +351,49 @@ export function ThreadPanel(props: {
         <div className="mx-thread-head-left">
           <div className="mx-thread-head-main">
             <div className="mx-thread-title-row">
-              <h2 className="mx-thread-heading">话题</h2>
-              {status}
+              {renaming ? (
+                <input
+                  type="text"
+                  className="mx-thread-rename-input mx-thread-title-input"
+                  aria-label="重命名话题"
+                  value={draftTitle}
+                  autoFocus
+                  onChange={(event) => setDraftTitle(event.target.value)}
+                  onBlur={commitRename}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      commitRename();
+                    } else if (event.key === "Escape") {
+                      event.preventDefault();
+                      setRenaming(false);
+                    }
+                  }}
+                />
+              ) : canRename ? (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <button
+                        type="button"
+                        className="mx-thread-title-btn"
+                        aria-label={`修改话题标题：${title}`}
+                        onClick={startRename}
+                      >
+                        <h2 className="mx-thread-heading">{title}</h2>
+                        <PencilIcon className="mx-thread-title-edit-ico" aria-hidden="true" />
+                      </button>
+                    }
+                  />
+                  <TooltipPopup>{title}</TooltipPopup>
+                </Tooltip>
+              ) : (
+                <Tooltip>
+                  <TooltipTrigger render={<h2 className="mx-thread-heading">{title}</h2>} />
+                  <TooltipPopup>{title}</TooltipPopup>
+                </Tooltip>
+              )}
+              {!renaming && status}
             </div>
             <div className="mx-thread-origin">
               <span className="mx-thread-origin-prefix">来自：</span>
@@ -395,6 +454,34 @@ export function ThreadPanel(props: {
               {archived ? <RotateCcwIcon /> : <CircleCheckIcon />}
             </button>
           )}
+          {props.onOpenStandalone !== undefined && !standalone ? (
+            <button
+              type="button"
+              className="mx-icon-btn"
+              aria-label="独立打开话题"
+              data-tip="独立打开话题"
+              data-tip-pos="below"
+              data-tip-align="end"
+              onClick={props.onOpenStandalone}
+            >
+              <ExternalLinkIcon />
+            </button>
+          ) : (
+            props.onToggleExpand !== undefined && (
+              <button
+                type="button"
+                className="mx-icon-btn"
+                aria-label={expandLabel}
+                data-tip={expandLabel}
+                data-tip-pos="below"
+                data-tip-align="end"
+                data-on={expanded || undefined}
+                onClick={props.onToggleExpand}
+              >
+                {expanded ? <Minimize2Icon /> : <Maximize2Icon />}
+              </button>
+            )
+          )}
           <Menu>
             <MenuTrigger
               render={
@@ -425,7 +512,7 @@ export function ThreadPanel(props: {
                   ))}
                 </MenuSubPopup>
               </MenuSub>
-              {task !== undefined && actions.renameTask !== undefined && (
+              {canRename && (
                 <MenuItem onClick={startRename}>
                   <SquarePenIcon className="size-4" />
                   <MenuItemLabel>重命名</MenuItemLabel>
@@ -449,19 +536,6 @@ export function ThreadPanel(props: {
               )}
             </MenuPopup>
           </Menu>
-          {props.onToggleExpand !== undefined && (
-            <button
-              type="button"
-              className="mx-icon-btn"
-              aria-label={expandLabel}
-              data-tip={expandLabel}
-              data-tip-pos="below"
-              data-on={expanded || undefined}
-              onClick={props.onToggleExpand}
-            >
-              {expanded ? <Minimize2Icon /> : <Maximize2Icon />}
-            </button>
-          )}
           {!standalone && (
             <button
               type="button"
@@ -476,30 +550,6 @@ export function ThreadPanel(props: {
           )}
         </div>
       </div>
-      {renaming && task !== undefined && (
-        <div className="mx-brief-wrap">
-          <div className="mx-brief">
-            <input
-              type="text"
-              className="mx-thread-rename-input"
-              aria-label="重命名话题"
-              value={draftTitle}
-              autoFocus
-              onChange={(event) => setDraftTitle(event.target.value)}
-              onBlur={commitRename}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  commitRename();
-                } else if (event.key === "Escape") {
-                  event.preventDefault();
-                  setRenaming(false);
-                }
-              }}
-            />
-          </div>
-        </div>
-      )}
       <div className="mx-scroll-wrap">
         <div className="mx-scroll" key={`scroll-${props.room.id}-${root.seq}`} ref={scrollRef}>
           <div className="mx-scroll-inner">

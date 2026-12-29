@@ -48,6 +48,7 @@ const DevicePanel = lazy(() =>
   import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
 );
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
+const LibraryDocRightPanel = lazy(() => import("../library/LibraryDocRightPanel"));
 
 type RightPanelTerminalProps = Omit<
   PersistentThreadTerminalPanelProps,
@@ -309,6 +310,18 @@ export function RightPanelSurfaceContent(props: {
               props.onCloseSurface(surface);
               useRightPanelStore.getState().show(threadRef);
             }}
+          />
+        </Suspense>
+      );
+    case "library-doc":
+      return (
+        <Suspense fallback={null}>
+          <LibraryDocRightPanel
+            key={surface.id}
+            environmentId={props.environmentId}
+            threadRef={threadRef}
+            surfaceId={surface.id}
+            docId={surface.docId}
           />
         </Suspense>
       );

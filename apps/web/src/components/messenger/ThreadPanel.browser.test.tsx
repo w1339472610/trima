@@ -105,7 +105,9 @@ it("attaches an inline avatar-relay pill below the dispatch message and supports
     { router: false },
   );
 
-  await expect.element(screen.getByRole("heading", { name: "话题" })).toBeVisible();
+  await expect
+    .element(screen.getByRole("heading", { name: "GLM-5.4 简单网页 demo" }))
+    .toBeVisible();
   await expect.element(screen.getByText("# trima 开发")).toBeVisible();
   expect(document.querySelector(".mx-brief")).toBeNull();
   await expect.element(screen.getByText("请帮我做一个 demo")).toBeVisible();
@@ -264,10 +266,12 @@ it("renders human-started topics directly without a brief card", async () => {
     { router: false },
   );
 
-  await expect.element(screen.getByRole("heading", { name: "话题" })).toBeVisible();
+  await expect
+    .element(screen.getByRole("heading", { name: "今天下午的发版要不要等 iOS 审核结果再一起发？" }))
+    .toBeVisible();
   await expect.element(screen.getByText("# trima 开发")).toBeVisible();
   await expect
-    .element(screen.getByText("今天下午的发版要不要等 iOS 审核结果再一起发？"))
+    .element(screen.getByText("今天下午的发版要不要等 iOS 审核结果再一起发？").last())
     .toBeVisible();
   expect(document.querySelector(".mx-brief")).toBeNull();
 });
@@ -895,7 +899,7 @@ it("supports multi-select to open a new topic directly or merge-forward, and ope
   await expect.element(screen.getByRole("button", { name: "全选话题" })).toBeVisible();
 
   // Select two messages and click "开新话题" (one-click, no modal).
-  await userEvent.click(screen.getByText("现在切房间全量拉 snapshot 有点慢"));
+  await userEvent.click(screen.getByText("现在切房间全量拉 snapshot 有点慢").last());
   await userEvent.click(screen.getByText("有两个方向：增量游标或者按房间懒加载"));
   await expect.element(screen.getByText("已选 2 条")).toBeVisible();
 
@@ -961,4 +965,68 @@ it("supports multi-select to open a new topic directly or merge-forward, and ope
   await expect.element(dialog).toBeVisible();
   await expect.element(dialog.getByText(CODER.name, { exact: true })).toBeVisible();
   await expect.element(dialog.getByText(`来自 #${ROOM.title} · 话题记录`)).toBeVisible();
+});
+
+it("displays the topic title inline, renames plain topics via header click, and opens standalone from the sidebar", async () => {
+  const renameTopic = vi.fn();
+  const onOpenStandalone = vi.fn();
+  const actions: MxActions = {
+    ...makeActions(),
+    renameTopic,
+  };
+  const root: MxMessage = {
+    seq: 77,
+    roomId: ROOM.id,
+    by: "lead",
+    at: 1_000,
+    text: "制作新年快乐网页",
+    kind: "answer",
+  };
+  const space: MxSpace = {
+    now: 2_000,
+    assistants: [LEAD, CODER],
+    rooms: [ROOM],
+    messages: [root],
+    topicTitles: {
+      [`${ROOM.id}:${root.seq}`]: "新年快乐网页优化",
+    },
+  };
+
+  await using screen = await render(
+    <div className="mx-root" style={{ width: 640, height: 600 }}>
+      <ThreadPanel
+        space={space}
+        room={ROOM}
+        sessions={[]}
+        root={root}
+        now={2_000}
+        userName="你"
+        actions={actions}
+        onOpenStandalone={onOpenStandalone}
+      />
+    </div>,
+    { router: false },
+  );
+
+  const titleButton = screen.getByRole("button", { name: "修改话题标题：新年快乐网页优化" });
+  await expect.element(titleButton).toBeVisible();
+
+  await userEvent.click(titleButton);
+  const input = screen.getByRole("textbox", { name: "重命名话题" });
+  await expect.element(input).toHaveValue("新年快乐网页优化");
+  await userEvent.clear(input);
+  await userEvent.type(input, "新春专题页{Enter}");
+  expect(renameTopic).toHaveBeenCalledExactlyOnceWith(ROOM.id, root.seq, "新春专题页");
+
+  const standaloneButton = screen.getByRole("button", { name: "独立打开话题" });
+  const moreButton = screen.getByRole("button", { name: "更多" }).first();
+  await expect.element(standaloneButton).toBeVisible();
+  expect(
+    Boolean(
+      standaloneButton.element().compareDocumentPosition(moreButton.element()) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    ),
+  ).toBe(true);
+  await userEvent.click(standaloneButton);
+  expect(onOpenStandalone).toHaveBeenCalledOnce();
 });

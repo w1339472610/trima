@@ -53,6 +53,7 @@ import {
   ChevronRight,
   FileDiff,
   Files,
+  FileText,
   Globe2,
   MessagesSquare,
   Plus,
@@ -126,6 +127,12 @@ import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import {
+  RightPanelRecentDocsPicker,
+  recentDocSourceLabel,
+  useRecentLibraryDocs,
+  type RecentLibraryDocChoice,
+} from "./library/RightPanelRecentDocs";
 
 export interface RightPanelTabsHandle {
   closeSelectedTabs: () => boolean;
@@ -173,6 +180,8 @@ export interface RightPanelTabsProps {
   onAddTerminal: () => void;
   onAddDiff: () => void;
   onAddFiles: () => void;
+  /** Absent where library documents are not offered. */
+  onOpenLibraryDoc?: ((doc: RecentLibraryDocChoice) => void) | undefined;
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
@@ -182,6 +191,7 @@ export interface RightPanelTabsProps {
   terminalAvailable: boolean;
   diffAvailable: boolean;
   filesAvailable: boolean;
+  libraryDocsAvailable?: boolean;
   pullRequestAvailable: boolean;
   pullRequestsAvailable: boolean;
   deviceAvailable: boolean;
@@ -210,6 +220,7 @@ const SURFACE_DISABLED_REASONS = {
   browser: msg("Browser previews are only available in the Trima desktop app."),
   terminal: msg("Terminal surfaces are only available from a project thread."),
   files: msg("Files are only available when a project is open."),
+  document: msg("Documents are only available when an environment is connected."),
   diff: msg("Diff is only available for server threads in Git repositories."),
   pullRequest: msg("This thread's branch has no pull request yet."),
   pullRequests: msg("This thread has no linked items."),
@@ -236,6 +247,7 @@ const SURFACE_UNAVAILABLE_HINTS = {
   browser: msg("Only available in the desktop app."),
   terminal: msg("Available when a project is open."),
   files: msg("Available when a project is open."),
+  document: msg("Available when an environment is connected."),
   diff: msg("Available for Git repositories."),
   pullRequest: msg("No pull request on this branch yet."),
   pullRequests: msg("No linked items available."),
@@ -351,12 +363,14 @@ function SurfaceMenuItem(props: {
 
 function RightPanelEmptyState(props: {
   open: boolean;
+  environmentId: EnvironmentId | null;
   onAddBrowser: () => void;
   onAddBrowserInProfile: (profileId: string) => void;
   browserProfiles: ReadonlyArray<{ readonly id: string; readonly name: string }>;
   onAddTerminal: () => void;
   onAddDiff: () => void;
   onAddFiles: () => void;
+  onOpenLibraryDoc?: ((doc: RecentLibraryDocChoice) => void) | undefined;
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
@@ -366,6 +380,7 @@ function RightPanelEmptyState(props: {
   terminalAvailable: boolean;
   diffAvailable: boolean;
   filesAvailable: boolean;
+  libraryDocsAvailable: boolean;
   pullRequestAvailable: boolean;
   pullRequestsAvailable: boolean;
   deviceAvailable: boolean;
@@ -375,6 +390,7 @@ function RightPanelEmptyState(props: {
   const gt = useGT();
   const messages = useMessages();
   const [highlight, setHighlight] = useState(-1);
+  const [showingRecentDocs, setShowingRecentDocs] = useState(false);
 
   const actions = [
     {
@@ -401,6 +417,18 @@ function RightPanelEmptyState(props: {
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.files),
       onClick: props.onAddFiles,
     },
+    ...(props.onOpenLibraryDoc
+      ? [
+          {
+            label: msg("Document"),
+            icon: FileText,
+            shortcut: "O",
+            available: props.libraryDocsAvailable,
+            disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.document),
+            onClick: () => setShowingRecentDocs(true),
+          },
+        ]
+      : []),
     {
       label: msg("Diff"),
       icon: FileDiff,
@@ -457,7 +485,7 @@ function RightPanelEmptyState(props: {
     availableActions.length === 0 ? -1 : Math.min(highlight, availableActions.length - 1);
 
   const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
-    if (!props.open) return;
+    if (!props.open || showingRecentDocs) return;
     const action = surfaceShortcutActionForKey(availableActions, event);
     if (!action) return;
     if (document.querySelector(LAUNCHER_SHORTCUT_BLOCKING_LAYERS)) return;
@@ -511,6 +539,19 @@ function RightPanelEmptyState(props: {
       </span>
     );
   };
+
+  if (showingRecentDocs && props.onOpenLibraryDoc) {
+    return (
+      <RightPanelRecentDocsPicker
+        environmentId={props.environmentId}
+        onBack={() => setShowingRecentDocs(false)}
+        onSelectDoc={(doc) => {
+          setShowingRecentDocs(false);
+          props.onOpenLibraryDoc?.(doc);
+        }}
+      />
+    );
+  }
 
   return (
     <div
@@ -647,6 +688,8 @@ function surfaceTitle(
       return resolve(msg("Thread"));
     case "workflow-run":
       return surface.title;
+    case "library-doc":
+      return surface.title?.trim() || resolve(msg("Document"));
     case "linked-thread":
       return linkedThreadTitle(surface, resolve(msg`Thread on ${{ label: surface.label }}`));
     case "preview": {
@@ -745,6 +788,8 @@ function SurfaceIcon({
       return <MessagesSquare className="size-3 shrink-0" />;
     case "workflow-run":
       return <WorkflowIcon className="size-3 shrink-0" />;
+    case "library-doc":
+      return <FileText className="size-3 shrink-0" />;
     case "device":
       return surface.target?.platform === "ios" ? (
         <AppleIcon className="size-3 shrink-0" />
@@ -1218,6 +1263,12 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     endId: string;
   } | null>(null);
   const [addSurfaceMenuOpen, setAddSurfaceMenuOpen] = useState(false);
+  const { docs: recentLibraryDocs, loading: recentLibraryDocsLoading } = useRecentLibraryDocs(
+    props.environmentId,
+    addSurfaceMenuOpen &&
+      props.onOpenLibraryDoc !== undefined &&
+      props.libraryDocsAvailable === true,
+  );
   const [tabScrollState, setTabScrollState] = useState({
     hasOverflow: false,
     canScrollLeft: false,
@@ -1304,6 +1355,23 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       disabledReason: messages(SURFACE_DISABLED_REASONS.files),
       onClick: props.onAddFiles,
     },
+    ...(props.onOpenLibraryDoc
+      ? [
+          {
+            label: msg("Document"),
+            icon: FileText,
+            shortcut: "O",
+            available: props.libraryDocsAvailable === true,
+            disabledReason: messages(SURFACE_DISABLED_REASONS.document),
+            onClick: () => {
+              const firstDoc = recentLibraryDocs[0];
+              if (firstDoc) {
+                props.onOpenLibraryDoc?.({ docId: firstDoc.id, title: firstDoc.title });
+              }
+            },
+          },
+        ]
+      : []),
     {
       label: msg("Diff"),
       icon: FileDiff,
@@ -1760,6 +1828,61 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                           </MenuSub>
                         );
                       }
+                      if (
+                        action.label === "Document" &&
+                        action.available &&
+                        props.onOpenLibraryDoc
+                      ) {
+                        const visibleRecentDocs = recentLibraryDocs.slice(0, 15);
+                        return (
+                          <MenuSub key={action.label}>
+                            <MenuSubTrigger
+                              className="[&>svg:last-child]:ms-0"
+                              aria-keyshortcuts={action.shortcut}
+                            >
+                              <Icon />
+                              {messages(action.label)}
+                              <MenuShortcut>{action.shortcut}</MenuShortcut>
+                            </MenuSubTrigger>
+                            <MenuSubPopup className="max-h-80 max-w-64 overflow-y-auto">
+                              {recentLibraryDocsLoading && visibleRecentDocs.length === 0 ? (
+                                <MenuItem disabled>
+                                  <span className="text-muted-foreground">
+                                    <T>Loading recent documents…</T>
+                                  </span>
+                                </MenuItem>
+                              ) : visibleRecentDocs.length === 0 ? (
+                                <MenuItem disabled>
+                                  <span className="text-muted-foreground">
+                                    <T>No recent documents</T>
+                                  </span>
+                                </MenuItem>
+                              ) : (
+                                visibleRecentDocs.map((doc) => (
+                                  <MenuItem
+                                    key={doc.id}
+                                    onClick={() => {
+                                      setAddSurfaceMenuOpen(false);
+                                      props.onOpenLibraryDoc?.({
+                                        docId: doc.id,
+                                        title: doc.title,
+                                      });
+                                    }}
+                                  >
+                                    <FileText className="size-3.5 shrink-0 text-muted-foreground" />
+                                    <span className="flex min-w-0 flex-1 flex-col">
+                                      <span className="truncate">{doc.title}</span>
+                                      <span className="truncate text-2xs text-muted-foreground">
+                                        {recentDocSourceLabel(doc)}
+                                      </span>
+                                    </span>
+                                  </MenuItem>
+                                ))
+                              )}
+                            </MenuSubPopup>
+                          </MenuSub>
+                        );
+                      }
                       return (
                         <SurfaceMenuItem
                           key={action.label}
@@ -1842,12 +1965,14 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         {props.activeSurfaceId === null ? (
           <RightPanelEmptyState
             open={props.open ?? true}
+            environmentId={props.environmentId}
             onAddBrowser={props.onAddBrowser}
             onAddBrowserInProfile={props.onAddBrowserInProfile}
             browserProfiles={browserProfiles}
             onAddTerminal={props.onAddTerminal}
             onAddDiff={props.onAddDiff}
             onAddFiles={props.onAddFiles}
+            onOpenLibraryDoc={props.onOpenLibraryDoc}
             onAddPullRequest={props.onAddPullRequest}
             onAddPullRequests={props.onAddPullRequests}
             onAddDevice={props.onAddDevice}
@@ -1856,6 +1981,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             terminalAvailable={props.terminalAvailable}
             diffAvailable={props.diffAvailable}
             filesAvailable={props.filesAvailable}
+            libraryDocsAvailable={props.libraryDocsAvailable === true}
             pullRequestAvailable={props.pullRequestAvailable}
             pullRequestsAvailable={props.pullRequestsAvailable}
             deviceAvailable={props.deviceAvailable}

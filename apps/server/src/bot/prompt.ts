@@ -9,7 +9,7 @@ import { BOT_REF_KEYWORDS, botRefKey } from "@t3tools/shared/botMentions";
 
 import { attachmentNames } from "./attachments.ts";
 
-/** What a `@会话[…]`, `@话题[…]`, or `@文件[…]` in the person's words stands for. */
+/** What a `@会话[…]`, `@话题[…]`, `@文件[…]`, or `@文档[…]` in the person's words stands for. */
 export type BotReference =
   | {
       readonly kind: "topic";
@@ -29,6 +29,14 @@ export type BotReference =
       readonly kind: "file";
       readonly title: string;
       /** Resolved local/workspace path when known. */
+      readonly path: string | undefined;
+    }
+  | {
+      readonly kind: "doc";
+      readonly title: string;
+      /** Resolved library document id when known. */
+      readonly docId: string | undefined;
+      /** Resolved local disk path when known. */
       readonly path: string | undefined;
     };
 
@@ -92,6 +100,16 @@ export function referenceBlock(references: ReadonlyArray<BotReference>): string 
       return reference.path !== undefined
         ? `${head}local document path \`${reference.path}\`; read this file directly as reference material.`
         : `${head}historical document or attachment in this channel; if the local path is unclear, inspect the source message via \`chat_history\` or ask the user.`;
+    }
+    if (reference.kind === "doc") {
+      if (reference.path !== undefined) {
+        const idHint = reference.docId !== undefined ? ` (docId: \`${reference.docId}\`)` : "";
+        return `${head}library document${idHint}, local path \`${reference.path}\`; read this file directly as reference material.`;
+      }
+      if (reference.docId !== undefined) {
+        return `${head}library document (docId: \`${reference.docId}\`); inspect it or its comments via library tools, or ask the user if needed.`;
+      }
+      return `${head}no matching library document found; ask the user to clarify which document.`;
     }
     return reference.threadId === undefined
       ? `${head}no matching T3 session found; ask the user to clarify which one.`

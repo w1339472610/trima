@@ -421,6 +421,7 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
       ? { topicSubscriptions: snapshot.topicSubscriptions }
       : {}),
     ...(snapshot.archivedTopics !== undefined ? { archivedTopics: snapshot.archivedTopics } : {}),
+    ...(snapshot.topicTitles !== undefined ? { topicTitles: snapshot.topicTitles } : {}),
     ...(snapshot.syncSessionMessages === false ? { syncSessionMessages: false } : {}),
     ...(snapshot.remotePeers !== undefined ? { remotePeers: snapshot.remotePeers } : {}),
     now,

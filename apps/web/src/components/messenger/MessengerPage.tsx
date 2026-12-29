@@ -870,6 +870,34 @@ export function MessengerPage(props: {
         else flash("已重命名");
       });
     },
+    renameTopic(roomId, seq, title) {
+      const trimmed = title.trim();
+      if (!trimmed) return;
+      const key = `${roomId}:${seq}`;
+      if (isMock) {
+        updateMockSpace((current) => ({
+          ...current,
+          topicTitles: {
+            ...current.topicTitles,
+            [key]: trimmed,
+          },
+          messages: current.messages.map((message) => {
+            if (message.task === undefined) return message;
+            const recordSeq = message.task.recordSeq ?? message.thread ?? message.seq;
+            if (message.task.roomId !== roomId || recordSeq !== seq) return message;
+            return { ...message, task: { ...message.task, title: trimmed } };
+          }),
+        }));
+        flash("已重命名");
+        return;
+      }
+      void botSpace
+        .command({ type: "renameTopic", channelId: roomId, thread: seq, title: trimmed })
+        .then((err) => {
+          if (err !== null) flash(err);
+          else flash("已重命名");
+        });
+    },
     setTopicSubscription(roomId, seq, subscribed) {
       if (isMock) {
         updateMockSpace((current) => ({
@@ -1721,12 +1749,20 @@ export function MessengerPage(props: {
                   onRestoreDraftRef={(restore) => {
                     threadRestoreDraftRef.current = restore;
                   }}
-                  {...(topicFillsConversation ||
-                  sidebarIsMobile ||
-                  standaloneTopic ||
-                  showingSession
+                  {...(sidebarIsMobile || standaloneTopic || showingSession
                     ? {}
-                    : { onToggleExpand: () => setDrawerExpanded((value) => !value) })}
+                    : {
+                        onOpenStandalone: () => {
+                          const key = `${room.id}:${root.seq}`;
+                          if (space.topicSubscriptions?.[key] !== true) {
+                            actions.setTopicSubscription?.(room.id, root.seq, true);
+                          }
+                          if (sidebar.state === "collapsed") {
+                            sidebar.setOpen(true);
+                          }
+                          go({ channel: room.id, thread: root.seq, solo: "1" }, { replace: false });
+                        },
+                      })}
                   demo={isMock}
                 />
               )}

@@ -7,7 +7,6 @@ import { useNavigate } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
   BookOpenIcon,
-  CheckIcon,
   ClockIcon,
   Code2Icon,
   CopyIcon,
@@ -22,14 +21,15 @@ import {
   ListTreeIcon,
   Loader2Icon,
   MessageSquareTextIcon,
+  MoreHorizontalIcon,
+  PanelRightOpenIcon,
   PaperclipIcon,
   PlusIcon,
   RotateCcwIcon,
-  SaveIcon,
   SearchIcon,
+  Share2Icon,
   StarIcon,
   Trash2Icon,
-  TypeIcon,
   UploadIcon,
 } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState, type ChangeEvent } from "react";
@@ -37,6 +37,7 @@ import { useEffect, useEffectEvent, useRef, useState, type ChangeEvent } from "r
 import { formatBytes } from "~/lib/formatBytes";
 import { cn } from "~/lib/utils";
 import { usePrimaryEnvironmentId } from "~/state/environments";
+import { globalRightPanelRef, useRightPanelStore } from "~/rightPanelStore";
 import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { AppRouteModal, AppRouteModalClose } from "../AppRouteModal";
@@ -44,11 +45,10 @@ import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { toastManager } from "../ui/toast";
 import {
-  LibraryBlockNoteEditor,
+  LibraryMilkdownEditor,
   type LibraryDocFontSize,
-  type LibraryDocTheme,
   type LibraryHeadingItem,
-} from "./LibraryBlockNoteEditor";
+} from "./LibraryMilkdownEditor";
 import { LibraryCommentsPanel } from "./LibraryCommentsPanel";
 
 type LibraryDocWidth = "standard" | "wide";
@@ -56,13 +56,11 @@ type LibraryDocWidth = "standard" | "wide";
 const DOC_STYLE_STORAGE_KEY = "trima:library:doc-style:v1";
 
 interface LibraryDocStylePref {
-  readonly theme: LibraryDocTheme;
   readonly fontSize: LibraryDocFontSize;
   readonly width: LibraryDocWidth;
 }
 
 const DEFAULT_DOC_STYLE: LibraryDocStylePref = {
-  theme: "default",
   fontSize: "md",
   width: "standard",
 };
@@ -72,29 +70,14 @@ function readStoredDocStyle(): LibraryDocStylePref {
     const raw = localStorage.getItem(DOC_STYLE_STORAGE_KEY);
     if (!raw) return DEFAULT_DOC_STYLE;
     const parsed = JSON.parse(raw) as Partial<LibraryDocStylePref>;
-    const theme: LibraryDocTheme =
-      parsed.theme === "feishu" || parsed.theme === "serif" || parsed.theme === "tech"
-        ? parsed.theme
-        : "default";
     const fontSize: LibraryDocFontSize =
       parsed.fontSize === "sm" || parsed.fontSize === "lg" ? parsed.fontSize : "md";
     const width: LibraryDocWidth = parsed.width === "wide" ? "wide" : "standard";
-    return { theme, fontSize, width };
+    return { fontSize, width };
   } catch {
     return DEFAULT_DOC_STYLE;
   }
 }
-
-const DOC_THEME_OPTIONS: ReadonlyArray<{
-  readonly id: LibraryDocTheme;
-  readonly label: string;
-  readonly desc: string;
-}> = [
-  { id: "default", label: "默认现代", desc: "Notion 极简无衬线" },
-  { id: "feishu", label: "飞书文档", desc: "柔和引用卡片与斑马纹表格" },
-  { id: "serif", label: "衬线纸感", desc: "宋体衬线与温润阅读底色" },
-  { id: "tech", label: "技术文档", desc: "等宽标题前缀与醒目代码" },
-];
 
 type ScopeFilter = "all" | "agent" | "mine";
 type NavSection =
@@ -161,6 +144,7 @@ function extractHeadingsFromMarkdown(markdown: string): ReadonlyArray<LibraryHea
 export function LibraryPage(props: { readonly initialDocId?: string | undefined }) {
   const environmentId = usePrimaryEnvironmentId();
   const navigate = useNavigate();
+  const openLibraryDocInRightPanel = useRightPanelStore((state) => state.openLibraryDoc);
 
   const runList = useAtomCommand(serverEnvironment.botLibraryList, {
     label: "load library docs",
@@ -218,6 +202,8 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [comments, setComments] = useState<ReadonlyArray<BotLibraryComment>>([]);
   const [selectedQuote, setSelectedQuote] = useState("");
+  const [draftAnchorTop, setDraftAnchorTop] = useState<number | null>(null);
+  const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
   const [docStyle, setDocStyle] = useState<LibraryDocStylePref>(readStoredDocStyle);
 
   const updateDocStyle = (patch: Partial<LibraryDocStylePref>) => {
@@ -750,37 +736,36 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
 
       {activeDoc !== null ? (
         <div className="flex min-h-0 flex-1 flex-col bg-background">
-          <header className="flex h-13 shrink-0 items-center gap-2 border-b border-border px-4">
+          <header className="flex h-14 shrink-0 items-center gap-2.5 border-b border-border px-4">
             <Button size="sm" variant="ghost-muted" onClick={() => void handleBackToList()}>
               <ArrowLeftIcon className="size-4" />
               <span>资料库</span>
             </Button>
 
-            <span className="h-4 w-px bg-border" />
+            <span className="h-5 w-px bg-border" />
 
-            <input
-              type="text"
-              value={editorTitle}
-              disabled={!activeDoc.editable}
-              onChange={(event) => {
-                const nextTitle = event.target.value;
-                titleRef.current = nextTitle;
-                setEditorTitle(nextTitle);
-                scheduleAutoSave();
-              }}
-              onBlur={() => {
-                if (dirtyRef.current) void flushSave();
-              }}
-              placeholder="输入文档标题…"
-              aria-label="文档标题"
-              className="min-w-0 flex-1 bg-transparent text-sm font-semibold text-foreground outline-none focus:outline-none focus-visible:outline-none focus-visible:ring-0"
-            />
-
-            <div className="flex shrink-0 items-center gap-1.5">
-              <span className="hidden items-center gap-1 rounded-full bg-muted/70 px-2.5 py-0.5 text-xs text-muted-foreground sm:inline-flex">
+            <div className="flex min-w-0 flex-1 flex-col justify-center">
+              <input
+                type="text"
+                value={editorTitle}
+                disabled={!activeDoc.editable}
+                onChange={(event) => {
+                  const nextTitle = event.target.value;
+                  titleRef.current = nextTitle;
+                  setEditorTitle(nextTitle);
+                  scheduleAutoSave();
+                }}
+                onBlur={() => {
+                  if (dirtyRef.current) void flushSave();
+                }}
+                placeholder="输入文档标题…"
+                aria-label="文档标题"
+                className="min-w-0 bg-transparent text-sm font-semibold leading-5 text-foreground outline-none focus:outline-none focus-visible:outline-none focus-visible:ring-0"
+              />
+              <span className="inline-flex items-center gap-1 text-2xs leading-3.5 text-muted-foreground">
                 {saveState === "saving" ? (
                   <>
-                    <Loader2Icon className="size-3 animate-spin" />
+                    <Loader2Icon className="size-2.5 animate-spin" />
                     <span>保存中…</span>
                   </>
                 ) : saveState === "dirty" ? (
@@ -788,56 +773,58 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
                 ) : saveState === "error" ? (
                   <span className="text-destructive">保存失败</span>
                 ) : (
-                  <>
-                    <CheckIcon className="size-3 text-success" />
-                    <span>已保存</span>
-                  </>
+                  <span>已保存</span>
                 )}
               </span>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1.5">
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label="在右侧边栏打开"
+                data-testid="library-open-right-panel"
+                onClick={() => {
+                  if (!environmentId) return;
+                  const ref = globalRightPanelRef(environmentId);
+                  openLibraryDocInRightPanel(ref, {
+                    docId: activeDoc.id,
+                    title: activeDoc.title || "未命名文档",
+                  });
+                  void navigate({ to: "/" });
+                }}
+              >
+                <PanelRightOpenIcon className="size-4" />
+              </Button>
+
+              <Button
+                size="sm"
+                data-testid="library-share-btn"
+                onClick={() => {
+                  const url = `${window.location.origin}/library?doc=${encodeURIComponent(activeDoc.id)}`;
+                  void navigator.clipboard?.writeText(url);
+                  toastManager.add({ type: "success", title: "已复制分享链接" });
+                }}
+              >
+                <Share2Icon className="size-3.5" />
+                <span>分享</span>
+              </Button>
 
               <Popover>
                 <PopoverTrigger
                   render={
                     <Button
-                      size="sm"
+                      size="icon-sm"
                       variant="ghost"
-                      aria-label="文档样式"
-                      data-testid="library-style-trigger"
+                      aria-label="更多操作"
+                      data-testid="library-more-trigger"
                     >
-                      <TypeIcon className="size-3.5" />
-                      <span>Aa</span>
+                      <MoreHorizontalIcon className="size-4" />
                     </Button>
                   }
                 />
-                <PopoverPopup align="end" sideOffset={6} className="w-72">
-                  <div className="flex flex-col gap-3">
-                    <div>
-                      <div className="mb-1.5 text-2xs font-medium text-muted-foreground">
-                        排版风格
-                      </div>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        {DOC_THEME_OPTIONS.map((opt) => (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            data-testid={`library-theme-${opt.id}`}
-                            onClick={() => updateDocStyle({ theme: opt.id })}
-                            className={cn(
-                              "flex flex-col items-start rounded-lg border px-2.5 py-2 text-left transition-colors cursor-pointer",
-                              docStyle.theme === opt.id
-                                ? "border-primary bg-primary/10 text-foreground"
-                                : "border-border bg-background text-foreground/80 hover:bg-accent/60",
-                            )}
-                          >
-                            <span className="text-xs font-medium">{opt.label}</span>
-                            <span className="mt-0.5 text-2xs text-muted-foreground">
-                              {opt.desc}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
+                <PopoverPopup align="end" sideOffset={6} className="w-64">
+                  <div className="flex flex-col gap-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-2xs font-medium text-muted-foreground">字号</span>
                       <div className="inline-flex rounded-lg bg-muted/70 p-0.5 text-xs">
@@ -865,13 +852,15 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-2xs font-medium text-muted-foreground">版心宽度</span>
-                      <div className="inline-flex rounded-lg bg-muted/70 p-0.5 text-xs">
+                    <div>
+                      <div className="mb-1.5 text-2xs font-medium text-muted-foreground">
+                        版心宽度
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
                         {(
                           [
-                            { id: "standard", label: "标准" },
-                            { id: "wide", label: "宽屏" },
+                            { id: "standard", label: "标准", barWidth: "w-6" },
+                            { id: "wide", label: "宽屏", barWidth: "w-9" },
                           ] as const
                         ).map((w) => (
                           <button
@@ -879,182 +868,205 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
                             type="button"
                             onClick={() => updateDocStyle({ width: w.id })}
                             className={cn(
-                              "rounded-md px-2.5 py-0.5 transition-colors cursor-pointer",
+                              "flex flex-col items-center gap-1.5 rounded-md border px-2 py-2 text-xs transition-colors cursor-pointer",
                               docStyle.width === w.id
-                                ? "bg-background font-medium text-foreground shadow-2xs"
-                                : "text-muted-foreground hover:text-foreground",
+                                ? "border-primary bg-primary/10 text-primary"
+                                : "border-border text-muted-foreground hover:bg-accent/60 hover:text-foreground",
                             )}
                           >
-                            {w.label}
+                            <span className="flex h-6 w-12 flex-col items-center justify-center gap-0.5 rounded-xs bg-foreground/6">
+                              <span
+                                className={cn(
+                                  "h-0.5 rounded-full bg-current opacity-70",
+                                  w.barWidth,
+                                )}
+                              />
+                              <span
+                                className={cn(
+                                  "h-0.5 rounded-full bg-current opacity-70",
+                                  w.barWidth,
+                                )}
+                              />
+                              <span
+                                className={cn(
+                                  "h-0.5 rounded-full bg-current opacity-50",
+                                  w.barWidth,
+                                )}
+                              />
+                            </span>
+                            <span>{w.label}</span>
                           </button>
                         ))}
                       </div>
+                    </div>
+
+                    <div className="border-t border-border/60 pt-2">
+                      <div className="mb-1.5 text-2xs font-medium text-muted-foreground">
+                        编辑模式
+                      </div>
+                      <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted/60 p-0.5 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (editorMode !== "wysiwyg") {
+                              setEditorMode("wysiwyg");
+                              setEditorMountKey((k) => k + 1);
+                            }
+                          }}
+                          className={cn(
+                            "inline-flex items-center justify-center gap-1 rounded-md py-1 transition-colors cursor-pointer",
+                            editorMode === "wysiwyg"
+                              ? "bg-background font-medium text-foreground shadow-2xs"
+                              : "text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          <EyeIcon className="size-3.5" />
+                          <span>富文本</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditorMode("source")}
+                          className={cn(
+                            "inline-flex items-center justify-center gap-1 rounded-md py-1 transition-colors cursor-pointer",
+                            editorMode === "source"
+                              ? "bg-background font-medium text-foreground shadow-2xs"
+                              : "text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          <Code2Icon className="size-3.5" />
+                          <span>源码</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col gap-0.5 border-t border-border/60 pt-1.5">
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleStar(activeDoc)}
+                        className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-accent cursor-pointer"
+                      >
+                        <StarIcon
+                          className={cn(
+                            "size-3.5",
+                            activeDoc.starred
+                              ? "fill-warning text-warning"
+                              : "text-muted-foreground",
+                          )}
+                        />
+                        <span>{activeDoc.starred ? "取消收藏" : "收藏文档"}</span>
+                      </button>
+                      {activeDoc.path && (
+                        <button
+                          type="button"
+                          onClick={() => handleCopyPath(activeDoc.path!)}
+                          className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-accent cursor-pointer"
+                        >
+                          <CopyIcon className="size-3.5 text-muted-foreground" />
+                          <span>复制文档路径</span>
+                        </button>
+                      )}
+                      {activeDoc.channelId && (
+                        <button
+                          type="button"
+                          onClick={() => handleJumpToSource(activeDoc)}
+                          className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-accent cursor-pointer"
+                        >
+                          <ExternalLinkIcon className="size-3.5 text-muted-foreground" />
+                          <span>前往来源频道</span>
+                        </button>
+                      )}
+                      {!activeDoc.deletedAt && (
+                        <>
+                          <div className="my-1 border-t border-border/60" />
+                          <button
+                            type="button"
+                            onClick={() => void handleTrashDoc(activeDoc)}
+                            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-destructive transition-colors hover:bg-destructive/10 cursor-pointer"
+                          >
+                            <Trash2Icon className="size-3.5" />
+                            <span>移入回收站</span>
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
                 </PopoverPopup>
               </Popover>
 
-              <Button
-                size="icon-sm"
-                variant={tocOpen ? "secondary" : "ghost"}
-                aria-label={tocOpen ? "隐藏标题目录" : "显示标题目录"}
-                title={tocOpen ? "隐藏标题目录" : "显示标题目录"}
-                data-testid="library-toc-toggle"
-                onClick={() => setTocOpen((prev) => !prev)}
-              >
-                <ListTreeIcon className="size-4" />
-              </Button>
-
-              <Button
-                size="sm"
-                variant={commentsOpen ? "secondary" : "ghost"}
-                aria-label="文档评论"
-                data-testid="library-comments-toggle"
-                onClick={() => setCommentsOpen((prev) => !prev)}
-              >
-                <MessageSquareTextIcon className="size-4" />
-                <span>{openCommentCount > 0 ? `评论 ${openCommentCount}` : "评论"}</span>
-              </Button>
-
-              <div className="inline-flex items-center rounded-lg border border-border bg-muted/40 p-0.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (editorMode !== "wysiwyg") {
-                      setEditorMode("wysiwyg");
-                      setEditorMountKey((k) => k + 1);
-                    }
-                  }}
-                  className={cn(
-                    "inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs transition-colors cursor-pointer",
-                    editorMode === "wysiwyg"
-                      ? "bg-background font-medium text-foreground shadow-2xs"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  <EyeIcon className="size-3.5" />
-                  <span>富文本</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEditorMode("source")}
-                  className={cn(
-                    "inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs transition-colors cursor-pointer",
-                    editorMode === "source"
-                      ? "bg-background font-medium text-foreground shadow-2xs"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  <Code2Icon className="size-3.5" />
-                  <span>源码</span>
-                </button>
-              </div>
-
-              {activeDoc.editable && (
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label="立即保存"
-                  title="保存 (⌘S)"
-                  onClick={() => void flushSave()}
-                >
-                  <SaveIcon className="size-4" />
-                </Button>
-              )}
-
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label={activeDoc.starred ? "取消收藏" : "收藏"}
-                title={activeDoc.starred ? "取消收藏" : "收藏"}
-                onClick={() => void handleToggleStar(activeDoc)}
-              >
-                <StarIcon
-                  className={cn("size-4", activeDoc.starred && "fill-warning text-warning")}
-                />
-              </Button>
-
-              {activeDoc.path && (
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label="复制本地路径"
-                  title={`复制路径：${activeDoc.path}`}
-                  onClick={() => handleCopyPath(activeDoc.path!)}
-                >
-                  <CopyIcon className="size-4" />
-                </Button>
-              )}
-
-              {activeDoc.channelId && (
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label="前往来源频道"
-                  title={`前往来源：${activeDoc.channelName ?? activeDoc.channelId}`}
-                  onClick={() => handleJumpToSource(activeDoc)}
-                >
-                  <ExternalLinkIcon className="size-4" />
-                </Button>
-              )}
-
-              {!activeDoc.deletedAt && (
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label="移入回收站"
-                  title="移入回收站"
-                  onClick={() => void handleTrashDoc(activeDoc)}
-                >
-                  <Trash2Icon className="size-4 text-muted-foreground hover:text-destructive" />
-                </Button>
-              )}
-
               <AppRouteModalClose />
             </div>
           </header>
 
-          <div className="flex items-center justify-between border-b border-border/60 bg-muted/20 px-6 py-1.5 text-xs text-muted-foreground">
-            <div className="flex items-center gap-2 truncate">
-              <span>{sourceBadgeLabel(activeDoc)}</span>
-              <span>·</span>
-              <span>{activeDoc.authorName ?? "我"}</span>
-              <span>·</span>
-              <span>{formatBytes(activeDoc.sizeBytes)}</span>
-              {activeDoc.sourceKind === "attachment" && (
-                <span className="rounded bg-primary/10 px-1.5 py-0.5 text-2xs text-primary">
-                  编辑后将自动转存为资料库副本，原聊天附件不受影响
-                </span>
-              )}
-            </div>
-            <span className="shrink-0">更新于 {formatShortTime(activeDoc.updatedAt)}</span>
-          </div>
+          <div className="relative flex min-h-0 flex-1 overflow-hidden">
+            {/* Feishu floating left outline button when TOC is collapsed */}
+            {!tocOpen && (
+              <button
+                type="button"
+                aria-label="显示标题目录"
+                data-testid="library-toc-toggle"
+                onClick={() => setTocOpen(true)}
+                className="absolute top-6 left-4 z-20 inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer max-md:hidden"
+              >
+                <ListTreeIcon className="size-4" />
+              </button>
+            )}
 
-          <div className="flex min-h-0 flex-1 overflow-hidden">
+            {/* Feishu floating right comment pill + yellow count badge when comments panel is closed */}
+            {!commentsOpen && (
+              <div className="absolute top-6 right-5 z-20 flex flex-col items-center gap-2.5">
+                <button
+                  type="button"
+                  aria-label="展开评论"
+                  data-testid="library-comments-toggle"
+                  onClick={() => setCommentsOpen(true)}
+                  className="inline-flex size-9 items-center justify-center rounded-xl border border-border/80 bg-card text-foreground shadow-sm transition-colors hover:bg-accent cursor-pointer"
+                >
+                  <MessageSquareTextIcon className="size-4" />
+                </button>
+                {openCommentCount > 0 && (
+                  <button
+                    type="button"
+                    aria-label={`查看 ${openCommentCount} 条评论`}
+                    onClick={() => setCommentsOpen(true)}
+                    className="inline-flex min-w-6 items-center justify-center rounded-md px-1.5 py-0.5 text-2xs font-semibold text-foreground shadow-xs tabular-nums cursor-pointer"
+                    style={{ background: "#ffc60a", color: "#1f2329" }}
+                  >
+                    {openCommentCount}
+                  </button>
+                )}
+              </div>
+            )}
+
             {tocOpen && (
               <aside
                 data-testid="library-toc-sidebar"
-                className="flex w-52 shrink-0 flex-col border-r border-border/70 bg-sidebar/40 px-3 py-3 max-md:hidden"
+                className="flex w-48 shrink-0 flex-col bg-background px-4 pt-6 pb-4 max-md:hidden"
               >
-                <div className="mb-2 flex items-center justify-between px-1.5 text-2xs font-medium text-muted-foreground">
-                  <span>目录</span>
-                  {headings.length > 0 && <span className="tabular-nums">{headings.length}</span>}
+                <div className="mb-2 flex items-center justify-between px-1 text-muted-foreground">
+                  <button
+                    type="button"
+                    aria-label="收起目录"
+                    onClick={() => setTocOpen(false)}
+                    className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
+                  >
+                    <span className="text-sm leading-none">«</span>
+                  </button>
                 </div>
                 {headings.length === 0 ? (
-                  <div className="px-1.5 py-2 text-xs text-muted-foreground/75">
-                    输入标题（# 或 /h1）后将自动生成目录
+                  <div className="px-1 py-2 text-xs text-muted-foreground/60">
+                    输入标题自动生成目录
                   </div>
                 ) : (
-                  <nav className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto">
+                  <nav className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
                     {headings.map((item) => {
                       const indentClass =
                         item.level <= 1
-                          ? "pl-1.5 font-medium"
+                          ? "pl-1"
                           : item.level === 2
                             ? "pl-3.5"
                             : item.level === 3
-                              ? "pl-5.5 text-muted-foreground"
-                              : "pl-7.5 text-muted-foreground";
+                              ? "pl-6"
+                              : "pl-8";
                       return (
                         <button
                           key={item.id}
@@ -1062,16 +1074,16 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
                           onClick={() => {
                             setActiveHeadingId(item.id);
                             const el = document.querySelector(
-                              `[data-blocknote-root] [data-id="${CSS.escape(item.id)}"]`,
+                              `[data-milkdown-root] [data-id="${CSS.escape(item.id)}"]`,
                             );
                             el?.scrollIntoView({ behavior: "smooth", block: "start" });
                           }}
                           className={cn(
-                            "w-full truncate rounded-md py-1 pr-2 text-left text-xs transition-colors cursor-pointer",
+                            "w-full truncate rounded py-1 pr-2 text-left text-xs transition-colors cursor-pointer",
                             indentClass,
                             activeHeadingId === item.id
-                              ? "bg-accent font-medium text-foreground"
-                              : "text-foreground/80 hover:bg-accent/60 hover:text-foreground",
+                              ? "font-medium text-primary"
+                              : "text-muted-foreground hover:text-foreground",
                           )}
                         >
                           {item.text}
@@ -1092,16 +1104,50 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
               ) : editorMode === "wysiwyg" ? (
                 <div
                   className={cn(
-                    "mx-auto py-4 transition-[max-width] duration-150",
+                    "mx-auto pt-8 pb-8 transition-[max-width] duration-150",
                     docStyle.width === "wide" ? "max-w-5xl" : "max-w-3xl",
                   )}
                 >
-                  <LibraryBlockNoteEditor
+                  {/* Feishu-style Page Header (Title + Author + Modified Time) inside canvas */}
+                  <div className="px-14 pb-4 max-md:px-7">
+                    <h1 className="text-3xl font-semibold tracking-tight text-foreground">
+                      {activeDoc.title || "请输入标题"}
+                    </h1>
+                    <div className="mt-2.5 flex items-center gap-2 text-xs text-muted-foreground">
+                      <span className="inline-flex size-5 items-center justify-center rounded-full bg-primary/15 text-2xs font-medium text-primary">
+                        {(activeDoc.authorName ?? "我").slice(0, 1).toUpperCase()}
+                      </span>
+                      <span>{activeDoc.authorName ?? "我"}</span>
+                      <span className="text-border">|</span>
+                      <span>{formatShortTime(activeDoc.updatedAt)} 修改</span>
+                      {activeDoc.sourceKind === "attachment" && (
+                        <span className="ml-1 rounded bg-primary/10 px-1.5 py-0.5 text-2xs text-primary">
+                          编辑后自动转存为资料库副本
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <LibraryMilkdownEditor
                     key={`${activeDoc.id}:${editorMountKey}`}
                     defaultValue={editorContent}
                     readOnly={!activeDoc.editable}
-                    docTheme={docStyle.theme}
                     docFontSize={docStyle.fontSize}
+                    commentAnchors={comments
+                      .filter((c) => !c.resolvedAt && Boolean(c.quote?.trim()))
+                      .map((c) => ({ id: c.id, quote: c.quote!.trim() }))}
+                    activeCommentId={activeCommentId}
+                    draftCommentQuote={commentsOpen ? selectedQuote : null}
+                    onCommentClick={(commentId) => {
+                      if (commentId === "__draft__") return;
+                      setActiveCommentId(commentId);
+                      setCommentsOpen(true);
+                      window.setTimeout(() => {
+                        const card = document.querySelector(
+                          `[data-comment-card-id="${CSS.escape(commentId)}"]`,
+                        );
+                        card?.scrollIntoView({ behavior: "smooth", block: "center" });
+                      }, 60);
+                    }}
                     onChange={(nextMarkdown) => {
                       contentRef.current = nextMarkdown;
                       setEditorContent(nextMarkdown);
@@ -1110,6 +1156,11 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
                     onHeadingsChange={setHeadings}
                     onSelectionTextChange={(text) => {
                       setSelectedQuote(text);
+                    }}
+                    onRequestComment={(quote, anchorTop) => {
+                      setSelectedQuote(quote);
+                      setDraftAnchorTop(typeof anchorTop === "number" ? anchorTop : null);
+                      setCommentsOpen(true);
                     }}
                     onSave={() => void flushSave()}
                   />
@@ -1144,7 +1195,20 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
               <LibraryCommentsPanel
                 comments={comments}
                 selectedQuote={selectedQuote}
-                onClearQuote={() => setSelectedQuote("")}
+                draftAnchorTop={draftAnchorTop}
+                activeCommentId={activeCommentId}
+                onSelectComment={(comment) => {
+                  setActiveCommentId(comment.id);
+                  const markEl = document.querySelector(
+                    `[data-milkdown-root] [data-comment-id="${CSS.escape(comment.id)}"]`,
+                  );
+                  markEl?.scrollIntoView({ behavior: "smooth", block: "center" });
+                }}
+                onClearQuote={() => {
+                  setSelectedQuote("");
+                  setDraftAnchorTop(null);
+                }}
+                onClose={() => setCommentsOpen(false)}
                 onAddComment={handleAddComment}
                 onReplyComment={handleReplyComment}
                 onResolveComment={handleResolveComment}

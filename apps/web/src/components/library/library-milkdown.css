@@ -1,0 +1,1723 @@
+/* Mira-aligned Feishu-style Milkdown document editor design system */
+@import "katex/dist/katex.min.css";
+
+[data-milkdown-root] {
+  min-height: 100%;
+  position: relative;
+  transition: background-color 180ms ease;
+  --fs-text: #1f2329;
+  --fs-caption: #646a73;
+  --fs-placeholder: #8f959e;
+  --fs-disabled: #bbbfc4;
+  --fs-line: #dee0e3;
+  --fs-divider: rgba(31, 35, 41, 0.15);
+  --fs-fill: #f5f6f7;
+  --fs-fill-2: #f2f3f5;
+  --fs-hover: rgba(31, 35, 41, 0.08);
+  --fs-brand: #1456f0;
+  --fs-brand-hover: #336df4;
+  --fs-block-hover: rgba(20, 86, 240, 0.1);
+  --fs-selected: rgba(20, 86, 240, 0.18);
+  --fs-text-selected: rgba(20, 86, 240, 0.31);
+  --fs-quote-bar: #bbbfc4;
+  --fs-check: #1f2329;
+  --tb-ink: #2b2f36;
+  --tb-border: #dee0e3;
+  --tb-hover: #f2f3f5;
+  --tb-on: #1456f0;
+  --tb-wash: #e8f0ff;
+  --doc-dropdown-bg: #ffffff;
+  --doc-dropdown-border: #e5e6eb;
+  --doc-dropdown-shadow: 0 2px 6px rgba(0, 0, 0, 0.06), 0 12px 32px -8px rgba(0, 0, 0, 0.16);
+}
+
+.dark [data-milkdown-root] {
+  --fs-text: #ebebeb;
+  --fs-caption: #a6a6a6;
+  --fs-placeholder: #757575;
+  --fs-disabled: #5f5f5f;
+  --fs-line: #434343;
+  --fs-divider: rgba(235, 235, 235, 0.15);
+  --fs-fill: #292929;
+  --fs-fill-2: #292929;
+  --fs-hover: rgba(235, 235, 235, 0.08);
+  --fs-brand: #4c88ff;
+  --fs-brand-hover: #70a0ff;
+  --fs-block-hover: rgba(76, 136, 255, 0.16);
+  --fs-selected: rgba(76, 136, 255, 0.26);
+  --fs-text-selected: rgba(76, 136, 255, 0.38);
+  --fs-quote-bar: #5f5f5f;
+  --fs-check: #757575;
+  --tb-ink: #e6e8eb;
+  --tb-border: #505359;
+  --tb-hover: rgba(255, 255, 255, 0.09);
+  --tb-on: #82afff;
+  --tb-wash: rgba(76, 136, 255, 0.2);
+  --doc-dropdown-bg: #222429;
+  --doc-dropdown-border: #3e4148;
+  --doc-dropdown-shadow: 0 2px 8px rgba(0, 0, 0, 0.45), 0 12px 32px -8px rgba(0, 0, 0, 0.7);
+}
+
+/* ==================== Core Mira Feishu Design Tokens (Light) ==================== */
+[data-milkdown-root] [data-doc-editor],
+.doc-editor.is-feishu {
+  --fs-text: #1f2329;
+  --fs-caption: #646a73;
+  --fs-placeholder: #8f959e;
+  --fs-disabled: #bbbfc4;
+  --fs-line: #dee0e3;
+  --fs-divider: rgba(31, 35, 41, 0.15);
+  --fs-fill: #f5f6f7;
+  --fs-fill-2: #f2f3f5;
+  --fs-hover: rgba(31, 35, 41, 0.08);
+  --fs-brand: #1456f0;
+  --fs-brand-hover: #336df4;
+  --fs-block-hover: rgba(20, 86, 240, 0.1);
+  --fs-selected: rgba(20, 86, 240, 0.18);
+  --fs-text-selected: rgba(20, 86, 240, 0.31);
+  --fs-quote-bar: #bbbfc4;
+  --fs-check: #1f2329;
+  --fs-mono:
+    ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, "Courier New", monospace;
+
+  --tb-ink: #2b2f36;
+  --tb-border: #dee0e3;
+  --tb-hover: #f2f3f5;
+  --tb-on: #1456f0;
+  --tb-wash: #e8f0ff;
+
+  --dt-head-bg: var(--fs-fill-2);
+  --dt-line: var(--fs-line);
+  --dt-freeze-line: var(--fs-disabled);
+
+  --doc-dropdown-bg: var(--popover, var(--card, #ffffff));
+  --doc-dropdown-border: var(--border, #dee0e3);
+  --doc-dropdown-shadow: 0 2px 6px rgba(0, 0, 0, 0.08), 0 12px 32px -8px rgba(0, 0, 0, 0.18);
+}
+
+/* ==================== Core Mira Feishu Design Tokens (Dark) ==================== */
+.dark [data-milkdown-root] [data-doc-editor],
+.dark .doc-editor.is-feishu {
+  --fs-text: #ebebeb;
+  --fs-caption: #a6a6a6;
+  --fs-placeholder: #757575;
+  --fs-disabled: #5f5f5f;
+  --fs-line: #434343;
+  --fs-divider: rgba(235, 235, 235, 0.15);
+  --fs-fill: #292929;
+  --fs-fill-2: #292929;
+  --fs-hover: rgba(235, 235, 235, 0.08);
+  --fs-brand: #4c88ff;
+  --fs-brand-hover: #70a0ff;
+  --fs-block-hover: rgba(76, 136, 255, 0.16);
+  --fs-selected: rgba(76, 136, 255, 0.26);
+  --fs-text-selected: rgba(76, 136, 255, 0.38);
+  --fs-quote-bar: #5f5f5f;
+  --fs-check: #757575;
+
+  --tb-ink: #e6e8eb;
+  --tb-border: #505359;
+  --tb-hover: rgba(255, 255, 255, 0.09);
+  --tb-on: #82afff;
+  --tb-wash: rgba(76, 136, 255, 0.2);
+
+  --doc-dropdown-bg: var(--card, #222429);
+  --doc-dropdown-border: var(--border, #3e4148);
+  --doc-dropdown-shadow: 0 2px 8px rgba(0, 0, 0, 0.4), 0 12px 32px -8px rgba(0, 0, 0, 0.65);
+}
+
+/* ==================== Prose Container ==================== */
+.doc-editor .milkdown {
+  min-height: 520px;
+}
+
+.doc-editor.is-feishu .doc-prose {
+  outline: none;
+  padding: 20px 44px 140px 56px;
+  font-size: 16px;
+  line-height: 26px;
+  color: var(--fs-text);
+  caret-color: var(--fs-text);
+  letter-spacing: 0;
+  word-break: break-word;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+@media (max-width: 768px) {
+  .doc-editor.is-feishu .doc-prose {
+    padding: 12px 20px 80px 28px;
+  }
+}
+
+/* Font size presets */
+[data-milkdown-root][data-doc-size="sm"] .doc-editor.is-feishu .doc-prose {
+  font-size: 14px;
+  line-height: 23px;
+}
+
+[data-milkdown-root][data-doc-size="md"] .doc-editor.is-feishu .doc-prose {
+  font-size: 16px;
+  line-height: 26px;
+}
+
+[data-milkdown-root][data-doc-size="lg"] .doc-editor.is-feishu .doc-prose {
+  font-size: 17px;
+  line-height: 30px;
+}
+
+.doc-editor.is-feishu .doc-prose ::selection {
+  background: var(--fs-text-selected);
+  color: inherit;
+}
+
+.doc-editor.is-feishu .doc-prose > * + * {
+  margin-top: 0;
+}
+
+/* Empty editor placeholder */
+.doc-editor.is-feishu .doc-prose p.is-empty-hint::before {
+  content: attr(data-placeholder);
+  color: var(--fs-disabled);
+  pointer-events: none;
+  float: left;
+  height: 0;
+}
+
+/* ==================== Paragraphs & Strong ==================== */
+.doc-editor.is-feishu .doc-prose > p,
+.doc-editor.is-feishu .doc-prose > ul,
+.doc-editor.is-feishu .doc-prose > ol {
+  margin: 8px 0;
+}
+
+.doc-editor.is-feishu .doc-prose strong {
+  font-weight: 600;
+  color: inherit;
+}
+
+.doc-editor.is-feishu .doc-prose em {
+  font-style: italic;
+}
+
+.doc-editor.is-feishu .doc-prose del,
+.doc-editor.is-feishu .doc-prose s {
+  text-decoration: line-through;
+  color: var(--fs-caption);
+}
+
+/* ==================== Headings ==================== */
+.doc-editor.is-feishu .doc-prose :is(h1, h2, h3, h4, h5, h6) {
+  color: var(--fs-text);
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0;
+  text-wrap: wrap;
+  scroll-margin-top: 24px;
+}
+
+.doc-editor.is-feishu .doc-prose > h1 {
+  font-size: 26px;
+  margin: 26px 0 10px;
+}
+
+.doc-editor.is-feishu .doc-prose > h2 {
+  font-size: 22px;
+  margin: 22px 0 8px;
+}
+
+.doc-editor.is-feishu .doc-prose > h3 {
+  font-size: 20px;
+  margin: 20px 0 8px;
+}
+
+.doc-editor.is-feishu .doc-prose > h4 {
+  font-size: 18px;
+  margin: 18px 0 8px;
+}
+
+.doc-editor.is-feishu .doc-prose > h5 {
+  font-size: 16px;
+  margin: 18px 0 8px;
+}
+
+.doc-editor.is-feishu .doc-prose > h6 {
+  font-size: 16px;
+  margin: 16px 0 8px;
+}
+
+.doc-editor.is-feishu .doc-prose > h1:first-child {
+  font-size: 34px;
+  line-height: 1.625;
+  min-height: 55px;
+  margin: 0 0 22px;
+  letter-spacing: -0.01em;
+}
+
+/* ==================== Lists & Task Lists ==================== */
+.doc-editor.is-feishu .doc-prose ul,
+.doc-editor.is-feishu .doc-prose ol {
+  padding-left: 24px;
+}
+
+.doc-editor.is-feishu .doc-prose li {
+  margin: 8px 0;
+}
+
+.doc-editor.is-feishu .doc-prose li > p {
+  margin: 0;
+}
+
+.doc-editor.is-feishu .doc-prose li > :is(ul, ol) {
+  margin: 8px 0 0;
+}
+
+.doc-editor.is-feishu .doc-prose li::marker {
+  color: var(--fs-brand);
+}
+
+.doc-editor.is-feishu .doc-prose ol > li::marker {
+  font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+}
+
+.doc-editor.is-feishu .doc-prose ul {
+  list-style-type: disc;
+}
+
+.doc-editor.is-feishu .doc-prose :is(ul, ol) ul {
+  list-style-type: circle;
+}
+
+.doc-editor.is-feishu .doc-prose :is(ul, ol) :is(ul, ol) ul {
+  list-style-type: square;
+}
+
+.doc-editor.is-feishu .doc-prose :is(ul, ol) :is(ul, ol) :is(ul, ol) ul {
+  list-style-type: disc;
+}
+
+.doc-editor.is-feishu .doc-prose ol {
+  list-style-type: decimal;
+}
+
+.doc-editor.is-feishu .doc-prose :is(ul, ol) ol {
+  list-style-type: lower-alpha;
+}
+
+.doc-editor.is-feishu .doc-prose :is(ul, ol) :is(ul, ol) ol {
+  list-style-type: lower-roman;
+}
+
+.doc-editor.is-feishu .doc-prose :is(ul, ol) :is(ul, ol) :is(ul, ol) ol {
+  list-style-type: decimal;
+}
+
+/* Task items (GFM checklist) */
+.doc-editor.is-feishu .doc-prose li[data-item-type="task"] {
+  position: relative;
+  list-style: none;
+  margin-left: -24px;
+  padding-left: 24px;
+}
+
+.doc-editor.is-feishu .doc-prose li[data-item-type="task"]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 5px;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  border: 1px solid var(--fs-check);
+  background: transparent;
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease-out,
+    border-color 0.12s ease-out;
+}
+
+.doc-editor.is-feishu .doc-prose li[data-item-type="task"]:hover::before {
+  border-color: var(--fs-brand);
+}
+
+.doc-editor.is-feishu .doc-prose li[data-item-type="task"][data-checked="true"]::before {
+  border-color: var(--fs-brand);
+  background: var(--fs-brand)
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.6 8.2l2.9 2.9 5.9-6.2' fill='none' stroke='white' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    center / 14px no-repeat;
+}
+
+.doc-editor.is-feishu .doc-prose li[data-item-type="task"][data-checked="true"] > p:first-child {
+  color: var(--fs-caption);
+  text-decoration: line-through;
+  text-decoration-color: var(--fs-caption);
+}
+
+/* ==================== Blockquote & 5-color Callout Cards ==================== */
+.doc-editor.is-feishu .doc-prose blockquote {
+  position: relative;
+  margin: 8px 0;
+  padding-left: 12px;
+  border-left: 0;
+  color: var(--fs-caption);
+}
+
+.doc-editor.is-feishu .doc-prose blockquote::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--fs-quote-bar);
+}
+
+.doc-editor.is-feishu .doc-prose blockquote > p {
+  margin: 8px 0;
+}
+
+.doc-editor.is-feishu .doc-prose blockquote > :first-child {
+  margin-top: 0;
+}
+
+.doc-editor.is-feishu .doc-prose blockquote > :last-child {
+  margin-bottom: 0;
+}
+
+/* Mira Callouts: [!NOTE], [!TIP], [!IMPORTANT], [!WARNING], [!CAUTION] */
+.doc-editor .doc-prose blockquote.mira-callout {
+  position: relative;
+  margin: 12px 0;
+  padding: 12px 16px 12px 44px;
+  border-left: 0;
+  border-radius: 8px;
+  color: var(--fs-text);
+  background: var(--qc-bg, var(--fs-fill));
+}
+
+.doc-editor .doc-prose blockquote.mira-callout::before {
+  display: none;
+}
+
+.doc-editor .doc-prose blockquote.mira-callout::after {
+  content: "";
+  position: absolute;
+  left: 16px;
+  top: 14px;
+  width: 18px;
+  height: 18px;
+  background: var(--qc-ink, var(--fs-caption));
+  -webkit-mask: var(--qc-icon) center / 18px 18px no-repeat;
+  mask: var(--qc-icon) center / 18px 18px no-repeat;
+}
+
+.doc-editor .doc-prose blockquote.mira-callout--note {
+  --qc-bg: #eff4ff;
+  --qc-ink: #3370ff;
+  --qc-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm0 4.6a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3ZM13.3 18h-2.6v-7.4h2.6Z'/%3E%3C/svg%3E");
+}
+
+.doc-editor .doc-prose blockquote.mira-callout--tip {
+  --qc-bg: #eefbf2;
+  --qc-ink: #2ea44f;
+  --qc-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2a7 7 0 0 0-4 12.7V16a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-1.3A7 7 0 0 0 12 2Zm-3 17h6v.6a3 3 0 0 1-6 0Z'/%3E%3C/svg%3E");
+}
+
+.doc-editor .doc-prose blockquote.mira-callout--important {
+  --qc-bg: #f3efff;
+  --qc-ink: #7048e8;
+  --qc-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm-1.2 5h2.4v8h-2.4Zm0 9.8h2.4V19h-2.4Z'/%3E%3C/svg%3E");
+}
+
+.doc-editor .doc-prose blockquote.mira-callout--warning {
+  --qc-bg: #fff7e8;
+  --qc-ink: #d97706;
+  --qc-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 3 1.8 20.5h20.4Zm-1.1 6.6h2.2v5.6h-2.2Zm0 7h2.2v2.2h-2.2Z'/%3E%3C/svg%3E");
+}
+
+.doc-editor .doc-prose blockquote.mira-callout--caution {
+  --qc-bg: #fff0f0;
+  --qc-ink: #dc2626;
+  --qc-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M8 2h8l6 6v8l-6 6H8l-6-6V8Zm2.9 5h2.2v6.4h-2.2Zm0 8h2.2v2.2h-2.2Z'/%3E%3C/svg%3E");
+}
+
+.dark .doc-editor .doc-prose blockquote.mira-callout--note {
+  --qc-bg: #1b2a44;
+  --qc-ink: #7aa2ff;
+}
+
+.dark .doc-editor .doc-prose blockquote.mira-callout--tip {
+  --qc-bg: #13291c;
+  --qc-ink: #5fd07f;
+}
+
+.dark .doc-editor .doc-prose blockquote.mira-callout--important {
+  --qc-bg: #241b3d;
+  --qc-ink: #a78bfa;
+}
+
+.dark .doc-editor .doc-prose blockquote.mira-callout--warning {
+  --qc-bg: #33240d;
+  --qc-ink: #f2b34c;
+}
+
+.dark .doc-editor .doc-prose blockquote.mira-callout--caution {
+  --qc-bg: #351414;
+  --qc-ink: #f87171;
+}
+
+/* ==================== Horizontal Rule ==================== */
+.doc-editor.is-feishu .doc-prose hr {
+  height: 1px;
+  margin: 20px 0;
+  border: 0;
+  background: var(--fs-divider);
+}
+
+/* ==================== Links ==================== */
+.doc-editor.is-feishu .doc-prose a {
+  color: var(--fs-brand);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.doc-editor.is-feishu .doc-prose a:hover {
+  color: var(--fs-brand-hover);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* ==================== Inline Code ==================== */
+.doc-editor.is-feishu .doc-prose :not(pre) > code {
+  margin: 0 2px;
+  padding: 1px 4px;
+  border: 1px solid var(--fs-line);
+  border-radius: 4px;
+  background: var(--fs-fill);
+  color: var(--fs-text);
+  font-family: var(--fs-mono);
+  font-size: 0.875em;
+}
+
+/* ==================== Code Blocks (Mira .doc-code) ==================== */
+.doc-editor.is-feishu .doc-prose pre {
+  margin: 16px 0;
+  padding: 16px 20px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--fs-fill);
+  color: var(--fs-text);
+  font-family: var(--fs-mono);
+  font-size: 14px;
+  line-height: 22px;
+  overflow-x: auto;
+}
+
+.doc-editor.is-feishu .doc-prose pre code {
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: inherit;
+}
+
+.doc-editor.is-feishu .doc-prose > .doc-code,
+.doc-editor.is-feishu .doc-code {
+  position: relative;
+  margin: 16px 0;
+  border-radius: 8px;
+  background: var(--fs-fill);
+}
+
+.doc-editor.is-feishu .doc-code > pre {
+  margin: 0;
+  padding: 0 20px 16px;
+  border-radius: 0 0 8px 8px;
+  background: transparent;
+}
+
+.doc-editor.is-feishu .doc-code-bar {
+  display: flex;
+  height: 36px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px 0 12px;
+  user-select: none;
+}
+
+.doc-editor.is-feishu .doc-code-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.doc-editor.is-feishu .doc-code-lang,
+.doc-editor.is-feishu .doc-code-copy,
+.doc-editor.is-feishu .doc-code-toggle {
+  height: 24px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  border-radius: 4px;
+  padding: 0 6px;
+  color: var(--fs-caption);
+  font-size: 12px;
+  line-height: 24px;
+  cursor: pointer;
+}
+
+.doc-editor.is-feishu .doc-code-lang:not(:disabled):hover,
+.doc-editor.is-feishu .doc-code-copy:hover,
+.doc-editor.is-feishu .doc-code-toggle:hover {
+  background: var(--fs-hover);
+  color: var(--fs-text);
+}
+
+.doc-editor.is-feishu .doc-code-lang:disabled {
+  cursor: default;
+}
+
+.doc-editor.is-feishu .doc-code-copy {
+  opacity: 0;
+  transition: opacity 0.12s ease-out;
+}
+
+.doc-editor.is-feishu .doc-code:hover .doc-code-copy,
+.doc-editor.is-feishu .doc-code-copy:focus-visible,
+.doc-editor.is-feishu .doc-code-copy.is-copied {
+  opacity: 1;
+}
+
+.doc-editor.is-feishu .doc-code-copy.is-copied {
+  color: var(--fs-brand);
+}
+
+.doc-editor.is-feishu .doc-code-langs {
+  position: absolute;
+  top: 34px;
+  left: 8px;
+  z-index: 40;
+  width: 184px;
+  max-height: 264px;
+  overflow-y: auto;
+  padding: 4px;
+  border-radius: 8px;
+  border: 1px solid var(--doc-dropdown-border);
+  background: var(--doc-dropdown-bg);
+  box-shadow: var(--doc-dropdown-shadow);
+}
+
+.doc-editor.is-feishu .doc-code-langs-row {
+  display: block;
+  width: 100%;
+  height: 30px;
+  border: 0;
+  background: transparent;
+  border-radius: 6px;
+  padding: 0 10px;
+  color: var(--fs-text);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.doc-editor.is-feishu .doc-code-langs-row:hover {
+  background: var(--fs-hover);
+}
+
+.doc-editor.is-feishu .doc-code-langs-row[data-on="true"] {
+  color: var(--fs-brand);
+  font-weight: 500;
+}
+
+/* ==================== Mermaid Feishu Split Editor ==================== */
+.doc-editor.is-feishu .doc-code[data-language="mermaid"] {
+  border: 1px solid var(--fs-line);
+  background: var(--doc-dropdown-bg);
+}
+
+.doc-editor.is-feishu .doc-code[data-language="mermaid"] .doc-code-bar {
+  border-bottom: 1px solid var(--fs-line);
+}
+
+.doc-mermaid-split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  min-height: 180px;
+}
+
+.doc-mermaid-split[data-view="code"] {
+  grid-template-columns: 1fr;
+}
+
+.doc-mermaid-split[data-view="preview"] {
+  grid-template-columns: 1fr;
+}
+
+.doc-mermaid-split[data-view="preview"] > .doc-mermaid-source-pane {
+  display: none;
+}
+
+.doc-mermaid-split[data-view="code"] > .doc-code-preview {
+  display: none !important;
+}
+
+.doc-mermaid-source-pane {
+  border-right: 1px solid var(--fs-line);
+  padding: 10px 12px;
+  display: flex;
+}
+
+.doc-mermaid-split[data-view="code"] > .doc-mermaid-source-pane {
+  border-right: 0;
+}
+
+/* Fullscreen Feishu Mermaid Editor Overlay */
+.doc-editor.is-feishu .doc-code.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  margin: 0;
+  border-radius: 0;
+  border: 0;
+  background: var(--fs-fill);
+  display: flex;
+  flex-direction: column;
+}
+
+.doc-editor.is-feishu .doc-code.is-fullscreen .doc-code-bar {
+  height: 52px;
+  padding: 0 20px;
+  background: var(--doc-dropdown-bg);
+  border-bottom: 1px solid var(--fs-line);
+  flex-shrink: 0;
+}
+
+.doc-editor.is-feishu .doc-code.is-fullscreen .doc-mermaid-split {
+  flex: 1;
+  min-height: 0;
+  padding: 16px;
+  gap: 16px;
+  grid-template-columns: 1fr 1fr;
+}
+
+.doc-editor.is-feishu .doc-code.is-fullscreen .doc-mermaid-source-pane,
+.doc-editor.is-feishu .doc-code.is-fullscreen .doc-code-preview {
+  background: var(--doc-dropdown-bg);
+  border: 1px solid var(--fs-line);
+  border-radius: 12px;
+  padding: 18px 20px;
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+}
+
+.doc-editor.is-feishu .doc-code.is-fullscreen .doc-mermaid-source-pane textarea {
+  height: 100% !important;
+  min-height: 0 !important;
+  resize: none !important;
+}
+
+/* ==================== Mermaid Diagram & Math Preview ==================== */
+.doc-editor.is-feishu .doc-code-preview {
+  position: relative;
+  padding: 12px 20px 20px;
+  overflow-x: auto;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 60px;
+}
+
+.doc-editor.is-feishu .doc-code-preview svg {
+  max-width: 100%;
+  height: auto;
+  cursor: zoom-in;
+}
+
+.doc-editor.is-feishu .doc-code-preview.is-error {
+  color: #dc2626;
+  font-family: var(--fs-mono);
+  font-size: 12px;
+  justify-content: flex-start;
+  white-space: pre-wrap;
+}
+
+.doc-editor.is-feishu .doc-code.is-previewing > pre {
+  display: none;
+}
+
+/* ==================== Tables ==================== */
+.doc-editor.is-feishu .doc-prose .tableWrapper {
+  margin: 24px 0;
+  overflow-x: auto;
+}
+
+.doc-editor.is-feishu .doc-prose table {
+  margin: 0;
+  width: 100%;
+  font-size: 14px;
+  line-height: 23px;
+  border-collapse: collapse;
+}
+
+.doc-editor.is-feishu .doc-prose > table {
+  margin: 24px 0;
+}
+
+.doc-editor.is-feishu .doc-prose :is(th, td) {
+  min-width: 64px;
+  padding: 8px;
+  border: 1px solid var(--fs-line);
+  color: var(--fs-text);
+  font-size: 14px;
+  line-height: 23px;
+  vertical-align: top;
+}
+
+.doc-editor.is-feishu .doc-prose th {
+  background: var(--fs-fill-2);
+  font-weight: 600;
+  text-align: left;
+}
+
+.doc-editor.is-feishu .doc-prose .selectedCell {
+  position: relative;
+}
+
+.doc-editor.is-feishu .doc-prose .selectedCell::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: color-mix(in oklab, var(--fs-brand) 10%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--fs-brand) 55%, transparent);
+}
+
+/* ==================== Images ==================== */
+.doc-editor.is-feishu .doc-prose img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 4px;
+  margin: 8px 0;
+}
+
+/* ==================== Selection Bubble Toolbar ([data-doc-tb]) ==================== */
+[data-doc-tb] {
+  position: fixed;
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  height: 40px;
+  padding: 0 6px;
+  border-radius: 8px;
+  border: 1px solid var(--doc-dropdown-border);
+  background: var(--doc-dropdown-bg);
+  box-shadow: var(--doc-dropdown-shadow);
+  color: var(--tb-ink);
+  user-select: none;
+}
+
+[data-doc-tb-group],
+[data-doc-tb-btn] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+[data-doc-tb-btn] {
+  position: relative;
+  isolation: isolate;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+[data-doc-tb-btn]::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 1px;
+  border-radius: 4px;
+}
+
+[data-doc-tb-btn]:hover::before,
+[data-doc-tb-btn][aria-expanded="true"]::before {
+  background: var(--tb-hover);
+}
+
+[data-doc-tb-btn].is-on,
+[data-doc-tb-btn][aria-pressed="true"] {
+  color: var(--tb-on);
+}
+
+[data-doc-tb-btn].is-on::before,
+[data-doc-tb-btn][aria-pressed="true"]::before {
+  background: var(--tb-wash);
+}
+
+[data-doc-tb-divider] {
+  width: 1px;
+  height: 16px;
+  margin: 0 6px;
+  background: var(--tb-border);
+}
+
+[data-doc-link-form] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px;
+}
+
+[data-doc-link-field] {
+  width: 220px;
+  height: 28px;
+  border: 1px solid var(--tb-border);
+  border-radius: 5px;
+  background: transparent;
+  padding: 0 8px;
+  color: var(--fs-text);
+  font-size: 12.5px;
+  outline: none;
+}
+
+[data-doc-link-field]:focus {
+  border-color: var(--fs-brand);
+}
+
+[data-doc-link-save] {
+  height: 28px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--fs-brand);
+  color: #ffffff;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+/* ==================== Slash Insert Menu ([data-doc-ins]) ==================== */
+[data-doc-ins] {
+  position: fixed;
+  z-index: 60;
+  width: 248px;
+  max-height: 390px;
+  overflow-y: auto;
+  padding: 8px;
+  border-radius: 12px;
+  border: 1px solid var(--doc-dropdown-border, #e5e6eb);
+  background: var(--doc-dropdown-bg, #ffffff);
+  box-shadow: var(
+    --doc-dropdown-shadow,
+    0 2px 6px rgba(0, 0, 0, 0.06),
+    0 12px 32px -8px rgba(0, 0, 0, 0.16)
+  );
+  color: var(--fs-text, #1f2329);
+}
+
+[data-doc-ins-section] {
+  padding: 4px 6px 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--fs-placeholder, #8f959e);
+}
+
+[data-doc-ins-grid] {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 2px;
+  margin-bottom: 6px;
+}
+
+[data-doc-ins-tile] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 34px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fs-text, #1f2329);
+  cursor: pointer;
+  transition: background-color 0.1s ease-out;
+}
+
+[data-doc-ins-tile]:hover,
+[data-doc-ins-tile][data-active="true"] {
+  background: var(--fs-hover, rgba(31, 35, 41, 0.08));
+}
+
+[data-doc-ins-row] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 36px;
+  border: 0;
+  background: transparent;
+  border-radius: 7px;
+  padding: 0 8px;
+  text-align: left;
+  color: var(--fs-text, #1f2329);
+  cursor: pointer;
+  transition: background-color 0.1s ease-out;
+}
+
+[data-doc-ins-row]:hover,
+[data-doc-ins-row][data-active="true"] {
+  background: var(--fs-hover, rgba(31, 35, 41, 0.08));
+}
+
+[data-doc-ins-icon] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+
+[data-doc-ins-icon][data-tint="green"] {
+  color: #16a34a;
+}
+[data-doc-ins-icon][data-tint="purple"] {
+  color: #7c3aed;
+}
+[data-doc-ins-icon][data-tint="amber"] {
+  color: #d97706;
+}
+[data-doc-ins-icon][data-tint="blue"] {
+  color: #2563eb;
+}
+[data-doc-ins-icon][data-tint="neutral"] {
+  color: var(--fs-text, #1f2329);
+}
+
+.dark [data-doc-ins-icon][data-tint="green"] {
+  color: #4ade80;
+}
+.dark [data-doc-ins-icon][data-tint="purple"] {
+  color: #a78bfa;
+}
+.dark [data-doc-ins-icon][data-tint="amber"] {
+  color: #fbbf24;
+}
+.dark [data-doc-ins-icon][data-tint="blue"] {
+  color: #60a5fa;
+}
+
+[data-doc-ins-label] {
+  font-size: 13.5px;
+  font-weight: 400;
+  line-height: 20px;
+  color: var(--fs-text, #1f2329);
+}
+
+[data-doc-ins-empty] {
+  padding: 14px 10px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--fs-placeholder, #8f959e);
+}
+
+/* ==================== Block Handle ([data-doc-handle]) & Drop Line ==================== */
+[data-doc-handle] {
+  position: fixed;
+  z-index: 45;
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px;
+  border-radius: 6px;
+  user-select: none;
+  transition: opacity 0.14s ease-out;
+}
+
+[data-doc-handle-plus],
+[data-doc-handle-pill] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 24px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fs-placeholder, #8f959e);
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease-out,
+    color 0.12s ease-out;
+}
+
+[data-doc-handle-pill] {
+  cursor: grab;
+  width: 18px;
+}
+
+[data-doc-handle-pill]:active {
+  cursor: grabbing;
+}
+
+[data-doc-handle-plus]:hover,
+[data-doc-handle-pill]:hover {
+  background: var(--fs-hover, rgba(31, 35, 41, 0.08));
+  color: var(--fs-text, #1f2329);
+}
+
+[data-doc-handle][data-open="true"] [data-doc-handle-pill] {
+  background: var(--fs-block-hover, rgba(20, 86, 240, 0.1));
+  color: var(--fs-brand, #1456f0);
+}
+
+[data-doc-drop-line] {
+  position: fixed;
+  z-index: 50;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--fs-brand, #1456f0);
+  pointer-events: none;
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--fs-brand, #1456f0) 20%, transparent);
+}
+
+[data-doc-drop-line]::before {
+  content: "";
+  position: absolute;
+  left: -3px;
+  top: -3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--fs-brand, #1456f0);
+}
+
+[data-doc-block-menu] {
+  position: fixed;
+  z-index: 65;
+  width: 216px;
+  padding: 5px;
+  border-radius: 9px;
+  border: 1px solid var(--doc-dropdown-border);
+  background: var(--doc-dropdown-bg);
+  box-shadow: var(--doc-dropdown-shadow);
+  color: var(--fs-text);
+}
+
+[data-doc-turn-grid] {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 3px;
+  padding: 4px 2px 6px;
+}
+
+[data-doc-turn-btn] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fs-caption);
+  cursor: pointer;
+}
+
+[data-doc-turn-btn]:hover {
+  background: var(--fs-hover);
+  color: var(--fs-text);
+}
+
+[data-doc-menu-divider] {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--fs-line);
+}
+
+[data-doc-menu-row] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fs-text);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+[data-doc-menu-row]:hover {
+  background: var(--fs-hover);
+}
+
+[data-doc-menu-row][data-danger="true"] {
+  color: #dc2626;
+}
+
+.dark [data-doc-menu-row][data-danger="true"] {
+  color: #f87171;
+}
+
+/* ==================== Color Palette Panel ([data-doc-color-panel]) ==================== */
+[data-doc-color-panel] {
+  position: fixed;
+  z-index: 65;
+  width: 256px;
+  padding: 10px 12px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--doc-dropdown-border);
+  background: var(--doc-dropdown-bg);
+  box-shadow: var(--doc-dropdown-shadow);
+  color: var(--fs-text);
+}
+
+[data-doc-color-label] {
+  padding: 2px 0 6px;
+  color: var(--fs-caption);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+[data-doc-color-row] {
+  display: grid;
+  grid-template-columns: repeat(8, 24px);
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+[data-doc-color-swatch] {
+  position: relative;
+  display: inline-flex;
+  width: 24px;
+  height: 24px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  border: 1px solid var(--fs-line);
+  background: transparent;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+}
+
+[data-doc-color-swatch]:hover {
+  border-color: var(--fs-brand);
+}
+
+[data-doc-color-swatch][data-on="true"] {
+  box-shadow: 0 0 0 2px var(--fs-brand);
+  border-color: transparent;
+}
+
+[data-doc-color-reset] {
+  display: flex;
+  width: 100%;
+  height: 28px;
+  margin-top: 6px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  border: 1px solid var(--fs-line);
+  background: transparent;
+  color: var(--fs-text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+[data-doc-color-reset]:hover {
+  background: var(--fs-hover);
+}
+
+/* ==================== Inline Comment Highlight (Feishu yellow + underline) ==================== */
+.doc-editor.is-feishu .doc-prose .mira-comment-mark {
+  background: rgba(255, 198, 10, 0.22);
+  border-bottom: 2px solid #ffc60a;
+  border-radius: 2px 2px 0 0;
+  padding-bottom: 1px;
+  cursor: pointer;
+  transition: background-color 0.14s ease-out;
+}
+
+.doc-editor.is-feishu .doc-prose .mira-comment-mark:hover,
+.doc-editor.is-feishu .doc-prose .mira-comment-mark.is-active {
+  background: rgba(255, 198, 10, 0.42);
+  border-bottom-color: #f59e0b;
+}
+
+.dark .doc-editor.is-feishu .doc-prose .mira-comment-mark {
+  background: rgba(255, 198, 10, 0.18);
+  border-bottom-color: #fbbf24;
+}
+
+.dark .doc-editor.is-feishu .doc-prose .mira-comment-mark:hover,
+.dark .doc-editor.is-feishu .doc-prose .mira-comment-mark.is-active {
+  background: rgba(255, 198, 10, 0.34);
+  border-bottom-color: #f59e0b;
+}
+
+/* ==================== Inline Color Tokens (data-fg / data-bg) ==================== */
+.doc-editor.is-feishu .doc-prose span[data-fg="gray"] {
+  color: #8f959e;
+}
+.doc-editor.is-feishu .doc-prose span[data-fg="red"] {
+  color: #d83931;
+}
+.doc-editor.is-feishu .doc-prose span[data-fg="orange"] {
+  color: #de7802;
+}
+.doc-editor.is-feishu .doc-prose span[data-fg="yellow"] {
+  color: #b88a00;
+}
+.doc-editor.is-feishu .doc-prose span[data-fg="green"] {
+  color: #2ea121;
+}
+.doc-editor.is-feishu .doc-prose span[data-fg="blue"] {
+  color: #1456f0;
+}
+.doc-editor.is-feishu .doc-prose span[data-fg="purple"] {
+  color: #7048e8;
+}
+
+.dark .doc-editor.is-feishu .doc-prose span[data-fg="gray"] {
+  color: #a6a6a6;
+}
+.dark .doc-editor.is-feishu .doc-prose span[data-fg="red"] {
+  color: #f87171;
+}
+.dark .doc-editor.is-feishu .doc-prose span[data-fg="orange"] {
+  color: #fb923c;
+}
+.dark .doc-editor.is-feishu .doc-prose span[data-fg="yellow"] {
+  color: #facc15;
+}
+.dark .doc-editor.is-feishu .doc-prose span[data-fg="green"] {
+  color: #4ade80;
+}
+.dark .doc-editor.is-feishu .doc-prose span[data-fg="blue"] {
+  color: #7aa2ff;
+}
+.dark .doc-editor.is-feishu .doc-prose span[data-fg="purple"] {
+  color: #a78bfa;
+}
+
+.doc-editor.is-feishu .doc-prose span[data-bg="light-gray"] {
+  background: #f2f3f5;
+  border-radius: 3px;
+  padding: 0 2px;
+}
+.doc-editor.is-feishu .doc-prose span[data-bg="light-red"] {
+  background: #fbdede;
+  border-radius: 3px;
+  padding: 0 2px;
+}
+.doc-editor.is-feishu .doc-prose span[data-bg="light-orange"] {
+  background: #fde6cd;
+  border-radius: 3px;
+  padding: 0 2px;
+}
+.doc-editor.is-feishu .doc-prose span[data-bg="light-yellow"] {
+  background: #fbf1be;
+  border-radius: 3px;
+  padding: 0 2px;
+}
+.doc-editor.is-feishu .doc-prose span[data-bg="light-green"] {
+  background: #d9f3d9;
+  border-radius: 3px;
+  padding: 0 2px;
+}
+.doc-editor.is-feishu .doc-prose span[data-bg="light-blue"] {
+  background: #e1ecff;
+  border-radius: 3px;
+  padding: 0 2px;
+}
+.doc-editor.is-feishu .doc-prose span[data-bg="light-purple"] {
+  background: #ece5ff;
+  border-radius: 3px;
+  padding: 0 2px;
+}
+
+.dark .doc-editor.is-feishu .doc-prose span[data-bg="light-gray"] {
+  background: rgba(166, 166, 166, 0.22);
+}
+.dark .doc-editor.is-feishu .doc-prose span[data-bg="light-red"] {
+  background: rgba(248, 113, 113, 0.24);
+}
+.dark .doc-editor.is-feishu .doc-prose span[data-bg="light-orange"] {
+  background: rgba(251, 146, 60, 0.24);
+}
+.dark .doc-editor.is-feishu .doc-prose span[data-bg="light-yellow"] {
+  background: rgba(250, 204, 21, 0.22);
+}
+.dark .doc-editor.is-feishu .doc-prose span[data-bg="light-green"] {
+  background: rgba(74, 222, 128, 0.22);
+}
+.dark .doc-editor.is-feishu .doc-prose span[data-bg="light-blue"] {
+  background: rgba(122, 162, 255, 0.24);
+}
+.dark .doc-editor.is-feishu .doc-prose span[data-bg="light-purple"] {
+  background: rgba(167, 139, 250, 0.24);
+}
+
+/* ==================== Feishu-style Table Chrome ([data-dt-*]) ==================== */
+.doc-editor.is-feishu .doc-prose table[data-feishu-head-row="off"] th {
+  background: transparent;
+  font-weight: 400;
+}
+
+.doc-editor.is-feishu .doc-prose table[data-feishu-head-col="on"] tr > :first-child {
+  background: var(--fs-fill-2);
+  font-weight: 600;
+}
+
+.doc-editor.is-feishu .doc-prose table[data-feishu-equal="on"] {
+  table-layout: fixed;
+  width: 100%;
+}
+
+/* Flush gray top/left selection bars touching the table border (Feishu style) */
+[data-dt-seg] {
+  position: fixed;
+  z-index: 46;
+  border: 0;
+  padding: 0;
+  border-radius: 0;
+  background: #eceef2;
+  cursor: pointer;
+  transition: background-color 0.12s ease-out;
+}
+
+.dark [data-dt-seg] {
+  background: #2e3036;
+}
+
+[data-dt-seg]:hover {
+  background: #d8dce3;
+}
+
+.dark [data-dt-seg]:hover {
+  background: #3d4048;
+}
+
+[data-dt-seg][data-on="true"] {
+  background: var(--fs-brand, #1456f0);
+}
+
+.dark [data-dt-seg][data-on="true"] {
+  background: var(--fs-brand, #4c88ff);
+}
+
+[data-dt-seg][data-edge="first-col"] {
+  border-top-left-radius: 5px;
+}
+
+[data-dt-seg][data-edge="last-col"] {
+  border-top-right-radius: 5px;
+}
+
+[data-dt-seg][data-edge="first-row"] {
+  border-top-left-radius: 5px;
+}
+
+[data-dt-seg][data-edge="last-row"] {
+  border-bottom-left-radius: 5px;
+}
+
+/* Feishu top-left pill button (green table icon + grip dots) */
+[data-dt-corner] {
+  position: fixed;
+  z-index: 48;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  height: 24px;
+  padding: 0 5px;
+  border: 1px solid var(--doc-dropdown-border, #dee0e3);
+  border-radius: 6px;
+  background: var(--doc-dropdown-bg, #ffffff);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+  color: var(--fs-placeholder, #8f959e);
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease-out,
+    border-color 0.12s ease-out;
+}
+
+[data-dt-corner]:hover {
+  background: var(--fs-fill, #f5f6f7);
+}
+
+[data-dt-corner][data-on="true"] {
+  border-color: var(--fs-brand, #1456f0);
+  background: #eff4ff;
+}
+
+.dark [data-dt-corner][data-on="true"] {
+  background: #1b2a44;
+}
+
+[data-dt-corner-icon] {
+  color: #059669;
+  display: inline-flex;
+}
+
+.dark [data-dt-corner-icon] {
+  color: #34d399;
+}
+
+[data-dt-switch] {
+  position: relative;
+  display: inline-flex;
+  width: 28px;
+  height: 16px;
+  margin-left: auto;
+  border-radius: 999px;
+  background: #d0d5dd;
+  transition: background-color 0.14s ease-out;
+}
+
+.dark [data-dt-switch] {
+  background: #4b505a;
+}
+
+[data-dt-switch][data-on="true"] {
+  background: var(--fs-brand, #1456f0);
+}
+
+[data-dt-switch]::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: #ffffff;
+  transition: transform 0.14s ease-out;
+}
+
+[data-dt-switch][data-on="true"]::after {
+  transform: translateX(12px);
+}
+
+/* Inter-row / inter-column dot & blue + button */
+[data-dt-ins] {
+  position: fixed;
+  z-index: 48;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  border: 0;
+  padding: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #ffffff;
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease-out,
+    box-shadow 0.12s ease-out,
+    width 0.1s ease-out,
+    height 0.1s ease-out,
+    margin 0.1s ease-out;
+}
+
+[data-dt-ins]:hover {
+  width: 18px;
+  height: 18px;
+  margin-left: -3px;
+  margin-top: -3px;
+  background: var(--fs-brand, #1456f0);
+  box-shadow: 0 2px 6px rgba(20, 86, 240, 0.35);
+}
+
+[data-dt-ins-dot] {
+  width: 4px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--fs-disabled, #bbbfc4);
+}
+
+.dark [data-dt-ins-dot] {
+  background: #5f636b;
+}
+
+[data-dt-ins-plus] {
+  display: none;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1;
+}
+
+[data-dt-ins]:hover {
+  background: var(--fs-brand, #1456f0);
+  box-shadow: 0 2px 6px rgba(20, 86, 240, 0.35);
+}
+
+[data-dt-ins]:hover [data-dt-ins-dot] {
+  display: none;
+}
+
+[data-dt-ins]:hover [data-dt-ins-plus] {
+  display: inline;
+}
+
+/* Full-row / full-col / full-table blue selection highlight & Feishu drag ghost */
+[data-dt-select-box] {
+  position: fixed;
+  z-index: 41;
+  background: rgba(20, 86, 240, 0.1);
+  border-radius: 1px;
+  pointer-events: none;
+  transition:
+    top 0.08s ease-out,
+    left 0.08s ease-out,
+    width 0.08s ease-out,
+    height 0.08s ease-out;
+}
+
+.dark [data-dt-select-box] {
+  background: rgba(76, 136, 255, 0.18);
+}
+
+[data-dt-ghost] {
+  position: fixed;
+  z-index: 52;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(238, 244, 255, 0.94);
+  border: 1px solid #4c88ff;
+  box-shadow: 0 10px 26px -6px rgba(20, 86, 240, 0.25);
+  border-radius: 3px;
+  color: #4e5969;
+  font-size: 12.5px;
+  font-weight: 500;
+  pointer-events: none;
+}
+
+[data-dt-ghost][data-kind="col"] {
+  border-top: 8px solid #1456f0;
+}
+
+[data-dt-ghost][data-kind="row"] {
+  border-left: 8px solid #1456f0;
+}
+
+.dark [data-dt-ghost] {
+  background: rgba(27, 42, 68, 0.94);
+  border-color: #4c88ff;
+  color: #e6e8eb;
+  box-shadow: 0 10px 26px -6px rgba(0, 0, 0, 0.6);
+}
+
+.dark [data-dt-ghost][data-kind="col"] {
+  border-top-color: #4c88ff;
+}
+
+.dark [data-dt-ghost][data-kind="row"] {
+  border-left-color: #4c88ff;
+}
+
+/* Full-span blue insertion guide line */
+[data-dt-guide] {
+  position: fixed;
+  z-index: 46;
+  background: var(--fs-brand, #1456f0);
+  pointer-events: none;
+}
+
+/* Minimal edge + strips matching Mira screenshot */
+[data-dt-add] {
+  position: fixed;
+  z-index: 43;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  padding: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fs-placeholder, #8f959e);
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1;
+  opacity: 0.78;
+  cursor: pointer;
+  transition:
+    opacity 0.12s ease-out,
+    background-color 0.12s ease-out,
+    color 0.12s ease-out;
+}
+
+[data-dt-add]:hover {
+  opacity: 1;
+  background: var(--fs-block-hover, rgba(20, 86, 240, 0.1));
+  color: var(--fs-brand, #1456f0);
+}
+
+/* Horizontal floating selection toolbar pill (已选 1 行 | ↑ ↓ | 🗑) */
+[data-dt-toolbar] {
+  position: fixed;
+  z-index: 62;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 36px;
+  padding: 0 6px 0 12px;
+  border-radius: 9px;
+  border: 1px solid var(--doc-dropdown-border);
+  background: var(--doc-dropdown-bg);
+  box-shadow: var(--doc-dropdown-shadow);
+  color: var(--fs-text);
+  user-select: none;
+}
+
+[data-dt-count] {
+  font-size: 12.5px;
+  color: var(--fs-caption);
+  padding-right: 6px;
+  white-space: nowrap;
+}
+
+[data-dt-tool-btn] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fs-text);
+  cursor: pointer;
+}
+
+[data-dt-tool-btn]:hover {
+  background: var(--fs-hover);
+}
+
+[data-dt-tool-btn][data-danger="true"]:hover {
+  background: rgba(220, 38, 38, 0.1);
+  color: #dc2626;
+}
+
+.dark [data-dt-tool-btn][data-danger="true"]:hover {
+  background: rgba(248, 113, 113, 0.15);
+  color: #f87171;
+}

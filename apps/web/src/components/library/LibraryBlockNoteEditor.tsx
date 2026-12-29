@@ -100,6 +100,7 @@ function readIsDark(): boolean {
   return typeof document !== "undefined" && document.documentElement.classList.contains("dark");
 }
 
+/** @public Retained fallback BlockNote editor component. */
 export function LibraryBlockNoteEditor(props: LibraryBlockNoteEditorProps) {
   const initialSplit = splitMarkdownFrontmatter(props.defaultValue);
   const frontmatterRef = useRef(initialSplit.frontmatter);

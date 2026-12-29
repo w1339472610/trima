@@ -118,6 +118,13 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
         typeof surface.runId === "string" &&
         typeof surface.title === "string"
       );
+    case "library-doc":
+      return (
+        typeof surface.docId === "string" &&
+        surface.docId.length > 0 &&
+        surface.id === `library-doc:${surface.docId}` &&
+        (surface.title === undefined || typeof surface.title === "string")
+      );
     default:
       return false;
   }

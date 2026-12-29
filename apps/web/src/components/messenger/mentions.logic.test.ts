@@ -1,7 +1,9 @@
+import { type BotLibraryDoc, IsoDateTime } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   assistantMentions,
+  docMentions,
   insertMention,
   matchMentions,
   mentionAt,
@@ -181,5 +183,51 @@ describe("mention items", () => {
       text: "看看 @主管 世界",
       caret: 6,
     });
+  });
+
+  it("builds recent doc mention items, caps default display to 3, and searches all docs on query", () => {
+    const makeDoc = (id: string, title: string, extra?: Partial<BotLibraryDoc>): BotLibraryDoc => ({
+      id,
+      title,
+      name: `${title}.md`,
+      sourceKind: "library",
+      sizeBytes: 128,
+      updatedAt: IsoDateTime.make("2026-12-29T10:00:00.000Z"),
+      starred: false,
+      editable: true,
+      ...extra,
+    });
+
+    const docs = docMentions([
+      makeDoc("d1", "资料库方案调研", { sourceKind: "channel_doc", channelName: "trima 开发" }),
+      makeDoc("d2", "版本发布清单", { folder: "研发规范" }),
+      makeDoc("d3", "架构设计"),
+      makeDoc("d3-dup", "架构设计", { folder: "旧归档" }),
+      makeDoc("d4", "季度复盘总结"),
+      makeDoc("d-trash", "已删除草稿", {
+        deletedAt: IsoDateTime.make("2026-12-29T09:00:00.000Z"),
+      }),
+    ]);
+
+    expect(
+      docs.map((item) => ({ id: item.id, insert: item.insert, note: item.note })),
+    ).toStrictEqual([
+      { id: "d1", insert: "@文档[资料库方案调研]", note: "# trima 开发" },
+      { id: "d2", insert: "@文档[版本发布清单]", note: "分组 · 研发规范" },
+      { id: "d3", insert: "@文档[架构设计]", note: "个人文档" },
+      { id: "d4", insert: "@文档[季度复盘总结]", note: "个人文档" },
+    ]);
+
+    const combined = [...assistantMentions([assistant("lead", "主管")]), ...docs];
+    // Without a query, only the 3 most recent documents are shown alongside assistants.
+    expect(matchMentions(combined, "").map((item) => item.id)).toStrictEqual([
+      "lead",
+      "d1",
+      "d2",
+      "d3",
+    ]);
+    // With a query, older documents beyond the top 3 are still searchable by title or note.
+    expect(matchMentions(combined, "复盘").map((item) => item.id)).toStrictEqual(["d4"]);
+    expect(matchMentions(combined, "研发规范").map((item) => item.id)).toStrictEqual(["d2"]);
   });
 });

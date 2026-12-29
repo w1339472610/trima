@@ -1,13 +1,14 @@
+import type { BotLibraryDoc } from "@t3tools/contracts";
 import { BOT_REF_KEYWORDS, botRefKey, botRefTitle } from "@t3tools/shared/botMentions";
 
 import { TASK_WORDS, spaceTasks, type MxAssistant, type MxSpace } from "./messengerModel";
 
-/** What someone can `@` in the picker: an assistant or a recent topic of the current room. */
-export type MentionKind = "assistant" | "topic";
+/** What someone can `@` in the picker: an assistant, a recent room topic, or a recent library doc. */
+export type MentionKind = "assistant" | "topic" | "doc";
 
 export interface MentionItem {
   readonly kind: MentionKind;
-  /** The assistant id or task id. */
+  /** The assistant id, task id, or library doc id. */
   readonly id: string;
   readonly title: string;
   /** A muted line beside the title. */
@@ -18,6 +19,15 @@ export interface MentionItem {
 
 /** Max recent topics shown before typing a filter query. */
 const DEFAULT_TOPIC_LIMIT = 8;
+
+/** Max recent documents shown before typing a filter query. */
+const DEFAULT_DOC_LIMIT = 3;
+
+const MENTION_KIND_ORDER: Record<MentionKind, number> = {
+  assistant: 0,
+  topic: 1,
+  doc: 2,
+};
 
 /** The `@` someone is typing, if any. */
 export interface Mention {
@@ -102,9 +112,48 @@ export function topicMentions(
     });
 }
 
+function docSourceNote(doc: BotLibraryDoc): string {
+  if (doc.sourceKind === "channel_doc") {
+    return doc.channelName ? `# ${doc.channelName}` : "频道文档";
+  }
+  if (doc.sourceKind === "attachment") {
+    return doc.channelName ? `附件 · ${doc.channelName}` : "聊天附件";
+  }
+  if (doc.sourceKind === "workspace_file") {
+    return doc.channelName ? `引用 · ${doc.channelName}` : "工作区文档";
+  }
+  return doc.folder ? `分组 · ${doc.folder}` : "个人文档";
+}
+
+/**
+ * Recent library documents, preserving the server's recency order (`lastOpenedAt ?? updatedAt`
+ * descending) and deduplicated by title.
+ */
+export function docMentions(docs: ReadonlyArray<BotLibraryDoc>): MentionItem[] {
+  const seen = new Set<string>();
+  const items: MentionItem[] = [];
+  for (const doc of docs) {
+    if (doc.deletedAt !== undefined) continue;
+    const title = botRefTitle(doc.title || doc.name);
+    if (title === "") continue;
+    const key = botRefKey(title);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    items.push({
+      kind: "doc",
+      id: doc.id,
+      title,
+      note: docSourceNote(doc),
+      insert: `@${BOT_REF_KEYWORDS.doc}[${title}]`,
+    });
+  }
+  return items;
+}
+
 /**
  * Filters mention items by query. Without a query, keeps all assistants and caps recent topics
- * to keep the popup compact; with a query, searches all items by title (and `#seq` for topics).
+ * and recent documents to keep the popup compact; with a query, searches all items by title
+ * (and metadata note for topics and documents).
  */
 export function matchMentions(
   items: ReadonlyArray<MentionItem>,
@@ -113,20 +162,28 @@ export function matchMentions(
   const needle = query.trim().toLowerCase();
   if (needle === "") {
     let topicCount = 0;
+    let docCount = 0;
     return items.filter((item) => {
-      if (item.kind !== "topic") return true;
-      topicCount += 1;
-      return topicCount <= DEFAULT_TOPIC_LIMIT;
+      if (item.kind === "topic") {
+        topicCount += 1;
+        return topicCount <= DEFAULT_TOPIC_LIMIT;
+      }
+      if (item.kind === "doc") {
+        docCount += 1;
+        return docCount <= DEFAULT_DOC_LIMIT;
+      }
+      return true;
     });
   }
   return items
     .filter(
       (item) =>
         item.title.toLowerCase().includes(needle) ||
-        (item.kind === "topic" && (item.note?.toLowerCase().includes(needle) ?? false)),
+        ((item.kind === "topic" || item.kind === "doc") &&
+          (item.note?.toLowerCase().includes(needle) ?? false)),
     )
     .toSorted((left, right) => {
-      const kindOrder = Number(left.kind === "topic") - Number(right.kind === "topic");
+      const kindOrder = MENTION_KIND_ORDER[left.kind] - MENTION_KIND_ORDER[right.kind];
       if (kindOrder !== 0) return kindOrder;
       return (
         Number(!left.title.toLowerCase().startsWith(needle)) -

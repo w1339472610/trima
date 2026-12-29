@@ -36,6 +36,7 @@ export interface BotMetaState {
   readonly routines?: ReadonlyArray<BotRoutine>;
   readonly topicSubscriptions?: Readonly<Record<string, boolean>>;
   readonly archivedTopics?: Readonly<Record<string, boolean>>;
+  readonly topicTitles?: Readonly<Record<string, string>>;
   readonly syncSessionMessages?: boolean;
 }
 
@@ -139,6 +140,7 @@ export function makeBotStore(deps: BotStoreDeps) {
   const routinesFile = path.join(botDir, "routines.json");
   const topicSubscriptionsFile = path.join(botDir, "topic-subscriptions.json");
   const archivedTopicsFile = path.join(botDir, "archived-topics.json");
+  const topicTitlesFile = path.join(botDir, "topic-titles.json");
   const settingsFile = path.join(botDir, "settings.json");
   const roomsDir = path.join(botDir, "rooms");
   const docsDir = path.join(botDir, "docs");
@@ -238,6 +240,9 @@ export function makeBotStore(deps: BotStoreDeps) {
     }
     if (meta.archivedTopics !== undefined) {
       yield* writeAtomic(archivedTopicsFile, encodePrettyJson(meta.archivedTopics));
+    }
+    if (meta.topicTitles !== undefined) {
+      yield* writeAtomic(topicTitlesFile, encodePrettyJson(meta.topicTitles));
     }
     if (meta.syncSessionMessages !== undefined) {
       yield* writeAtomic(
@@ -340,6 +345,10 @@ export function makeBotStore(deps: BotStoreDeps) {
       archivedTopicsFile,
       undefined,
     );
+    const topicTitles = yield* readJson<Readonly<Record<string, string>> | undefined>(
+      topicTitlesFile,
+      undefined,
+    );
     const settings = yield* readJson<{ readonly syncSessionMessages?: boolean } | undefined>(
       settingsFile,
       undefined,
@@ -369,6 +378,7 @@ export function makeBotStore(deps: BotStoreDeps) {
       routines,
       ...(topicSubscriptions !== undefined ? { topicSubscriptions } : {}),
       ...(archivedTopics !== undefined ? { archivedTopics } : {}),
+      ...(topicTitles !== undefined ? { topicTitles } : {}),
       ...(typeof settings?.syncSessionMessages === "boolean"
         ? { syncSessionMessages: settings.syncSessionMessages }
         : {}),

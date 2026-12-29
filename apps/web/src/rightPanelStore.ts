@@ -34,6 +34,7 @@ const RIGHT_PANEL_KINDS = [
   "thread",
   "linked-thread",
   "workflow-run",
+  "library-doc",
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
@@ -137,6 +138,13 @@ export type RightPanelSurface =
       environmentId: string;
       runId: string;
       title: string;
+    }
+  /** A markdown document from the Mira Bot library opened in the right panel. */
+  | {
+      id: `library-doc:${string}`;
+      kind: "library-doc";
+      docId: string;
+      title?: string;
     };
 
 export type ThreadSurface = { id: `thread:${string}`; kind: "thread"; threadId: ThreadId };
@@ -240,7 +248,14 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
+      | "file"
+      | "terminal"
+      | "pull-request"
+      | "issue"
+      | "thread"
+      | "linked-thread"
+      | "workflow-run"
+      | "library-doc"
     >,
     workspace?: FileSurfaceWorkspace,
   ) => void;
@@ -290,6 +305,8 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     target: { environmentId: string; runId: string; title: string },
   ) => void;
+  openLibraryDoc: (ref: ScopedThreadRef, target: { docId: string; title?: string }) => void;
+  setLibraryDocTitle: (ref: ScopedThreadRef, surfaceId: string, title: string) => void;
   setPullRequestDetailTab: (
     ref: ScopedThreadRef,
     surfaceId: string,
@@ -336,7 +353,14 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
+      | "file"
+      | "terminal"
+      | "pull-request"
+      | "issue"
+      | "thread"
+      | "linked-thread"
+      | "workflow-run"
+      | "library-doc"
     >,
   ) => void;
   setThreadPanelOpen: (
@@ -380,6 +404,7 @@ const singletonSurface = (
     | "thread"
     | "linked-thread"
     | "workflow-run"
+    | "library-doc"
   >,
 ): RightPanelSurface => {
   switch (kind) {
@@ -877,6 +902,25 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                         }),
                       ];
                     }
+                    if (surface.kind === "library-doc") {
+                      if (
+                        typeof surface.docId !== "string" ||
+                        surface.docId.length === 0 ||
+                        surface.id !== `library-doc:${surface.docId}`
+                      ) {
+                        return [];
+                      }
+                      return [
+                        {
+                          id: `library-doc:${surface.docId}` as const,
+                          kind: "library-doc" as const,
+                          docId: surface.docId,
+                          ...(typeof surface.title === "string" && surface.title.length > 0
+                            ? { title: surface.title }
+                            : {}),
+                        },
+                      ];
+                    }
                     if (surface.kind !== "terminal") return [surface];
                     if (
                       !("resourceId" in surface) ||
@@ -1210,6 +1254,46 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             };
           }),
         ),
+      openLibraryDoc: (ref, target) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => {
+            const trimmedTitle = target.title?.trim();
+            const surface: RightPanelSurface = {
+              id: `library-doc:${target.docId}`,
+              kind: "library-doc",
+              docId: target.docId,
+              ...(trimmedTitle ? { title: trimmedTitle } : {}),
+            };
+            const next = upsertSurface(current, surface);
+            if (!trimmedTitle) return next;
+            return {
+              ...next,
+              surfaces: next.surfaces.map((entry) =>
+                entry.id === surface.id && entry.kind === "library-doc"
+                  ? { ...entry, title: trimmedTitle }
+                  : entry,
+              ),
+            };
+          }),
+        ),
+      setLibraryDocTitle: (ref, surfaceId, title) =>
+        set((state) => {
+          const trimmed = title.trim();
+          if (!trimmed) return state;
+          const threadKey = scopedThreadKey(ref);
+          const existing = state.byThreadKey[threadKey]?.surfaces.find(
+            (surface) => surface.id === surfaceId,
+          );
+          if (existing?.kind !== "library-doc" || existing.title === trimmed) return state;
+          return automaticUpdate(state, threadKey, (current) => ({
+            ...current,
+            surfaces: current.surfaces.map((surface) =>
+              surface.id === surfaceId && surface.kind === "library-doc"
+                ? { ...surface, title: trimmed }
+                : surface,
+            ),
+          }));
+        }),
       setPullRequestDetailTab: (ref, surfaceId, detailTab) =>
         set((state) => {
           const threadKey = scopedThreadKey(ref);

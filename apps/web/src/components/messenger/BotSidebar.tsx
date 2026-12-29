@@ -402,6 +402,7 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
               ? `${activeRoom.id}:${parsed.thread}`
               : undefined
           }
+          standaloneTopic={standaloneTopic}
           onOpenRoom={handleOpenRoom}
           onOpenThread={handleOpenThread}
           onOpenSettings={handleOpenSettingsForRoom}

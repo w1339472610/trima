@@ -868,6 +868,8 @@ export const BotSnapshot = Schema.Struct({
   topicSubscriptions: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
   /** Explicit per-topic archived flags keyed by `${channelId}:${rootSeq}`. */
   archivedTopics: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean)),
+  /** Explicit per-topic custom titles keyed by `${channelId}:${rootSeq}`. */
+  topicTitles: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   /** Whether direct turns in a topic/DM assistant session mirror back into the topic or DM (defaults to true). */
   syncSessionMessages: Schema.optionalKey(Schema.Boolean),
   /** Read-only assistants discovered from linked peer environments. */
@@ -993,6 +995,12 @@ export const BotCommand = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("renameTask"),
     taskId: Schema.String,
+    title: TrimmedNonEmptyString,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("renameTopic"),
+    channelId: Schema.String,
+    thread: Schema.Number,
     title: TrimmedNonEmptyString,
   }),
   Schema.Struct({
