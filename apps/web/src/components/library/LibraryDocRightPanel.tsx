@@ -11,6 +11,7 @@ import {
   CopyIcon,
   ExternalLinkIcon,
   EyeIcon,
+  ListTreeIcon,
   Loader2Icon,
   MessageSquareTextIcon,
   MoreHorizontalIcon,
@@ -27,6 +28,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { toastManager } from "../ui/toast";
+import type { LibraryHeadingItem } from "./LibraryBlockNoteEditor";
 import { LibraryMilkdownEditor, type LibraryDocFontSize } from "./LibraryMilkdownEditor";
 import { LibraryCommentsPanel } from "./LibraryCommentsPanel";
 
@@ -67,6 +69,28 @@ function formatShortTime(iso: string): string {
   const hh = String(date.getHours()).padStart(2, "0");
   const mm = String(date.getMinutes()).padStart(2, "0");
   return `${month}-${day} ${hh}:${mm}`;
+}
+
+function extractHeadingsFromMarkdown(markdown: string): ReadonlyArray<LibraryHeadingItem> {
+  const headings: Array<LibraryHeadingItem> = [];
+  let inFence = false;
+  const lines = markdown.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i] ?? "";
+    if (/^\s*```/.test(line)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
+    const match = /^(#{1,4})\s+(.+?)\s*#*\s*$/.exec(line);
+    if (!match) continue;
+    const level = match[1]?.length ?? 1;
+    const text = (match[2] ?? "").replace(/[*_`~]/g, "").trim();
+    if (text) {
+      headings.push({ id: `md-line-${i}`, level, text });
+    }
+  }
+  return headings;
 }
 
 export interface LibraryDocRightPanelProps {
@@ -120,10 +144,14 @@ export default function LibraryDocRightPanel(props: LibraryDocRightPanelProps) {
   const [draftAnchorTop, setDraftAnchorTop] = useState<number | null>(null);
   const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
   const [docStyle, setDocStyle] = useState<LibraryDocStylePref>(readStoredDocStyle);
+  const [tocOpen, setTocOpen] = useState(false);
+  const [headings, setHeadings] = useState<ReadonlyArray<LibraryHeadingItem>>([]);
+  const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null);
 
   const targetKey = `${environmentId}:${docId}:${reloadNonce}`;
   const loading = loadedKey !== targetKey;
 
+  const panelRootRef = useRef<HTMLDivElement | null>(null);
   const docRef = useRef<BotLibraryDoc | null>(null);
   const titleRef = useRef("");
   const contentRef = useRef("");
@@ -217,6 +245,8 @@ export default function LibraryDocRightPanel(props: LibraryDocRightPanelProps) {
           setLoadError(null);
           setEditorTitle(loadedDoc.title);
           setEditorContent(res.value.content);
+          setHeadings(extractHeadingsFromMarkdown(res.value.content));
+          setActiveHeadingId(null);
           setEditorMode("wysiwyg");
           setEditorMountKey((k) => k + 1);
           setSaveState("saved");
@@ -398,6 +428,7 @@ export default function LibraryDocRightPanel(props: LibraryDocRightPanelProps) {
 
   return (
     <div
+      ref={panelRootRef}
       className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background"
       data-testid="right-panel-library-doc"
     >
@@ -573,8 +604,20 @@ export default function LibraryDocRightPanel(props: LibraryDocRightPanelProps) {
         </div>
       </header>
 
-      {/* Document Body + Floating Comment Pill + Optional Comments */}
+      {/* Document Body + Floating Outline/Comment Controls + Optional Sidebars */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        {!tocOpen && (
+          <button
+            type="button"
+            aria-label="显示标题目录"
+            data-testid="right-panel-toc-toggle"
+            onClick={() => setTocOpen(true)}
+            className="absolute top-4 left-3 z-20 inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
+          >
+            <ListTreeIcon className="size-4" />
+          </button>
+        )}
+
         {!commentsOpen && (
           <div className="absolute top-4 right-4 z-20 flex flex-col items-center gap-2">
             <button
@@ -597,6 +640,63 @@ export default function LibraryDocRightPanel(props: LibraryDocRightPanelProps) {
               </button>
             )}
           </div>
+        )}
+
+        {tocOpen && (
+          <aside
+            data-testid="right-panel-toc-sidebar"
+            className="flex w-44 shrink-0 flex-col border-r border-border/50 bg-background px-3 pt-4 pb-4"
+          >
+            <div className="mb-2 flex items-center justify-between px-1 text-muted-foreground">
+              <span className="text-2xs font-medium text-muted-foreground">目录</span>
+              <button
+                type="button"
+                aria-label="收起目录"
+                onClick={() => setTocOpen(false)}
+                className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
+              >
+                <span className="text-sm leading-none">«</span>
+              </button>
+            </div>
+            {headings.length === 0 ? (
+              <div className="px-1 py-2 text-xs text-muted-foreground/60">输入标题自动生成目录</div>
+            ) : (
+              <nav className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
+                {headings.map((item) => {
+                  const indentClass =
+                    item.level <= 1
+                      ? "pl-1"
+                      : item.level === 2
+                        ? "pl-3"
+                        : item.level === 3
+                          ? "pl-5"
+                          : "pl-7";
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveHeadingId(item.id);
+                        const el = panelRootRef.current?.querySelector(
+                          `[data-milkdown-root] [data-id="${CSS.escape(item.id)}"]`,
+                        );
+                        el?.scrollIntoView({ behavior: "smooth", block: "start" });
+                      }}
+                      className={cn(
+                        "w-full truncate rounded py-1 pr-2 text-left text-xs transition-colors cursor-pointer",
+                        indentClass,
+                        activeHeadingId === item.id
+                          ? "font-medium text-primary"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {item.text}
+                    </button>
+                  );
+                })}
+              </nav>
+            )}
+          </aside>
         )}
 
         <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
@@ -642,6 +742,7 @@ export default function LibraryDocRightPanel(props: LibraryDocRightPanelProps) {
                   setEditorContent(nextMarkdown);
                   scheduleAutoSave();
                 }}
+                onHeadingsChange={setHeadings}
                 onSelectionTextChange={setSelectedQuote}
                 onRequestComment={(quote, anchorTop) => {
                   setSelectedQuote(quote);
@@ -660,6 +761,7 @@ export default function LibraryDocRightPanel(props: LibraryDocRightPanelProps) {
                   const nextMarkdown = event.target.value;
                   contentRef.current = nextMarkdown;
                   setEditorContent(nextMarkdown);
+                  setHeadings(extractHeadingsFromMarkdown(nextMarkdown));
                   scheduleAutoSave();
                 }}
                 onKeyDown={(event) => {

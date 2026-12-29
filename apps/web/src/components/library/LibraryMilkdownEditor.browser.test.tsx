@@ -174,4 +174,92 @@ describe("LibraryMilkdownEditor Mermaid split editor", () => {
     expect(liveMermaid.isConnected).toBe(true);
     expect(fsBtn.textContent).toBe("全屏");
   });
+
+  it("expands wide tables horizontally with scroll and clears selection after adding a column", async () => {
+    const tableMd = `# 方案对照
+
+| 方案 | 免费/开源 | 需要自建服务器吗 | 提交内容是否公开 | 软件作者如何收到反馈 | 接入方式与提交门槛 | 备注一 | 备注二 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Tally | 商业托管服务；有免费版，不是开源自建产品。免费档不限表单和提交次数，但受公平使用政策约束。 | 不需要 | 普通表单不会自动形成公开反馈列表；由创建者查看结果 | 免费提供 Self email notifications，在表单设置开启 | 直接跳转发布链接即可；也可嵌入。可让用户不注册就填写。 | 补充说明 | 补充说明 |
+| Google Forms | 个人 Google 账号可免费使用；不是开源产品 | 不需要 | 可仅作者查看 | Responses 三点菜单开启邮件通知 | 直接跳转表单链接即可 | 补充说明 | 补充说明 |
+`;
+    const onChange = vi.fn();
+    const { container } = await render(
+      <div style={{ width: 720, height: 600, overflow: "auto" }}>
+        <LibraryMilkdownEditor defaultValue={tableMd} onChange={onChange} />
+      </div>,
+    );
+
+    const tableEl = await vi.waitFor(
+      () => {
+        const el = container.querySelector("table") as HTMLTableElement | null;
+        expect(el).not.toBeNull();
+        return el!;
+      },
+      { timeout: 4000 },
+    );
+
+    const wrapper = tableEl.closest(".tableWrapper") as HTMLElement;
+    expect(wrapper).not.toBeNull();
+
+    // Wide table grows beyond the 720px viewport so users can scroll horizontally
+    expect(wrapper.scrollWidth).toBeGreaterThan(wrapper.clientWidth);
+    expect(tableEl.getBoundingClientRect().width).toBeGreaterThan(wrapper.clientWidth);
+    expect(tableEl.rows[0]!.cells.length).toBe(8);
+    expect(tableEl.rows[0]!.cells[0]!.getBoundingClientRect().width).toBeGreaterThanOrEqual(119);
+
+    // Hover table to reveal Feishu table chrome, then click right-edge + button
+    const tRect = tableEl.getBoundingClientRect();
+    const editorRoot = container.querySelector("[data-doc-editor]")!;
+    editorRoot.dispatchEvent(
+      new MouseEvent("mousemove", {
+        clientX: tRect.left + 40,
+        clientY: tRect.top + 20,
+        bubbles: true,
+      }),
+    );
+
+    const addColBtn = await vi.waitFor(
+      () => {
+        const btn = container.querySelector(
+          'button[aria-label="右侧添加一列"]',
+        ) as HTMLButtonElement | null;
+        expect(btn).not.toBeNull();
+        return btn!;
+      },
+      { timeout: 3000 },
+    );
+
+    addColBtn.click();
+
+    await vi.waitFor(
+      () => {
+        expect(tableEl.rows[0]!.cells.length).toBe(9);
+      },
+      { timeout: 3000 },
+    );
+
+    // No lingering full-column .selectedCell highlight after inserting a column
+    expect(tableEl.querySelectorAll(".selectedCell").length).toBe(0);
+    await vi.waitFor(() => {
+      expect(onChange).toHaveBeenCalled();
+    });
+
+    // Horizontal scrolling keeps chrome inside the visible wrapper viewport
+    wrapper.scrollLeft = 240;
+    wrapper.dispatchEvent(new Event("scroll", { bubbles: true }));
+    await vi.waitFor(() => {
+      const wrapperRect = wrapper.getBoundingClientRect();
+      const segs = Array.from(container.querySelectorAll("[data-dt-seg]"));
+      expect(segs.length).toBeGreaterThan(0);
+      for (const seg of segs) {
+        const sRect = seg.getBoundingClientRect();
+        // Top column segments must be clipped inside wrapperRect
+        if (sRect.height <= 12) {
+          expect(sRect.left).toBeGreaterThanOrEqual(wrapperRect.left - 1);
+          expect(sRect.right).toBeLessThanOrEqual(wrapperRect.right + 1);
+        }
+      }
+    });
+  });
 });

@@ -34,6 +34,7 @@ import {
 import { NodeSelection, TextSelection } from "@milkdown/prose/state";
 import {
   CellSelection,
+  columnResizing,
   deleteColumn,
   deleteRow,
   deleteTable,
@@ -506,6 +507,8 @@ interface TableChromeState {
   readonly tableTop: number;
   readonly tableWidth: number;
   readonly tableHeight: number;
+  readonly clipLeft: number;
+  readonly clipRight: number;
   readonly cols: ReadonlyArray<TableSegRect>;
   readonly rows: ReadonlyArray<TableSegRect>;
   readonly menu: TableMenuState | null;
@@ -563,6 +566,8 @@ const HIDDEN_TABLE_CHROME: TableChromeState = {
   tableTop: 0,
   tableWidth: 0,
   tableHeight: 0,
+  clipLeft: 0,
+  clipRight: 0,
   cols: [],
   rows: [],
   menu: null,
@@ -570,6 +575,11 @@ const HIDDEN_TABLE_CHROME: TableChromeState = {
 
 function measureTableChrome(tableEl: HTMLTableElement): TableChromeState {
   const tableRect = tableEl.getBoundingClientRect();
+  const wrapper = tableEl.closest(".tableWrapper");
+  const clipRect = wrapper instanceof HTMLElement ? wrapper.getBoundingClientRect() : tableRect;
+  const clipLeft = Math.max(clipRect.left, 0);
+  const clipRight = Math.min(clipRect.right, window.innerWidth);
+  const anchorLeft = Math.max(tableRect.left, clipRect.left);
   const rows: Array<TableSegRect> = [];
   const trs = Array.from(tableEl.rows);
   for (let r = 0; r < trs.length; r += 1) {
@@ -578,7 +588,7 @@ function measureTableChrome(tableEl: HTMLTableElement): TableChromeState {
     const rect = tr.getBoundingClientRect();
     rows.push({
       index: r,
-      left: tableRect.left - 15,
+      left: anchorLeft - 15,
       top: rect.top,
       width: 11,
       height: rect.height,
@@ -607,6 +617,8 @@ function measureTableChrome(tableEl: HTMLTableElement): TableChromeState {
     tableTop: tableRect.top,
     tableWidth: tableRect.width,
     tableHeight: tableRect.height,
+    clipLeft,
+    clipRight,
     cols,
     rows,
     menu: null,
@@ -904,6 +916,7 @@ export function LibraryMilkdownEditor(props: LibraryMilkdownEditorProps) {
     const commentHighlightPlugin = $prose(() =>
       createMiraCommentHighlightPlugin((id) => emitCommentClick(id)),
     );
+    const tableResizePlugin = $prose(() => columnResizing({ cellMinWidth: 120 }));
 
     const createPromise = Editor.make()
       .config((ctx) => {
@@ -953,6 +966,7 @@ export function LibraryMilkdownEditor(props: LibraryMilkdownEditorProps) {
       })
       .use(commonmark)
       .use(gfm)
+      .use(tableResizePlugin)
       .use(miraColorMark)
       .use(clipboard)
       .use(cursor)
@@ -1618,26 +1632,57 @@ export function LibraryMilkdownEditor(props: LibraryMilkdownEditorProps) {
     const maxIdx = Math.max(startIdx, endIdx);
     setTableChrome((prev) => ({ ...prev, menu: null }));
 
+    const focusCellAt = (targetRow: number, targetCol: number) => {
+      editor.action((ctx) => {
+        const view = ctx.get(editorViewCtx);
+        const { $from } = view.state.selection;
+        let tableNode = null;
+        let tableStart = -1;
+        for (let d = $from.depth; d >= 0; d -= 1) {
+          if ($from.node(d).type.name === "table") {
+            tableNode = $from.node(d);
+            tableStart = $from.start(d);
+            break;
+          }
+        }
+        if (!tableNode || tableStart < 0) return;
+        const map = TableMap.get(tableNode);
+        const row = Math.max(0, Math.min(map.height - 1, targetRow));
+        const col = Math.max(0, Math.min(map.width - 1, targetCol));
+        const cellPos = tableStart + map.positionAt(row, col, tableNode);
+        const tr = view.state.tr.setSelection(
+          TextSelection.near(view.state.doc.resolve(cellPos + 1)),
+        );
+        view.dispatch(tr);
+      });
+    };
+
     if (action === "appendRow") {
       const lastIdx = Math.max(0, tableChrome.rows.length - 1);
       editor.action(callCommand(selectRowCommand.key, { index: lastIdx }));
       editor.action(callCommand(addRowAfterCommand.key));
+      focusCellAt(lastIdx + 1, 0);
     } else if (action === "appendCol") {
       const lastIdx = Math.max(0, tableChrome.cols.length - 1);
       editor.action(callCommand(selectColCommand.key, { index: lastIdx }));
       editor.action(callCommand(addColAfterCommand.key));
+      focusCellAt(0, lastIdx + 1);
     } else if (action === "addRowBefore") {
       editor.action(callCommand(selectRowCommand.key, { index: minIdx }));
       editor.action(callCommand(addRowBeforeCommand.key));
+      focusCellAt(minIdx, 0);
     } else if (action === "addRowAfter") {
       editor.action(callCommand(selectRowCommand.key, { index: maxIdx }));
       editor.action(callCommand(addRowAfterCommand.key));
+      focusCellAt(maxIdx + 1, 0);
     } else if (action === "addColBefore") {
       editor.action(callCommand(selectColCommand.key, { index: minIdx }));
       editor.action(callCommand(addColBeforeCommand.key));
+      focusCellAt(0, minIdx);
     } else if (action === "addColAfter") {
       editor.action(callCommand(selectColCommand.key, { index: maxIdx }));
       editor.action(callCommand(addColAfterCommand.key));
+      focusCellAt(0, maxIdx + 1);
     } else if (action === "delRow") {
       const totalRows = tableChrome.rows.length;
       if (maxIdx - minIdx + 1 >= totalRows) {
@@ -1973,476 +2018,505 @@ export function LibraryMilkdownEditor(props: LibraryMilkdownEditorProps) {
       )}
 
       {/* Feishu-style Table Edge Chrome ([data-dt-*]) */}
-      {!props.readOnly && tableChrome.visible && (
-        <>
-          {/* Top-left Feishu pill button (green table icon + grip dots) */}
-          <button
-            type="button"
-            data-dt-corner=""
-            data-on={tableChrome.menu?.kind === "table" ? "true" : "false"}
-            aria-label="表格菜单"
-            style={{
-              left: tableChrome.tableLeft - 46,
-              top: tableChrome.tableTop - 30,
-            }}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => {
-              selectTableRegion("table", 0);
-              setTableChrome((prev) => ({
-                ...prev,
-                menu:
-                  prev.menu?.kind === "table"
-                    ? null
-                    : {
-                        kind: "table",
-                        start: 0,
-                        end: 0,
-                        top: prev.tableTop - 2,
-                        left: Math.max(12, prev.tableLeft - 180),
-                      },
-              }));
-            }}
-          >
-            <span data-dt-corner-icon="">
-              <Table2Icon className="size-3.5" />
-            </span>
-            <GripVerticalIcon className="size-3" />
-          </button>
-
-          {/* Top flush column bar (Feishu style) */}
-          {tableChrome.cols.map((col, idx) => (
-            <button
-              key={`dt-col-${col.index}`}
-              type="button"
-              data-dt-seg=""
-              data-edge={
-                idx === 0
-                  ? "first-col"
-                  : idx === tableChrome.cols.length - 1
-                    ? "last-col"
-                    : undefined
-              }
-              data-on={
-                tableChrome.menu?.kind === "table" ||
-                (tableChrome.menu?.kind === "col" &&
-                  col.index >= tableChrome.menu.start &&
-                  col.index <= tableChrome.menu.end)
-                  ? "true"
-                  : "false"
-              }
-              aria-label={`第 ${col.index + 1} 列，点击选中（Shift+点击多选），拖动调整列顺序`}
-              style={{
-                left: col.left,
-                top: tableChrome.tableTop - 10,
-                width: col.width,
-                height: 10,
-                boxShadow:
-                  idx < tableChrome.cols.length - 1
-                    ? "inset -1px 0 0 rgba(255,255,255,0.75)"
-                    : undefined,
-              }}
-              onMouseDown={(e) => startTableSegInteraction(e, "col", col.index)}
-            />
-          ))}
-
-          {/* Top inter-column dots floating cleanly above the flush bar */}
-          {Array.from({ length: tableChrome.cols.length + 1 }, (_, boundaryIdx) => {
-            const prevCol = tableChrome.cols[boundaryIdx - 1];
-            const nextCol = tableChrome.cols[boundaryIdx];
-            const x = prevCol ? prevCol.left + prevCol.width : nextCol ? nextCol.left : 0;
-            const y = tableChrome.tableTop - 20;
-            return (
+      {!props.readOnly &&
+        tableChrome.visible &&
+        (() => {
+          const visibleLeft = Math.max(tableChrome.tableLeft, tableChrome.clipLeft);
+          const visibleRight = Math.min(
+            tableChrome.tableLeft + tableChrome.tableWidth,
+            tableChrome.clipRight,
+          );
+          const visibleWidth = Math.max(0, visibleRight - visibleLeft);
+          return (
+            <>
+              {/* Top-left Feishu pill button (green table icon + grip dots) */}
               <button
-                key={`dt-col-ins-${boundaryIdx}`}
                 type="button"
-                data-dt-ins=""
-                aria-label="在此处插入列"
-                style={{ left: x - 6, top: y - 6 }}
-                onMouseEnter={() =>
-                  setTableGuide({
-                    kind: "col",
-                    x,
-                    y: tableChrome.tableTop,
-                    size: tableChrome.tableHeight,
-                  })
-                }
-                onMouseLeave={() => setTableGuide(null)}
+                data-dt-corner=""
+                data-on={tableChrome.menu?.kind === "table" ? "true" : "false"}
+                aria-label="表格菜单"
+                style={{
+                  left: visibleLeft - 46,
+                  top: tableChrome.tableTop - 30,
+                }}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => {
-                  setTableGuide(null);
-                  if (boundaryIdx === 0) {
-                    runTableCommand("addColBefore", 0);
-                  } else {
-                    runTableCommand("addColAfter", boundaryIdx - 1);
-                  }
+                  selectTableRegion("table", 0);
+                  setTableChrome((prev) => ({
+                    ...prev,
+                    menu:
+                      prev.menu?.kind === "table"
+                        ? null
+                        : {
+                            kind: "table",
+                            start: 0,
+                            end: 0,
+                            top: prev.tableTop - 2,
+                            left: Math.max(12, Math.max(prev.tableLeft, prev.clipLeft) - 180),
+                          },
+                  }));
                 }}
               >
-                <span data-dt-ins-dot="" />
-                <span data-dt-ins-plus="">+</span>
+                <span data-dt-corner-icon="">
+                  <Table2Icon className="size-3.5" />
+                </span>
+                <GripVerticalIcon className="size-3" />
               </button>
-            );
-          })}
 
-          {/* Left flush row bar (Feishu style) */}
-          {tableChrome.rows.map((row, idx) => (
-            <button
-              key={`dt-row-${row.index}`}
-              type="button"
-              data-dt-seg=""
-              data-edge={
-                idx === 0
-                  ? "first-row"
-                  : idx === tableChrome.rows.length - 1
-                    ? "last-row"
-                    : undefined
-              }
-              data-on={
-                tableChrome.menu?.kind === "table" ||
-                (tableChrome.menu?.kind === "row" &&
-                  row.index >= tableChrome.menu.start &&
-                  row.index <= tableChrome.menu.end)
-                  ? "true"
-                  : "false"
-              }
-              aria-label={`第 ${row.index + 1} 行，点击选中（Shift+点击多选），拖动调整行顺序`}
-              style={{
-                left: tableChrome.tableLeft - 10,
-                top: row.top,
-                width: 10,
-                height: row.height,
-                boxShadow:
-                  idx < tableChrome.rows.length - 1
-                    ? "inset 0 -1px 0 rgba(255,255,255,0.75)"
-                    : undefined,
-              }}
-              onMouseDown={(e) => startTableSegInteraction(e, "row", row.index)}
-            />
-          ))}
+              {/* Top flush column bar (Feishu style), clipped to visible horizontal scroll viewport */}
+              {tableChrome.cols.map((col, idx) => {
+                const segLeft = Math.max(col.left, visibleLeft);
+                const segRight = Math.min(col.left + col.width, visibleRight);
+                const segWidth = segRight - segLeft;
+                if (segWidth <= 1) return null;
+                return (
+                  <button
+                    key={`dt-col-${col.index}`}
+                    type="button"
+                    data-dt-seg=""
+                    data-edge={
+                      idx === 0 && col.left >= visibleLeft - 1
+                        ? "first-col"
+                        : idx === tableChrome.cols.length - 1 &&
+                            col.left + col.width <= visibleRight + 1
+                          ? "last-col"
+                          : undefined
+                    }
+                    data-on={
+                      tableChrome.menu?.kind === "table" ||
+                      (tableChrome.menu?.kind === "col" &&
+                        col.index >= tableChrome.menu.start &&
+                        col.index <= tableChrome.menu.end)
+                        ? "true"
+                        : "false"
+                    }
+                    aria-label={`第 ${col.index + 1} 列，点击选中（Shift+点击多选），拖动调整列顺序`}
+                    style={{
+                      left: segLeft,
+                      top: tableChrome.tableTop - 10,
+                      width: segWidth,
+                      height: 10,
+                      boxShadow:
+                        idx < tableChrome.cols.length - 1 && col.left + col.width <= visibleRight
+                          ? "inset -1px 0 0 rgba(255,255,255,0.75)"
+                          : undefined,
+                    }}
+                    onMouseDown={(e) => startTableSegInteraction(e, "col", col.index)}
+                  />
+                );
+              })}
 
-          {/* Left inter-row dots floating cleanly left of the flush bar */}
-          {Array.from({ length: tableChrome.rows.length + 1 }, (_, boundaryIdx) => {
-            const prevRow = tableChrome.rows[boundaryIdx - 1];
-            const nextRow = tableChrome.rows[boundaryIdx];
-            const y = prevRow ? prevRow.top + prevRow.height : nextRow ? nextRow.top : 0;
-            const x = tableChrome.tableLeft - 20;
-            return (
-              <button
-                key={`dt-row-ins-${boundaryIdx}`}
-                type="button"
-                data-dt-ins=""
-                aria-label="在此处插入行"
-                style={{ left: x - 6, top: y - 6 }}
-                onMouseEnter={() =>
-                  setTableGuide({
-                    kind: "row",
-                    x: tableChrome.tableLeft,
-                    y,
-                    size: tableChrome.tableWidth,
-                  })
-                }
-                onMouseLeave={() => setTableGuide(null)}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => {
-                  setTableGuide(null);
-                  if (boundaryIdx === 0) {
-                    runTableCommand("addRowBefore", 0);
-                  } else {
-                    runTableCommand("addRowAfter", boundaryIdx - 1);
+              {/* Top inter-column dots floating cleanly above the flush bar */}
+              {Array.from({ length: tableChrome.cols.length + 1 }, (_, boundaryIdx) => {
+                const prevCol = tableChrome.cols[boundaryIdx - 1];
+                const nextCol = tableChrome.cols[boundaryIdx];
+                const x = prevCol ? prevCol.left + prevCol.width : nextCol ? nextCol.left : 0;
+                if (x < visibleLeft - 2 || x > visibleRight + 2) return null;
+                const y = tableChrome.tableTop - 20;
+                return (
+                  <button
+                    key={`dt-col-ins-${boundaryIdx}`}
+                    type="button"
+                    data-dt-ins=""
+                    aria-label="在此处插入列"
+                    style={{ left: x - 6, top: y - 6 }}
+                    onMouseEnter={() =>
+                      setTableGuide({
+                        kind: "col",
+                        x,
+                        y: tableChrome.tableTop,
+                        size: tableChrome.tableHeight,
+                      })
+                    }
+                    onMouseLeave={() => setTableGuide(null)}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      setTableGuide(null);
+                      if (boundaryIdx === 0) {
+                        runTableCommand("addColBefore", 0);
+                      } else {
+                        runTableCommand("addColAfter", boundaryIdx - 1);
+                      }
+                    }}
+                  >
+                    <span data-dt-ins-dot="" />
+                    <span data-dt-ins-plus="">+</span>
+                  </button>
+                );
+              })}
+
+              {/* Left flush row bar (Feishu style) */}
+              {tableChrome.rows.map((row, idx) => (
+                <button
+                  key={`dt-row-${row.index}`}
+                  type="button"
+                  data-dt-seg=""
+                  data-edge={
+                    idx === 0
+                      ? "first-row"
+                      : idx === tableChrome.rows.length - 1
+                        ? "last-row"
+                        : undefined
                   }
-                }}
-              >
-                <span data-dt-ins-dot="" />
-                <span data-dt-ins-plus="">+</span>
-              </button>
-            );
-          })}
-
-          {/* Full-row / full-col / full-table blue selection highlight */}
-          {tableChrome.menu &&
-            (() => {
-              if (tableChrome.menu.kind === "table") {
-                return (
-                  <div
-                    data-dt-select-box=""
-                    style={{
-                      left: tableChrome.tableLeft,
-                      top: tableChrome.tableTop,
-                      width: tableChrome.tableWidth,
-                      height: tableChrome.tableHeight,
-                    }}
-                  />
-                );
-              }
-              if (tableChrome.menu.kind === "row") {
-                const firstRow = tableChrome.rows[tableChrome.menu.start];
-                const lastRow = tableChrome.rows[tableChrome.menu.end];
-                if (!firstRow || !lastRow) return null;
-                return (
-                  <div
-                    data-dt-select-box=""
-                    style={{
-                      left: tableChrome.tableLeft,
-                      top: firstRow.top,
-                      width: tableChrome.tableWidth,
-                      height: lastRow.top + lastRow.height - firstRow.top,
-                    }}
-                  />
-                );
-              }
-              const firstCol = tableChrome.cols[tableChrome.menu.start];
-              const lastCol = tableChrome.cols[tableChrome.menu.end];
-              if (!firstCol || !lastCol) return null;
-              return (
-                <div
-                  data-dt-select-box=""
+                  data-on={
+                    tableChrome.menu?.kind === "table" ||
+                    (tableChrome.menu?.kind === "row" &&
+                      row.index >= tableChrome.menu.start &&
+                      row.index <= tableChrome.menu.end)
+                      ? "true"
+                      : "false"
+                  }
+                  aria-label={`第 ${row.index + 1} 行，点击选中（Shift+点击多选），拖动调整行顺序`}
                   style={{
-                    left: firstCol.left,
-                    top: tableChrome.tableTop,
-                    width: lastCol.left + lastCol.width - firstCol.left,
-                    height: tableChrome.tableHeight,
+                    left: visibleLeft - 10,
+                    top: row.top,
+                    width: 10,
+                    height: row.height,
+                    boxShadow:
+                      idx < tableChrome.rows.length - 1
+                        ? "inset 0 -1px 0 rgba(255,255,255,0.75)"
+                        : undefined,
                   }}
+                  onMouseDown={(e) => startTableSegInteraction(e, "row", row.index)}
                 />
-              );
-            })()}
+              ))}
 
-          {/* Smooth Feishu-style floating drag ghost card (蓝顶/蓝左帽 + 共 1 列/行) */}
-          {tableGhost && (
-            <div
-              data-dt-ghost=""
-              data-kind={tableGhost.kind}
-              style={{
-                left: tableGhost.left,
-                top: tableGhost.top,
-                width: tableGhost.width,
-                height: tableGhost.height,
-              }}
-            >
-              <span>{tableGhost.label}</span>
-            </div>
-          )}
-
-          {/* Full-span blue insertion guide line on dot hover or drag */}
-          {tableGuide && (
-            <div
-              data-dt-guide=""
-              style={
-                tableGuide.kind === "col"
-                  ? {
-                      left: tableGuide.x - 1,
-                      top: tableGuide.y,
-                      width: 2,
-                      height: tableGuide.size,
-                    }
-                  : {
-                      left: tableGuide.x,
-                      top: tableGuide.y - 1,
-                      width: tableGuide.size,
-                      height: 2,
-                    }
-              }
-            />
-          )}
-
-          {/* Right edge + column strip */}
-          <button
-            type="button"
-            data-dt-add=""
-            aria-label="右侧添加一列"
-            style={{
-              left: tableChrome.tableLeft + tableChrome.tableWidth + 4,
-              top: tableChrome.tableTop,
-              width: 18,
-              height: tableChrome.tableHeight,
-            }}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => runTableCommand("appendCol")}
-          >
-            +
-          </button>
-
-          {/* Bottom edge + row strip */}
-          <button
-            type="button"
-            data-dt-add=""
-            aria-label="底部添加一行"
-            style={{
-              left: tableChrome.tableLeft,
-              top: tableChrome.tableTop + tableChrome.tableHeight + 4,
-              width: tableChrome.tableWidth,
-              height: 18,
-            }}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => runTableCommand("appendRow")}
-          >
-            +
-          </button>
-
-          {/* Contextual menu for selected row / col / table (Feishu style) */}
-          {tableChrome.menu && tableChrome.menu.kind === "table" && (
-            <div
-              data-doc-block-menu=""
-              style={{
-                top: Math.min(window.innerHeight - 220, tableChrome.menu.top),
-                left: tableChrome.menu.left,
-                width: 196,
-              }}
-              onMouseDown={(e) => e.preventDefault()}
-            >
-              <button
-                type="button"
-                data-doc-menu-row=""
-                onClick={() => {
-                  const el = activeTableElRef.current;
-                  if (!el) return;
-                  const nextOn = el.getAttribute("data-feishu-head-row") === "off";
-                  el.setAttribute("data-feishu-head-row", nextOn ? "on" : "off");
-                  setTableHeadRow(nextOn);
-                }}
-              >
-                <Table2Icon className="size-3.5" />
-                <span>标题行</span>
-                <span data-dt-switch="" data-on={tableHeadRow ? "true" : "false"} />
-              </button>
-              <button
-                type="button"
-                data-doc-menu-row=""
-                onClick={() => {
-                  const el = activeTableElRef.current;
-                  if (!el) return;
-                  const nextOn = el.getAttribute("data-feishu-head-col") !== "on";
-                  el.setAttribute("data-feishu-head-col", nextOn ? "on" : "off");
-                  setTableHeadCol(nextOn);
-                }}
-              >
-                <Table2Icon className="size-3.5" />
-                <span>标题列</span>
-                <span data-dt-switch="" data-on={tableHeadCol ? "true" : "false"} />
-              </button>
-              <button
-                type="button"
-                data-doc-menu-row=""
-                onClick={() => {
-                  const el = activeTableElRef.current;
-                  if (!el) return;
-                  const next = el.getAttribute("data-feishu-equal") === "on" ? "off" : "on";
-                  el.setAttribute("data-feishu-equal", next);
-                  window.requestAnimationFrame(() => updateOverlays());
-                }}
-              >
-                <span>均分列宽</span>
-              </button>
-              <div data-doc-menu-divider="" />
-              <button
-                type="button"
-                data-doc-menu-row=""
-                data-danger="true"
-                onClick={() => runTableCommand("delTable")}
-              >
-                <Trash2Icon className="size-3.5" />
-                <span>删除表格</span>
-              </button>
-            </div>
-          )}
-
-          {/* Horizontal floating selection toolbar pill for rows/cols */}
-          {tableChrome.menu && tableChrome.menu.kind !== "table" && (
-            <div
-              data-dt-toolbar=""
-              style={{ top: tableChrome.menu.top, left: tableChrome.menu.left }}
-              onMouseDown={(e) => e.preventDefault()}
-            >
-              {tableChrome.menu.kind === "col" && (
-                <>
-                  <span data-dt-count="">
-                    已选 {tableChrome.menu.end - tableChrome.menu.start + 1} 列
-                  </span>
-                  <span data-doc-tb-divider="" />
+              {/* Left inter-row dots floating cleanly left of the flush bar */}
+              {Array.from({ length: tableChrome.rows.length + 1 }, (_, boundaryIdx) => {
+                const prevRow = tableChrome.rows[boundaryIdx - 1];
+                const nextRow = tableChrome.rows[boundaryIdx];
+                const y = prevRow ? prevRow.top + prevRow.height : nextRow ? nextRow.top : 0;
+                const x = visibleLeft - 20;
+                return (
                   <button
+                    key={`dt-row-ins-${boundaryIdx}`}
                     type="button"
-                    data-dt-tool-btn=""
-                    aria-label="在左侧插入列"
-                    onClick={() =>
-                      runTableCommand(
-                        "addColBefore",
-                        tableChrome.menu!.start,
-                        tableChrome.menu!.end,
-                      )
+                    data-dt-ins=""
+                    aria-label="在此处插入行"
+                    style={{ left: x - 6, top: y - 6 }}
+                    onMouseEnter={() =>
+                      setTableGuide({
+                        kind: "row",
+                        x: visibleLeft,
+                        y,
+                        size: visibleWidth,
+                      })
                     }
+                    onMouseLeave={() => setTableGuide(null)}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      setTableGuide(null);
+                      if (boundaryIdx === 0) {
+                        runTableCommand("addRowBefore", 0);
+                      } else {
+                        runTableCommand("addRowAfter", boundaryIdx - 1);
+                      }
+                    }}
                   >
-                    <ArrowLeftToLineIcon className="size-4" />
+                    <span data-dt-ins-dot="" />
+                    <span data-dt-ins-plus="">+</span>
                   </button>
-                  <button
-                    type="button"
-                    data-dt-tool-btn=""
-                    aria-label="在右侧插入列"
-                    onClick={() =>
-                      runTableCommand("addColAfter", tableChrome.menu!.start, tableChrome.menu!.end)
-                    }
-                  >
-                    <ArrowRightToLineIcon className="size-4" />
-                  </button>
-                  <span data-doc-tb-divider="" />
-                  <button
-                    type="button"
-                    data-dt-tool-btn=""
-                    data-danger="true"
-                    aria-label="删除选中列"
-                    onClick={() =>
-                      runTableCommand("delCol", tableChrome.menu!.start, tableChrome.menu!.end)
-                    }
-                  >
-                    <Trash2Icon className="size-4" />
-                  </button>
-                </>
+                );
+              })}
+
+              {/* Full-row / full-col / full-table blue selection highlight */}
+              {tableChrome.menu &&
+                (() => {
+                  if (tableChrome.menu.kind === "table") {
+                    return (
+                      <div
+                        data-dt-select-box=""
+                        style={{
+                          left: visibleLeft,
+                          top: tableChrome.tableTop,
+                          width: visibleWidth,
+                          height: tableChrome.tableHeight,
+                        }}
+                      />
+                    );
+                  }
+                  if (tableChrome.menu.kind === "row") {
+                    const firstRow = tableChrome.rows[tableChrome.menu.start];
+                    const lastRow = tableChrome.rows[tableChrome.menu.end];
+                    if (!firstRow || !lastRow) return null;
+                    return (
+                      <div
+                        data-dt-select-box=""
+                        style={{
+                          left: visibleLeft,
+                          top: firstRow.top,
+                          width: visibleWidth,
+                          height: lastRow.top + lastRow.height - firstRow.top,
+                        }}
+                      />
+                    );
+                  }
+                  const firstCol = tableChrome.cols[tableChrome.menu.start];
+                  const lastCol = tableChrome.cols[tableChrome.menu.end];
+                  if (!firstCol || !lastCol) return null;
+                  const boxLeft = Math.max(firstCol.left, visibleLeft);
+                  const boxRight = Math.min(lastCol.left + lastCol.width, visibleRight);
+                  if (boxRight <= boxLeft) return null;
+                  return (
+                    <div
+                      data-dt-select-box=""
+                      style={{
+                        left: boxLeft,
+                        top: tableChrome.tableTop,
+                        width: boxRight - boxLeft,
+                        height: tableChrome.tableHeight,
+                      }}
+                    />
+                  );
+                })()}
+
+              {/* Smooth Feishu-style floating drag ghost card (蓝顶/蓝左帽 + 共 1 列/行) */}
+              {tableGhost && (
+                <div
+                  data-dt-ghost=""
+                  data-kind={tableGhost.kind}
+                  style={{
+                    left: tableGhost.left,
+                    top: tableGhost.top,
+                    width: tableGhost.width,
+                    height: tableGhost.height,
+                  }}
+                >
+                  <span>{tableGhost.label}</span>
+                </div>
               )}
-              {tableChrome.menu.kind === "row" && (
-                <>
-                  <span data-dt-count="">
-                    已选 {tableChrome.menu.end - tableChrome.menu.start + 1} 行
-                  </span>
-                  <span data-doc-tb-divider="" />
-                  <button
-                    type="button"
-                    data-dt-tool-btn=""
-                    aria-label="在上方插入行"
-                    onClick={() =>
-                      runTableCommand(
-                        "addRowBefore",
-                        tableChrome.menu!.start,
-                        tableChrome.menu!.end,
-                      )
-                    }
-                  >
-                    <ArrowUpToLineIcon className="size-4" />
-                  </button>
-                  <button
-                    type="button"
-                    data-dt-tool-btn=""
-                    aria-label="在下方插入行"
-                    onClick={() =>
-                      runTableCommand("addRowAfter", tableChrome.menu!.start, tableChrome.menu!.end)
-                    }
-                  >
-                    <ArrowDownToLineIcon className="size-4" />
-                  </button>
-                  <span data-doc-tb-divider="" />
-                  <button
-                    type="button"
-                    data-dt-tool-btn=""
-                    data-danger="true"
-                    aria-label="删除选中行"
-                    onClick={() =>
-                      runTableCommand("delRow", tableChrome.menu!.start, tableChrome.menu!.end)
-                    }
-                  >
-                    <Trash2Icon className="size-4" />
-                  </button>
-                </>
+
+              {/* Full-span blue insertion guide line on dot hover or drag */}
+              {tableGuide && (
+                <div
+                  data-dt-guide=""
+                  style={
+                    tableGuide.kind === "col"
+                      ? {
+                          left: tableGuide.x - 1,
+                          top: tableGuide.y,
+                          width: 2,
+                          height: tableGuide.size,
+                        }
+                      : {
+                          left: tableGuide.x,
+                          top: tableGuide.y - 1,
+                          width: tableGuide.size,
+                          height: 2,
+                        }
+                  }
+                />
               )}
-            </div>
-          )}
-        </>
-      )}
+
+              {/* Right edge + column strip */}
+              <button
+                type="button"
+                data-dt-add=""
+                aria-label="右侧添加一列"
+                style={{
+                  left: visibleRight + 4,
+                  top: tableChrome.tableTop,
+                  width: 18,
+                  height: tableChrome.tableHeight,
+                }}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => runTableCommand("appendCol")}
+              >
+                +
+              </button>
+
+              {/* Bottom edge + row strip */}
+              <button
+                type="button"
+                data-dt-add=""
+                aria-label="底部添加一行"
+                style={{
+                  left: visibleLeft,
+                  top: tableChrome.tableTop + tableChrome.tableHeight + 4,
+                  width: visibleWidth,
+                  height: 18,
+                }}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => runTableCommand("appendRow")}
+              >
+                +
+              </button>
+
+              {/* Contextual menu for selected row / col / table (Feishu style) */}
+              {tableChrome.menu && tableChrome.menu.kind === "table" && (
+                <div
+                  data-doc-block-menu=""
+                  style={{
+                    top: Math.min(window.innerHeight - 220, tableChrome.menu.top),
+                    left: tableChrome.menu.left,
+                    width: 196,
+                  }}
+                  onMouseDown={(e) => e.preventDefault()}
+                >
+                  <button
+                    type="button"
+                    data-doc-menu-row=""
+                    onClick={() => {
+                      const el = activeTableElRef.current;
+                      if (!el) return;
+                      const nextOn = el.getAttribute("data-feishu-head-row") === "off";
+                      el.setAttribute("data-feishu-head-row", nextOn ? "on" : "off");
+                      setTableHeadRow(nextOn);
+                    }}
+                  >
+                    <Table2Icon className="size-3.5" />
+                    <span>标题行</span>
+                    <span data-dt-switch="" data-on={tableHeadRow ? "true" : "false"} />
+                  </button>
+                  <button
+                    type="button"
+                    data-doc-menu-row=""
+                    onClick={() => {
+                      const el = activeTableElRef.current;
+                      if (!el) return;
+                      const nextOn = el.getAttribute("data-feishu-head-col") !== "on";
+                      el.setAttribute("data-feishu-head-col", nextOn ? "on" : "off");
+                      setTableHeadCol(nextOn);
+                    }}
+                  >
+                    <Table2Icon className="size-3.5" />
+                    <span>标题列</span>
+                    <span data-dt-switch="" data-on={tableHeadCol ? "true" : "false"} />
+                  </button>
+                  <button
+                    type="button"
+                    data-doc-menu-row=""
+                    onClick={() => {
+                      const el = activeTableElRef.current;
+                      if (!el) return;
+                      const next = el.getAttribute("data-feishu-equal") === "on" ? "off" : "on";
+                      el.setAttribute("data-feishu-equal", next);
+                      window.requestAnimationFrame(() => updateOverlays());
+                    }}
+                  >
+                    <span>均分列宽</span>
+                  </button>
+                  <div data-doc-menu-divider="" />
+                  <button
+                    type="button"
+                    data-doc-menu-row=""
+                    data-danger="true"
+                    onClick={() => runTableCommand("delTable")}
+                  >
+                    <Trash2Icon className="size-3.5" />
+                    <span>删除表格</span>
+                  </button>
+                </div>
+              )}
+
+              {/* Horizontal floating selection toolbar pill for rows/cols */}
+              {tableChrome.menu && tableChrome.menu.kind !== "table" && (
+                <div
+                  data-dt-toolbar=""
+                  style={{ top: tableChrome.menu.top, left: tableChrome.menu.left }}
+                  onMouseDown={(e) => e.preventDefault()}
+                >
+                  {tableChrome.menu.kind === "col" && (
+                    <>
+                      <span data-dt-count="">
+                        已选 {tableChrome.menu.end - tableChrome.menu.start + 1} 列
+                      </span>
+                      <span data-doc-tb-divider="" />
+                      <button
+                        type="button"
+                        data-dt-tool-btn=""
+                        aria-label="在左侧插入列"
+                        onClick={() =>
+                          runTableCommand(
+                            "addColBefore",
+                            tableChrome.menu!.start,
+                            tableChrome.menu!.end,
+                          )
+                        }
+                      >
+                        <ArrowLeftToLineIcon className="size-4" />
+                      </button>
+                      <button
+                        type="button"
+                        data-dt-tool-btn=""
+                        aria-label="在右侧插入列"
+                        onClick={() =>
+                          runTableCommand(
+                            "addColAfter",
+                            tableChrome.menu!.start,
+                            tableChrome.menu!.end,
+                          )
+                        }
+                      >
+                        <ArrowRightToLineIcon className="size-4" />
+                      </button>
+                      <span data-doc-tb-divider="" />
+                      <button
+                        type="button"
+                        data-dt-tool-btn=""
+                        data-danger="true"
+                        aria-label="删除选中列"
+                        onClick={() =>
+                          runTableCommand("delCol", tableChrome.menu!.start, tableChrome.menu!.end)
+                        }
+                      >
+                        <Trash2Icon className="size-4" />
+                      </button>
+                    </>
+                  )}
+                  {tableChrome.menu.kind === "row" && (
+                    <>
+                      <span data-dt-count="">
+                        已选 {tableChrome.menu.end - tableChrome.menu.start + 1} 行
+                      </span>
+                      <span data-doc-tb-divider="" />
+                      <button
+                        type="button"
+                        data-dt-tool-btn=""
+                        aria-label="在上方插入行"
+                        onClick={() =>
+                          runTableCommand(
+                            "addRowBefore",
+                            tableChrome.menu!.start,
+                            tableChrome.menu!.end,
+                          )
+                        }
+                      >
+                        <ArrowUpToLineIcon className="size-4" />
+                      </button>
+                      <button
+                        type="button"
+                        data-dt-tool-btn=""
+                        aria-label="在下方插入行"
+                        onClick={() =>
+                          runTableCommand(
+                            "addRowAfter",
+                            tableChrome.menu!.start,
+                            tableChrome.menu!.end,
+                          )
+                        }
+                      >
+                        <ArrowDownToLineIcon className="size-4" />
+                      </button>
+                      <span data-doc-tb-divider="" />
+                      <button
+                        type="button"
+                        data-dt-tool-btn=""
+                        data-danger="true"
+                        aria-label="删除选中行"
+                        onClick={() =>
+                          runTableCommand("delRow", tableChrome.menu!.start, tableChrome.menu!.end)
+                        }
+                      >
+                        <Trash2Icon className="size-4" />
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </>
+          );
+        })()}
 
       {/* Slash Insert Menu ([data-doc-ins]) — Mira layout: 基础 6-col grid + 常用 colored rows */}
       {slash.open && (
