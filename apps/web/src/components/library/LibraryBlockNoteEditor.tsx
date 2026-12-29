@@ -14,9 +14,14 @@ export interface LibraryHeadingItem {
   readonly text: string;
 }
 
+export type LibraryDocTheme = "default" | "feishu" | "serif" | "tech";
+export type LibraryDocFontSize = "sm" | "md" | "lg";
+
 export interface LibraryBlockNoteEditorProps {
   readonly defaultValue: string;
   readonly readOnly?: boolean;
+  readonly docTheme?: LibraryDocTheme;
+  readonly docFontSize?: LibraryDocFontSize;
   readonly onChange: (markdown: string) => void;
   readonly onHeadingsChange?: (headings: ReadonlyArray<LibraryHeadingItem>) => void;
   readonly onSelectionTextChange?: (selectedText: string) => void;
@@ -170,6 +175,8 @@ export function LibraryBlockNoteEditor(props: LibraryBlockNoteEditorProps) {
     <div
       ref={rootRef}
       data-blocknote-root=""
+      data-doc-theme={props.docTheme ?? "default"}
+      data-doc-size={props.docFontSize ?? "md"}
       onKeyDownCapture={(event) => {
         if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
           event.preventDefault();

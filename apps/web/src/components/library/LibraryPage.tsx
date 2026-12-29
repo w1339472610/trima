@@ -29,6 +29,7 @@ import {
   SearchIcon,
   StarIcon,
   Trash2Icon,
+  TypeIcon,
   UploadIcon,
 } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState, type ChangeEvent } from "react";
@@ -40,9 +41,60 @@ import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { AppRouteModal, AppRouteModalClose } from "../AppRouteModal";
 import { Button } from "../ui/button";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { toastManager } from "../ui/toast";
-import { LibraryBlockNoteEditor, type LibraryHeadingItem } from "./LibraryBlockNoteEditor";
+import {
+  LibraryBlockNoteEditor,
+  type LibraryDocFontSize,
+  type LibraryDocTheme,
+  type LibraryHeadingItem,
+} from "./LibraryBlockNoteEditor";
 import { LibraryCommentsPanel } from "./LibraryCommentsPanel";
+
+type LibraryDocWidth = "standard" | "wide";
+
+const DOC_STYLE_STORAGE_KEY = "trima:library:doc-style:v1";
+
+interface LibraryDocStylePref {
+  readonly theme: LibraryDocTheme;
+  readonly fontSize: LibraryDocFontSize;
+  readonly width: LibraryDocWidth;
+}
+
+const DEFAULT_DOC_STYLE: LibraryDocStylePref = {
+  theme: "default",
+  fontSize: "md",
+  width: "standard",
+};
+
+function readStoredDocStyle(): LibraryDocStylePref {
+  try {
+    const raw = localStorage.getItem(DOC_STYLE_STORAGE_KEY);
+    if (!raw) return DEFAULT_DOC_STYLE;
+    const parsed = JSON.parse(raw) as Partial<LibraryDocStylePref>;
+    const theme: LibraryDocTheme =
+      parsed.theme === "feishu" || parsed.theme === "serif" || parsed.theme === "tech"
+        ? parsed.theme
+        : "default";
+    const fontSize: LibraryDocFontSize =
+      parsed.fontSize === "sm" || parsed.fontSize === "lg" ? parsed.fontSize : "md";
+    const width: LibraryDocWidth = parsed.width === "wide" ? "wide" : "standard";
+    return { theme, fontSize, width };
+  } catch {
+    return DEFAULT_DOC_STYLE;
+  }
+}
+
+const DOC_THEME_OPTIONS: ReadonlyArray<{
+  readonly id: LibraryDocTheme;
+  readonly label: string;
+  readonly desc: string;
+}> = [
+  { id: "default", label: "默认现代", desc: "Notion 极简无衬线" },
+  { id: "feishu", label: "飞书文档", desc: "柔和引用卡片与斑马纹表格" },
+  { id: "serif", label: "衬线纸感", desc: "宋体衬线与温润阅读底色" },
+  { id: "tech", label: "技术文档", desc: "等宽标题前缀与醒目代码" },
+];
 
 type ScopeFilter = "all" | "agent" | "mine";
 type NavSection =
@@ -166,6 +218,17 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [comments, setComments] = useState<ReadonlyArray<BotLibraryComment>>([]);
   const [selectedQuote, setSelectedQuote] = useState("");
+  const [docStyle, setDocStyle] = useState<LibraryDocStylePref>(readStoredDocStyle);
+
+  const updateDocStyle = (patch: Partial<LibraryDocStylePref>) => {
+    setDocStyle((prev) => {
+      const next = { ...prev, ...patch };
+      try {
+        localStorage.setItem(DOC_STYLE_STORAGE_KEY, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  };
 
   // Mutable refs for guaranteed flush-on-switch / flush-on-unmount
   const activeDocRef = useRef<BotLibraryDoc | null>(null);
@@ -732,6 +795,105 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
                 )}
               </span>
 
+              <Popover>
+                <PopoverTrigger
+                  render={
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-label="文档样式"
+                      data-testid="library-style-trigger"
+                    >
+                      <TypeIcon className="size-3.5" />
+                      <span>Aa</span>
+                    </Button>
+                  }
+                />
+                <PopoverPopup align="end" sideOffset={6} className="w-72">
+                  <div className="flex flex-col gap-3">
+                    <div>
+                      <div className="mb-1.5 text-2xs font-medium text-muted-foreground">
+                        排版风格
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {DOC_THEME_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            data-testid={`library-theme-${opt.id}`}
+                            onClick={() => updateDocStyle({ theme: opt.id })}
+                            className={cn(
+                              "flex flex-col items-start rounded-lg border px-2.5 py-2 text-left transition-colors cursor-pointer",
+                              docStyle.theme === opt.id
+                                ? "border-primary bg-primary/10 text-foreground"
+                                : "border-border bg-background text-foreground/80 hover:bg-accent/60",
+                            )}
+                          >
+                            <span className="text-xs font-medium">{opt.label}</span>
+                            <span className="mt-0.5 text-2xs text-muted-foreground">
+                              {opt.desc}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-2xs font-medium text-muted-foreground">字号</span>
+                      <div className="inline-flex rounded-lg bg-muted/70 p-0.5 text-xs">
+                        {(
+                          [
+                            { id: "sm", label: "小" },
+                            { id: "md", label: "标准" },
+                            { id: "lg", label: "大" },
+                          ] as const
+                        ).map((sz) => (
+                          <button
+                            key={sz.id}
+                            type="button"
+                            onClick={() => updateDocStyle({ fontSize: sz.id })}
+                            className={cn(
+                              "rounded-md px-2.5 py-0.5 transition-colors cursor-pointer",
+                              docStyle.fontSize === sz.id
+                                ? "bg-background font-medium text-foreground shadow-2xs"
+                                : "text-muted-foreground hover:text-foreground",
+                            )}
+                          >
+                            {sz.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-2xs font-medium text-muted-foreground">版心宽度</span>
+                      <div className="inline-flex rounded-lg bg-muted/70 p-0.5 text-xs">
+                        {(
+                          [
+                            { id: "standard", label: "标准" },
+                            { id: "wide", label: "宽屏" },
+                          ] as const
+                        ).map((w) => (
+                          <button
+                            key={w.id}
+                            type="button"
+                            onClick={() => updateDocStyle({ width: w.id })}
+                            className={cn(
+                              "rounded-md px-2.5 py-0.5 transition-colors cursor-pointer",
+                              docStyle.width === w.id
+                                ? "bg-background font-medium text-foreground shadow-2xs"
+                                : "text-muted-foreground hover:text-foreground",
+                            )}
+                          >
+                            {w.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </PopoverPopup>
+              </Popover>
+
               <Button
                 size="icon-sm"
                 variant={tocOpen ? "secondary" : "ghost"}
@@ -928,11 +1090,18 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
                   <span>正在加载文档…</span>
                 </div>
               ) : editorMode === "wysiwyg" ? (
-                <div className="mx-auto max-w-4xl py-4">
+                <div
+                  className={cn(
+                    "mx-auto py-4 transition-[max-width] duration-150",
+                    docStyle.width === "wide" ? "max-w-5xl" : "max-w-3xl",
+                  )}
+                >
                   <LibraryBlockNoteEditor
                     key={`${activeDoc.id}:${editorMountKey}`}
                     defaultValue={editorContent}
                     readOnly={!activeDoc.editable}
+                    docTheme={docStyle.theme}
+                    docFontSize={docStyle.fontSize}
                     onChange={(nextMarkdown) => {
                       contentRef.current = nextMarkdown;
                       setEditorContent(nextMarkdown);

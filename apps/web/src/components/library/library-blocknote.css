@@ -1,6 +1,7 @@
 /* BlockNote Shadcn theme bridge for Trima light & dark design tokens */
 [data-blocknote-root] {
   min-height: 100%;
+  transition: background-color 180ms ease;
 }
 
 [data-blocknote-root] .bn-container {
@@ -32,7 +33,7 @@
 [data-blocknote-root] .bn-editor {
   background: transparent !important;
   padding-inline: 54px;
-  padding-top: 12px;
+  padding-top: 16px;
   padding-bottom: 120px;
   min-height: 520px;
 }
@@ -42,6 +43,138 @@
     padding-inline: 20px;
     padding-bottom: 80px;
   }
+}
+
+/* Font size presets */
+[data-blocknote-root][data-doc-size="sm"] .bn-editor {
+  font-size: 13.5px;
+  line-height: 1.65;
+}
+
+[data-blocknote-root][data-doc-size="md"] .bn-editor {
+  font-size: 15px;
+  line-height: 1.75;
+}
+
+[data-blocknote-root][data-doc-size="lg"] .bn-editor {
+  font-size: 16.5px;
+  line-height: 1.85;
+}
+
+/* ==================== Theme 2: 飞书文档风 (feishu) ==================== */
+[data-blocknote-root][data-doc-theme="feishu"] .bn-editor {
+  font-family:
+    "PingFang SC", -apple-system, BlinkMacSystemFont, "Helvetica Neue", "Microsoft YaHei",
+    sans-serif;
+  letter-spacing: 0.01em;
+}
+
+[data-blocknote-root][data-doc-theme="feishu"] [data-content-type="heading"][data-level="1"] {
+  color: var(--foreground);
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 0.35rem;
+  margin-bottom: 0.5rem;
+}
+
+[data-blocknote-root][data-doc-theme="feishu"] [data-content-type="heading"][data-level="2"] {
+  color: color-mix(in srgb, var(--primary) 82%, var(--foreground));
+}
+
+[data-blocknote-root][data-doc-theme="feishu"] [data-content-type="quote"] blockquote {
+  background: color-mix(in srgb, var(--primary) 6%, var(--muted));
+  border-left: 3px solid var(--primary);
+  border-radius: 0 8px 8px 0;
+  padding: 10px 14px;
+  color: var(--foreground);
+}
+
+[data-blocknote-root][data-doc-theme="feishu"] table tr:nth-child(even) td {
+  background: color-mix(in srgb, var(--muted) 55%, transparent);
+}
+
+[data-blocknote-root][data-doc-theme="feishu"] table tr:first-child td,
+[data-blocknote-root][data-doc-theme="feishu"] table th {
+  background: color-mix(in srgb, var(--primary) 8%, var(--muted));
+  font-weight: 600;
+}
+
+/* ==================== Theme 3: 衬线纸感 (serif) ==================== */
+[data-blocknote-root][data-doc-theme="serif"] {
+  background: #faf7f2;
+  border-radius: 12px;
+}
+
+.dark [data-blocknote-root][data-doc-theme="serif"] {
+  background: #1b1916;
+}
+
+[data-blocknote-root][data-doc-theme="serif"] .bn-container {
+  --bn-font-family:
+    "Songti SC", "Noto Serif SC", "Source Han Serif SC", Georgia, "Times New Roman", serif;
+}
+
+[data-blocknote-root][data-doc-theme="serif"] .bn-editor {
+  font-family:
+    "Songti SC", "Noto Serif SC", "Source Han Serif SC", Georgia, "Times New Roman", serif;
+  letter-spacing: 0.02em;
+}
+
+[data-blocknote-root][data-doc-theme="serif"] [data-content-type="quote"] blockquote {
+  font-style: italic;
+  border-left: 2px solid color-mix(in srgb, var(--foreground) 45%, transparent);
+  padding-left: 16px;
+  color: var(--muted-foreground);
+}
+
+/* ==================== Theme 4: 技术文档风 (tech) ==================== */
+[data-blocknote-root][data-doc-theme="tech"] .bn-editor {
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  line-height: 1.62;
+}
+
+[data-blocknote-root][data-doc-theme="tech"] [data-content-type="heading"] {
+  font-family:
+    ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, "PingFang SC", monospace;
+  letter-spacing: -0.02em;
+}
+
+[data-blocknote-root][data-doc-theme="tech"] [data-content-type="heading"][data-level="1"]::before {
+  content: "# ";
+  color: var(--primary);
+  opacity: 0.7;
+}
+
+[data-blocknote-root][data-doc-theme="tech"] [data-content-type="heading"][data-level="2"]::before {
+  content: "## ";
+  color: var(--primary);
+  opacity: 0.65;
+}
+
+[data-blocknote-root][data-doc-theme="tech"] [data-content-type="heading"][data-level="3"]::before {
+  content: "### ";
+  color: var(--primary);
+  opacity: 0.55;
+}
+
+[data-blocknote-root][data-doc-theme="tech"] :not(pre) > code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  background: color-mix(in srgb, var(--primary) 12%, var(--muted));
+  color: var(--primary);
+  border: 1px solid color-mix(in srgb, var(--primary) 22%, transparent);
+  border-radius: 4px;
+  padding: 0.08em 0.35em;
+}
+
+[data-blocknote-root][data-doc-theme="tech"] pre code {
+  background: transparent;
+  color: inherit;
+  border: none;
+  padding: 0;
+}
+
+[data-blocknote-root][data-doc-theme="tech"] [data-content-type="codeBlock"] {
+  border: 1px solid var(--border);
+  border-radius: 8px;
 }
 
 /* Keep BlockNote menus & floating toolbars above AppRouteModal content */
