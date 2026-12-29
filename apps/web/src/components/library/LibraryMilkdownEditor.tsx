@@ -94,6 +94,13 @@ export function LibraryMilkdownEditor(props: LibraryMilkdownEditorProps) {
           emitSave();
         }
       }}
+      onKeyDown={(event) => {
+        // Keep Escape inside Milkdown (closes slash menu / language picker / link tooltip)
+        // instead of bubbling up to AppRouteModal and dismissing the entire Library view.
+        if (event.key === "Escape") {
+          event.stopPropagation();
+        }
+      }}
     />
   );
 }

@@ -157,14 +157,14 @@
   padding: 0.1em 0.35em;
 }
 
-/* Code blocks */
+/* Code blocks: keep overflow visible so the language picker dropdown is never clipped */
 [data-crepe-root] .milkdown .milkdown-code-block {
   margin: 12px 0;
   border-radius: 10px;
   border: 1px solid var(--border);
   background: var(--muted);
   padding: 8px 12px 12px;
-  overflow: hidden;
+  overflow: visible;
 }
 
 [data-crepe-root] .milkdown .milkdown-code-block .tools {
@@ -176,20 +176,16 @@
   opacity: 1;
 }
 
-[data-crepe-root] .milkdown .milkdown-code-block .tools .language-button,
-[data-crepe-root] .milkdown .milkdown-code-block .tools .copy-button {
-  color: var(--muted-foreground);
-  font-size: 12px;
-}
-
-[data-crepe-root] .milkdown .milkdown-code-block .tools .language-button:hover,
-[data-crepe-root] .milkdown .milkdown-code-block .tools .copy-button:hover {
-  color: var(--foreground);
-  background: var(--accent);
+[data-crepe-root] .milkdown .milkdown-code-block .language-picker {
+  z-index: 65;
+  border: 1px solid var(--border);
+  background: var(--crepe-color-surface);
+  box-shadow: var(--crepe-shadow-2);
 }
 
 [data-crepe-root] .milkdown .milkdown-code-block .cm-editor {
   border-radius: 6px;
+  overflow: hidden;
   font-family: var(--crepe-font-code);
   font-size: 13px;
 }
@@ -230,6 +226,15 @@
   background: var(--crepe-color-surface);
   color: var(--foreground);
   box-shadow: var(--crepe-shadow-2);
+}
+
+[data-crepe-root] .milkdown .milkdown-slash-menu {
+  max-height: min(320px, 46vh);
+}
+
+[data-crepe-root] .milkdown .milkdown-slash-menu .menu-groups {
+  max-height: 240px;
+  overflow-y: auto;
 }
 
 [data-crepe-root] .milkdown .milkdown-toolbar .toolbar-item {
