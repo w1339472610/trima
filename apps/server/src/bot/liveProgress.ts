@@ -19,6 +19,7 @@ import { brief } from "./prompt.ts";
 const MAX_TRAIL_STEPS = 30;
 const MAX_PROCESS_ITEMS = 40;
 const MAX_THOUGHT_CHARS = 300;
+const MAX_STEP_DETAIL_CHARS = 1200;
 const MAX_PROCESS_MESSAGE_CHARS = 1600;
 const INTERNAL_CHAT_TOOLS = new Set(["chat_reply", "chat_tasks", "chat_history", "chat_channels"]);
 const PROCESS_TOOL_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
@@ -107,19 +108,70 @@ function shortPath(raw: string): string {
   return parts.length <= 2 ? cleaned : parts.slice(-2).join("/");
 }
 
+function firstLineSummary(raw: string, maxChars: number): string {
+  const first =
+    raw
+      .split(/\r?\n/)
+      .find((line) => line.trim() !== "")
+      ?.trim() ?? "";
+  return brief(first, maxChars);
+}
+
+function boundStepDetail(raw: string): string | undefined {
+  const trimmed = raw.trim();
+  if (trimmed === "") return undefined;
+  return trimmed.length > MAX_STEP_DETAIL_CHARS
+    ? `${trimmed.slice(0, MAX_STEP_DETAIL_CHARS)}…`
+    : trimmed;
+}
+
+function stripLeadingReadVerb(raw: string): string {
+  return raw.replace(/^read\s+/i, "").trim();
+}
+
+function parseTimestampMs(raw: unknown): number | undefined {
+  if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+  if (typeof raw === "string") {
+    const parsed = Date.parse(raw);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+  return undefined;
+}
+
+function itemTimestampMs(item: OrchestrationV2TurnItem): number | undefined {
+  const record = item as Record<string, unknown>;
+  return (
+    parseTimestampMs(record.completedAt) ??
+    parseTimestampMs(record.updatedAt) ??
+    parseTimestampMs(record.startedAt) ??
+    parseTimestampMs(record.createdAt)
+  );
+}
+
 function classifyCommand(input: string): BotWorkStep {
   const line = input.trim().replace(/\s+/g, " ");
+  const detail = boundStepDetail(input);
   if (
     /\b(vitest|jest|pytest|cargo\s+test|go\s+test|vp\s+test|(?:npm|pnpm|yarn|bun)\s+test)\b/i.test(
       line,
     )
   ) {
-    return { k: "test" };
+    return { k: "test", ...(detail === undefined ? {} : { detail }) };
   }
-  if (/\bgit\s+commit\b/i.test(line)) return { k: "commit" };
-  if (/\bgit\s+/i.test(line)) return { k: "git" };
-  if (/\b(typecheck|lint|check:changed|oxlint|tsc|eslint)\b/i.test(line)) return { k: "check" };
-  return { k: "shell", ...(line === "" ? {} : { target: brief(line, 44) }) };
+  if (/\bgit\s+commit\b/i.test(line)) {
+    return { k: "commit", ...(detail === undefined ? {} : { detail }) };
+  }
+  if (/\bgit\s+/i.test(line)) {
+    return { k: "git", ...(detail === undefined ? {} : { detail }) };
+  }
+  if (/\b(typecheck|lint|check:changed|oxlint|tsc|eslint)\b/i.test(line)) {
+    return { k: "check", ...(detail === undefined ? {} : { detail }) };
+  }
+  return {
+    k: "shell",
+    ...(line === "" ? {} : { target: brief(line, 160) }),
+    ...(detail === undefined ? {} : { detail }),
+  };
 }
 
 function classifyDynamicTool(
@@ -131,16 +183,30 @@ function classifyDynamicTool(
   const short = raw.replace(/^mcp__[^_]+__/, "").replace(/^[^./]+\./, "");
   if (INTERNAL_CHAT_TOOLS.has(short) || INTERNAL_CHAT_TOOLS.has(raw)) return undefined;
   const lower = short.toLowerCase();
-  const target = title?.trim() ? brief(title.trim(), 40) : brief(short, 40);
-  if (/(read|view|cat|open_file|get_file)/.test(lower)) return { k: "read", target };
-  if (/(edit|write|patch|replace|create_file|apply_diff)/.test(lower)) return { k: "edit", target };
-  if (/(search|grep|glob|find|list_dir)/.test(lower)) return { k: "find", target };
-  if (/(web|fetch|http|browser|curl)/.test(lower)) return { k: "web", target };
-  return { k: "tool", target };
+  const fullTitle = title?.trim() || short;
+  const detail = boundStepDetail(fullTitle);
+  if (/(read|view|cat|open_file|get_file)/.test(lower)) {
+    const cleaned = stripLeadingReadVerb(fullTitle);
+    const target = brief(cleaned === "" ? fullTitle : cleaned, 140);
+    return { k: "read", target, ...(detail === undefined ? {} : { detail }) };
+  }
+  const target = brief(fullTitle, 80);
+  if (/(edit|write|patch|replace|create_file|apply_diff)/.test(lower)) {
+    return { k: "edit", target, ...(detail === undefined ? {} : { detail }) };
+  }
+  if (/(search|grep|glob|find|list_dir)/.test(lower)) {
+    return { k: "find", target, ...(detail === undefined ? {} : { detail }) };
+  }
+  if (/(web|fetch|http|browser|curl)/.test(lower)) {
+    return { k: "web", target, ...(detail === undefined ? {} : { detail }) };
+  }
+  return { k: "tool", target, ...(detail === undefined ? {} : { detail }) };
 }
 
 function turnItemToWorkStep(item: OrchestrationV2TurnItem): BotWorkStep | undefined {
   const failed = item.status === "failed";
+  const at = itemTimestampMs(item);
+  const withAt = (step: BotWorkStep): BotWorkStep => (at === undefined ? step : { ...step, at });
   switch (item.type) {
     case "command_execution": {
       const step = classifyCommand(item.input);
@@ -148,49 +214,58 @@ function turnItemToWorkStep(item: OrchestrationV2TurnItem): BotWorkStep | undefi
         failed ||
         item.outputIndicatesFailure === true ||
         (item.exitCode !== undefined && item.exitCode !== 0);
-      return commandFailed ? { ...step, failed: true } : step;
+      return withAt(commandFailed ? { ...step, failed: true } : step);
     }
     case "file_change": {
       const target = shortPath(item.fileName);
-      return {
+      const detail = boundStepDetail(item.fileName);
+      return withAt({
         k: "edit",
         ...(target === "" ? {} : { target: brief(target, 40) }),
+        ...(detail === undefined ? {} : { detail }),
         ...(failed ? { failed: true } : {}),
-      };
+      });
     }
     case "file_search": {
       const target = item.pattern?.trim();
-      return {
+      return withAt({
         k: "find",
         ...(target ? { target: brief(target, 36) } : {}),
         ...(failed ? { failed: true } : {}),
-      };
+      });
     }
     case "web_search": {
       const target = item.patterns?.[0]?.trim();
-      return {
+      return withAt({
         k: "web",
         ...(target ? { target: brief(target, 36) } : {}),
         ...(failed ? { failed: true } : {}),
-      };
+      });
     }
     case "dynamic_tool": {
       const step = classifyDynamicTool(item.toolName, item.title);
       if (step === undefined) return undefined;
-      return failed ? { ...step, failed: true } : step;
+      return withAt(failed ? { ...step, failed: true } : step);
     }
     case "subagent": {
       const target = item.title?.trim() || brief(item.prompt, 32) || undefined;
-      return {
+      return withAt({
         k: "subagent",
         ...(target === undefined ? {} : { target }),
         ...(failed ? { failed: true } : {}),
         driver: String(item.driver),
         providerInstanceId: String(item.providerInstanceId),
-      };
+      });
     }
-    case "reasoning":
-      return { k: "think" };
+    case "reasoning": {
+      const summary = firstLineSummary(item.text, 160);
+      const detail = boundStepDetail(item.text);
+      return withAt({
+        k: "think",
+        ...(summary === "" ? {} : { target: summary }),
+        ...(detail === undefined ? {} : { detail }),
+      });
+    }
     default:
       return undefined;
   }
@@ -222,7 +297,9 @@ function sameStep(left: BotWorkStep | undefined, right: BotWorkStep): boolean {
     left.target === right.target &&
     left.failed === right.failed &&
     left.driver === right.driver &&
-    left.providerInstanceId === right.providerInstanceId
+    left.providerInstanceId === right.providerInstanceId &&
+    left.at === right.at &&
+    left.detail === right.detail
   );
 }
 
@@ -525,7 +602,15 @@ export function applyDomainEvent(
                 ...(item.streaming ? { active: true } : {}),
               })
             : false;
-        const step: BotWorkStep = { k: "think" };
+        const summary = firstLineSummary(item.text, 160);
+        const detail = boundStepDetail(item.text);
+        const at = itemTimestampMs(item);
+        const step: BotWorkStep = {
+          k: "think",
+          ...(summary === "" ? {} : { target: summary }),
+          ...(detail === undefined ? {} : { detail }),
+          ...(at === undefined ? {} : { at }),
+        };
         const previous = progress.trailByItemId.get(item.id);
         let trailChanged = false;
         if (!sameStep(previous, step)) {

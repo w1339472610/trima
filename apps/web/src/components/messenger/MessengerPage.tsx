@@ -1117,12 +1117,12 @@ export function MessengerPage(props: {
     },
     async send(roomId, text, thread, attachments, delivery, explicitReplyToSeq) {
       const targetReplySeq =
-        thread !== undefined
+        explicitReplyToSeq ??
+        (thread !== undefined
           ? undefined
-          : (explicitReplyToSeq ??
-            (reply !== null && reply.room === roomId && reply.seq !== null
-              ? reply.seq
-              : undefined));
+          : reply !== null && reply.room === roomId && reply.seq !== null
+            ? reply.seq
+            : undefined);
       if (thread === undefined && explicitReplyToSeq === undefined) {
         setReply({ room: roomId, seq: null });
       }

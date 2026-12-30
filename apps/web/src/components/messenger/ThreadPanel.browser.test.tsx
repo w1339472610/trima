@@ -1146,3 +1146,86 @@ it("does not clip the status pill hover tooltip inside the thread header", async
   expect(style.overflowY).toBe("visible");
   expect(style.overflowX).toBe("visible");
 });
+
+it("allows intra-thread quoting, sends replyTo, and jumps to the quoted message on click", async () => {
+  const send = vi.fn(async () => null);
+  const actions: MxActions = { ...makeActions(), send };
+  const root: MxMessage = {
+    seq: 90,
+    roomId: ROOM.id,
+    by: ME,
+    at: 1_000,
+    text: "帮我查一下这个报错",
+    kind: "text",
+  };
+  const firstReply: MxMessage = {
+    seq: 91,
+    roomId: ROOM.id,
+    by: "lead",
+    at: 1_500,
+    text: "第一步先看日志里的超时配置",
+    kind: "answer",
+    thread: 90,
+  };
+  const secondReply: MxMessage = {
+    seq: 92,
+    roomId: ROOM.id,
+    by: ME,
+    at: 2_000,
+    text: "我确认过配置是 30 秒",
+    kind: "text",
+    thread: 90,
+    replyTo: 91,
+  };
+  const space: MxSpace = {
+    now: 3_000,
+    assistants: [LEAD, CODER],
+    rooms: [ROOM],
+    messages: [root, firstReply, secondReply],
+  };
+
+  await using screen = await render(
+    <div className="mx-root" style={{ width: 640, height: 600 }}>
+      <ThreadPanel
+        space={space}
+        room={ROOM}
+        sessions={[]}
+        root={root}
+        now={3_000}
+        userName="你"
+        actions={actions}
+      />
+    </div>,
+    { router: false },
+  );
+
+  // Clicking quote block inside the topic jumps to and flashes the original message.
+  const quoteJumpBtn = screen.getByRole("button", {
+    name: /跳转到原消息：第一步先看日志里的超时配置/,
+  });
+  await userEvent.click(quoteJumpBtn);
+  const targetMsg = document.querySelector<HTMLElement>('[data-chat-msg="91"]');
+  expect(targetMsg?.dataset.jumpFlash).toBe("true");
+
+  // Hovering/focusing a topic message exposes the reply button.
+  const replyButton = document.querySelector<HTMLButtonElement>(
+    '[data-chat-msg="91"] button[aria-label="回复"]',
+  );
+  expect(replyButton).not.toBeNull();
+  replyButton!.click();
+
+  await expect.element(screen.getByRole("button", { name: "取消回复" })).toBeVisible();
+
+  const textbox = screen.getByRole("combobox");
+  await userEvent.click(textbox);
+  await userEvent.keyboard("好的按这个查{Enter}");
+  expect(send).toHaveBeenCalledWith(
+    ROOM.id,
+    "好的按这个查",
+    root.seq,
+    undefined,
+    undefined,
+    firstReply.seq,
+  );
+  await expect.element(screen.getByRole("button", { name: "取消回复" })).not.toBeInTheDocument();
+});

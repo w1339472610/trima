@@ -152,6 +152,7 @@ function Quote(props: {
   readonly quoted: MxMessage;
   readonly userName: string;
   readonly onOpenQuote?: ((quoted: MxMessage) => void) | undefined;
+  readonly quoteTip?: string | undefined;
 }) {
   const text =
     oneLine(props.quoted.text) ||
@@ -165,12 +166,13 @@ function Quote(props: {
     </>
   );
   if (props.onOpenQuote !== undefined) {
+    const tip = props.quoteTip ?? "查看引用链";
     return (
       <button
         type="button"
         className="mx-quote mx-quote-btn"
-        aria-label={`查看引用链：${text || speakerName(props.space, props.quoted.by, props.userName)}`}
-        data-tip="查看引用链"
+        aria-label={`${tip}：${text || speakerName(props.space, props.quoted.by, props.userName)}`}
+        data-tip={tip}
         data-tip-pos="below"
         onClick={() => props.onOpenQuote?.(props.quoted)}
       >
@@ -230,6 +232,129 @@ function stepIconName(k: string): WorkEntryIconName {
   }
 }
 
+function formatStepTime(at: number | undefined): string | undefined {
+  if (at === undefined || !Number.isFinite(at)) return undefined;
+  const date = new Date(at);
+  const hh = String(date.getHours()).padStart(2, "0");
+  const mm = String(date.getMinutes()).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
+function StepIcon(props: {
+  readonly step: {
+    readonly k: string;
+    readonly failed?: boolean;
+    readonly driver?: string;
+    readonly providerInstanceId?: string;
+  };
+}) {
+  const { step } = props;
+  if (step.failed) {
+    return (
+      <span className="mx-step-icon" aria-hidden>
+        <ToolActivityIconView
+          icon={undefined}
+          fallbackName="x"
+          className="block size-3.5 shrink-0 stroke-2"
+          muted={false}
+        />
+      </span>
+    );
+  }
+  if (step.k === "subagent") {
+    return (
+      <span
+        className="mx-step-icon mx-proc-subagent-icon mx-subagent-icon"
+        data-provider-driver={step.driver}
+      >
+        <SubagentProviderIcon driver={step.driver} providerInstanceId={step.providerInstanceId} />
+      </span>
+    );
+  }
+  return (
+    <span className="mx-step-icon" aria-hidden>
+      <ToolActivityIconView
+        icon={undefined}
+        fallbackName={stepIconName(step.k)}
+        className="block size-3.5 shrink-0 stroke-2"
+        muted
+      />
+    </span>
+  );
+}
+
+function StepRow(props: {
+  readonly step: {
+    readonly k: string;
+    readonly target?: string;
+    readonly failed?: boolean;
+    readonly driver?: string;
+    readonly providerInstanceId?: string;
+    readonly at?: number;
+    readonly detail?: string;
+  };
+  readonly label: string;
+}) {
+  const { step, label } = props;
+  const [expanded, setExpanded] = useState(false);
+  const detailText = step.detail?.trim() ?? "";
+  const expandable = detailText !== "";
+  const timeText = formatStepTime(step.at);
+  const isMono = step.k === "shell";
+  const isInlineTargetCode =
+    step.target !== undefined &&
+    step.k !== "think" &&
+    step.k !== "shell" &&
+    step.k !== "read" &&
+    !step.failed &&
+    label.endsWith(step.target);
+  const inner = (
+    <>
+      <StepIcon step={step} />
+      <span className={isMono ? "mx-step-text mx-step-text-mono" : "mx-step-text"}>
+        {isInlineTargetCode ? (
+          <>
+            {label.slice(0, label.length - (step.target?.length ?? 0))}
+            <code>{step.target}</code>
+          </>
+        ) : (
+          label
+        )}
+      </span>
+      {timeText !== undefined && <span className="mx-step-time">{timeText}</span>}
+      {expandable && (
+        <span className="mx-step-chev" data-open={expanded || undefined} aria-hidden>
+          <Chevron />
+        </span>
+      )}
+    </>
+  );
+
+  if (!expandable) {
+    return <li data-failed={step.failed || undefined}>{inner}</li>;
+  }
+
+  return (
+    <li className="mx-step-expandable" data-failed={step.failed || undefined}>
+      <button
+        type="button"
+        className="mx-step-row-btn"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((value) => !value)}
+      >
+        {inner}
+      </button>
+      {expanded && (
+        <div
+          className={step.k === "think" ? "mx-step-detail mx-step-detail-prose" : "mx-step-detail"}
+        >
+          {detailText}
+        </div>
+      )}
+    </li>
+  );
+}
+
 function StepList(props: {
   readonly trail: ReadonlyArray<{
     readonly k: string;
@@ -237,6 +362,8 @@ function StepList(props: {
     readonly failed?: boolean;
     readonly driver?: string;
     readonly providerInstanceId?: string;
+    readonly at?: number;
+    readonly detail?: string;
   }>;
 }) {
   const [earlier, setEarlier] = useState(false);
@@ -259,47 +386,7 @@ function StepList(props: {
       {shown.map((step, index) => {
         const line = lines[index];
         if (line === undefined) return null;
-        const code = step.target !== undefined && step.k !== "think" && !step.failed;
-        return (
-          <li key={line.key} data-failed={step.failed || undefined}>
-            {step.failed ? (
-              <span className="mx-step-icon" aria-hidden>
-                <ToolActivityIconView
-                  icon={undefined}
-                  fallbackName="x"
-                  className="block size-3.5 shrink-0 stroke-2"
-                  muted={false}
-                />
-              </span>
-            ) : step.k === "subagent" ? (
-              <span className="mx-step-icon mx-subagent-icon" data-provider-driver={step.driver}>
-                <SubagentProviderIcon
-                  driver={step.driver}
-                  providerInstanceId={step.providerInstanceId}
-                />
-              </span>
-            ) : (
-              <span className="mx-step-icon" aria-hidden>
-                <ToolActivityIconView
-                  icon={undefined}
-                  fallbackName={stepIconName(step.k)}
-                  className="block size-3.5 shrink-0 stroke-2"
-                  muted
-                />
-              </span>
-            )}
-            <span className="mx-step-text">
-              {code ? (
-                <>
-                  {line.value.slice(0, line.value.length - (step.target?.length ?? 0))}
-                  <code>{step.target}</code>
-                </>
-              ) : (
-                line.value
-              )}
-            </span>
-          </li>
-        );
+        return <StepRow key={line.key} step={step} label={line.value} />;
       })}
     </ul>
   );
@@ -310,6 +397,7 @@ function QuoteList(props: {
   readonly quoted: ReadonlyArray<MxMessage>;
   readonly userName: string;
   readonly onOpenQuote?: ((quoted: MxMessage) => void) | undefined;
+  readonly quoteTip?: string | undefined;
 }) {
   if (props.quoted.length === 0) return null;
   return (
@@ -321,6 +409,7 @@ function QuoteList(props: {
           quoted={item}
           userName={props.userName}
           onOpenQuote={props.onOpenQuote}
+          quoteTip={props.quoteTip}
         />
       ))}
     </>
@@ -470,32 +559,10 @@ function ProcessStepGroupRow(props: {
   const [open, setOpen] = useState(false);
   if (entry.steps.length === 1) {
     const step = entry.steps[0]!;
-    const label = stepDid(step);
     return (
-      <div className="mx-proc-step-single" data-failed={step.failed || undefined}>
-        {step.k === "subagent" ? (
-          <span
-            className="mx-proc-subagent-icon mx-subagent-icon"
-            data-provider-driver={step.driver}
-            aria-hidden
-          >
-            <SubagentProviderIcon
-              driver={step.driver}
-              providerInstanceId={step.providerInstanceId}
-            />
-          </span>
-        ) : (
-          <span className="mx-step-icon" aria-hidden>
-            <ToolActivityIconView
-              icon={undefined}
-              fallbackName={step.failed ? "x" : stepIconName(step.k)}
-              className="block size-3.5 shrink-0 stroke-2"
-              muted={!step.failed}
-            />
-          </span>
-        )}
-        <span className="mx-step-text">{label}</span>
-      </div>
+      <ul className="mx-steps mx-proc-single-list">
+        <StepRow step={step} label={stepDid(step)} />
+      </ul>
     );
   }
   return (
@@ -2040,6 +2107,7 @@ function HoverBar(props: {
   readonly queued?: boolean;
   readonly rootTask?: MxTask | undefined;
   readonly onOpenThread: () => void;
+  readonly onReply?: ((message: MxMessage) => void) | undefined;
   readonly actions: MxActions;
   readonly onMentionAssistant?: ((assistantId: string) => boolean) | undefined;
   readonly selecting?: boolean | undefined;
@@ -2109,16 +2177,19 @@ function HoverBar(props: {
   }
   return (
     <div className="mx-acts" data-open={menu || undefined}>
-      {!props.inThread &&
-        !props.hasThread &&
-        message.kind !== "dispatch" &&
-        message.kind !== "task-mirror" && (
+      {message.kind !== "dispatch" &&
+        message.kind !== "task-mirror" &&
+        (!props.inThread ? !props.hasThread : props.onReply !== undefined) && (
           <button
             type="button"
             aria-label="回复"
             data-tip="回复"
             data-tip-pos="below"
             onClick={() => {
+              if (props.onReply !== undefined) {
+                props.onReply(message);
+                return;
+              }
               actions.replyTo(message.roomId, message.seq);
               if (room?.kind !== "dm" && message.by !== ME && message.by !== HOST) {
                 props.onMentionAssistant?.(message.by);
@@ -2261,6 +2332,7 @@ function MobileMessageActionBar(props: {
   readonly message: MxMessage;
   readonly inThread: boolean;
   readonly hasThread: boolean;
+  readonly onReply?: ((message: MxMessage) => void) | undefined;
   readonly actions: MxActions;
   readonly onOpenSheet: () => void;
   readonly onMentionAssistant?: ((assistantId: string) => void) | undefined;
@@ -2272,10 +2344,9 @@ function MobileMessageActionBar(props: {
   const shareText =
     message.text.trim() !== "" ? message.text.trim() : task !== undefined ? task.title : "";
   const canReply =
-    !props.inThread &&
-    !props.hasThread &&
     message.kind !== "dispatch" &&
-    message.kind !== "task-mirror";
+    message.kind !== "task-mirror" &&
+    (!props.inThread ? !props.hasThread : props.onReply !== undefined);
 
   const copy = async () => {
     try {
@@ -2307,6 +2378,10 @@ function MobileMessageActionBar(props: {
           className="mx-mobile-act-btn"
           aria-label="回复消息"
           onClick={() => {
+            if (props.onReply !== undefined) {
+              props.onReply(message);
+              return;
+            }
             actions.replyTo(message.roomId, message.seq);
             if (room?.kind !== "dm" && message.by !== ME && message.by !== HOST) {
               props.onMentionAssistant?.(message.by);
@@ -2340,6 +2415,7 @@ function MobileMessageActionSheet(props: {
   readonly queued?: boolean | undefined;
   readonly rootTask?: MxTask | undefined;
   readonly onOpenThread: () => void;
+  readonly onReply?: ((message: MxMessage) => void) | undefined;
   readonly actions: MxActions;
   readonly onMentionAssistant?: ((assistantId: string) => void) | undefined;
 }) {
@@ -2378,10 +2454,9 @@ function MobileMessageActionSheet(props: {
   const shareText =
     message.text.trim() !== "" ? message.text.trim() : task !== undefined ? task.title : "";
   const canReply =
-    !props.inThread &&
-    !props.hasThread &&
     message.kind !== "dispatch" &&
-    message.kind !== "task-mirror";
+    message.kind !== "task-mirror" &&
+    (!props.inThread ? !props.hasThread : props.onReply !== undefined);
   const canMention =
     props.onMentionAssistant !== undefined &&
     room?.kind !== "dm" &&
@@ -2464,6 +2539,10 @@ function MobileMessageActionSheet(props: {
               label="回复"
               onClick={() => {
                 close();
+                if (props.onReply !== undefined) {
+                  props.onReply(message);
+                  return;
+                }
                 actions.replyTo(message.roomId, message.seq);
                 if (room?.kind !== "dm" && message.by !== ME && message.by !== HOST) {
                   props.onMentionAssistant?.(message.by);
@@ -2688,6 +2767,8 @@ export interface MessageItemProps {
   readonly activeThreadSeq?: number | undefined;
   readonly onExpandBody?: (() => void) | undefined;
   readonly onOpenThread: (seq: number) => void;
+  readonly onReply?: ((message: MxMessage) => void) | undefined;
+  readonly onOpenQuote?: ((quoted: MxMessage) => void) | undefined;
   readonly onMentionAssistant?: ((assistantId: string) => boolean) | undefined;
   readonly selecting?: boolean | undefined;
   readonly selected?: boolean | undefined;
@@ -2788,15 +2869,26 @@ export function MessageItem(props: MessageItemProps) {
     .map((seq) => space.messages.find((item) => item.seq === seq && item.roomId === message.roomId))
     .filter((item): item is MxMessage => item !== undefined);
   const onOpenQuote =
-    !props.inThread && props.compact !== true && actions.openQuoteChain !== undefined
-      ? (quoted: MxMessage) => {
-          const rootSeq = quoteChainRootSeq(space, message.roomId, quoted.seq);
-          actions.openQuoteChain?.(message.roomId, rootSeq);
-        }
-      : undefined;
+    props.compact === true
+      ? undefined
+      : props.onOpenQuote !== undefined
+        ? props.onOpenQuote
+        : !props.inThread && actions.openQuoteChain !== undefined
+          ? (quoted: MxMessage) => {
+              const rootSeq = quoteChainRootSeq(space, message.roomId, quoted.seq);
+              actions.openQuoteChain?.(message.roomId, rootSeq);
+            }
+          : undefined;
+  const quoteTip = props.onOpenQuote !== undefined ? "跳转到原消息" : undefined;
   const quote =
     quotedList.length > 0 ? (
-      <QuoteList space={space} quoted={quotedList} userName={userName} onOpenQuote={onOpenQuote} />
+      <QuoteList
+        space={space}
+        quoted={quotedList}
+        userName={userName}
+        onOpenQuote={onOpenQuote}
+        quoteTip={quoteTip}
+      />
     ) : null;
   const openThread = () => {
     if (message.kind === "task-mirror" && task !== undefined) {
@@ -3285,6 +3377,7 @@ export function MessageItem(props: MessageItemProps) {
                 queued={queued}
                 rootTask={props.rootTask}
                 onOpenThread={openThread}
+                onReply={props.onReply}
                 actions={actions}
                 onMentionAssistant={props.onMentionAssistant}
                 selecting={props.selecting}
@@ -3358,6 +3451,7 @@ export function MessageItem(props: MessageItemProps) {
                   message={message}
                   inThread={props.inThread === true}
                   hasThread={showThread || message.kind === "report"}
+                  onReply={props.onReply}
                   actions={actions}
                   onOpenSheet={() => setMobileSheetOpen(true)}
                   onMentionAssistant={props.onMentionAssistant}
@@ -3379,6 +3473,7 @@ export function MessageItem(props: MessageItemProps) {
             queued={queued}
             rootTask={props.rootTask}
             onOpenThread={openThread}
+            onReply={props.onReply}
             actions={actions}
             onMentionAssistant={props.onMentionAssistant}
           />

@@ -8365,22 +8365,32 @@ ${unseenTopicHistory}
             : undefined;
         const remoteTarget =
           remoteDmTarget ?? (mentionedAssistants.length === 0 ? mentionedRemotes[0] : undefined);
-        const effectiveReplyTo = input.thread !== undefined ? undefined : input.replyTo;
+        const effectiveReplyTo = input.replyTo;
         const quoted =
           effectiveReplyTo === undefined
             ? undefined
             : findMessage(state, input.channelId, effectiveReplyTo);
         if (quoted !== undefined) {
-          const isTopicTarget =
-            quoted.thread !== undefined ||
-            quoted.card?.kind === "task" ||
-            quoted.card?.kind === "task-mirror" ||
-            state.messages.some(
-              (candidate) =>
-                candidate.channelId === input.channelId && candidate.thread === quoted.seq,
-            );
-          if (isTopicTarget) {
-            return yield* fail("话题消息不能再被引用，请直接进入话题继续对话。");
+          if (input.thread !== undefined) {
+            const inSameTopic = quoted.seq === input.thread || quoted.thread === input.thread;
+            if (!inSameTopic) {
+              return yield* fail("只能引用当前话题内的消息。");
+            }
+            if (quoted.card?.kind === "task" || quoted.card?.kind === "task-mirror") {
+              return yield* fail("系统任务卡片不能被引用。");
+            }
+          } else {
+            const isTopicTarget =
+              quoted.thread !== undefined ||
+              quoted.card?.kind === "task" ||
+              quoted.card?.kind === "task-mirror" ||
+              state.messages.some(
+                (candidate) =>
+                  candidate.channelId === input.channelId && candidate.thread === quoted.seq,
+              );
+            if (isTopicTarget) {
+              return yield* fail("话题消息不能再被引用，请直接进入话题继续对话。");
+            }
           }
         }
         const threadRoot =

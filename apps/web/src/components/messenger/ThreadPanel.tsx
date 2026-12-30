@@ -13,7 +13,7 @@ import {
   Share2Icon,
   XIcon,
 } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import { Toggle } from "~/components/ui/toggle";
@@ -74,6 +74,7 @@ export function ThreadPanel(props: {
   const [draftTitle, setDraftTitle] = useState("");
   const [selectingTopicKey, setSelectingTopicKey] = useState<string | null>(null);
   const [selectedSeqs, setSelectedSeqs] = useState<ReadonlyArray<number>>([]);
+  const [replySeq, setReplySeq] = useState<number | null>(null);
   const [forwardOpen, setForwardOpen] = useState(false);
   const [forwarding, setForwarding] = useState(false);
   const currentTopicKey = `${props.room.id}:${root.seq}`;
@@ -88,6 +89,20 @@ export function ThreadPanel(props: {
     live,
     inProgress,
   } = topicState;
+  const replyTarget =
+    replySeq === null
+      ? null
+      : replySeq === root.seq
+        ? root
+        : (replies.find((item) => item.seq === replySeq) ?? null);
+  const threadActions: MxActions = {
+    ...actions,
+    send(roomId, text, thread, attachments, delivery) {
+      const target = replyTarget?.seq;
+      setReplySeq(null);
+      return actions.send(roomId, text, thread, attachments, delivery, target);
+    },
+  };
   const task = root.task ?? topicState.primaryTask;
   const {
     attach: scrollRef,
@@ -101,10 +116,96 @@ export function ThreadPanel(props: {
     hiddenCount,
     step: loadStep,
     loadEarlier,
+    revealSeq,
   } = useVisibleMessages(`${props.room.id}:${root.seq}`, replies, {
     scrollElement,
     onBeforeLoadEarlier: pauseFollowing,
   });
+  const pendingJumpSeqRef = useRef<number | null>(null);
+  const jumpFlashTimerRef = useRef<number | null>(null);
+  const jumpFlashElRef = useRef<HTMLElement | null>(null);
+
+  const clearJumpFlash = () => {
+    if (jumpFlashTimerRef.current !== null) {
+      window.clearTimeout(jumpFlashTimerRef.current);
+      jumpFlashTimerRef.current = null;
+    }
+    if (jumpFlashElRef.current !== null) {
+      delete jumpFlashElRef.current.dataset.jumpFlash;
+      jumpFlashElRef.current = null;
+    }
+  };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the jump-highlight timer when the panel unmounts
+  useEffect(() => {
+    return () => {
+      if (jumpFlashTimerRef.current !== null) {
+        window.clearTimeout(jumpFlashTimerRef.current);
+        jumpFlashTimerRef.current = null;
+      }
+      if (jumpFlashElRef.current !== null) {
+        delete jumpFlashElRef.current.dataset.jumpFlash;
+        jumpFlashElRef.current = null;
+      }
+    };
+  }, []);
+
+  const highlightAndScrollTo = (target: HTMLElement) => {
+    pauseFollowing();
+    target.scrollIntoView({ block: "center", behavior: "smooth" });
+    clearJumpFlash();
+    void target.offsetWidth;
+    target.dataset.jumpFlash = "true";
+    jumpFlashElRef.current = target;
+    jumpFlashTimerRef.current = window.setTimeout(() => {
+      delete target.dataset.jumpFlash;
+      if (jumpFlashElRef.current === target) jumpFlashElRef.current = null;
+      jumpFlashTimerRef.current = null;
+    }, 1800);
+  };
+
+  const focusMessage = (seq: number) => {
+    pauseFollowing();
+    const existing = scrollElement?.querySelector<HTMLElement>(`[data-chat-msg="${seq}"]`);
+    if (existing !== null && existing !== undefined) {
+      pendingJumpSeqRef.current = null;
+      highlightAndScrollTo(existing);
+      return;
+    }
+    pendingJumpSeqRef.current = seq;
+    void revealSeq(seq).then((found) => {
+      if (!found && pendingJumpSeqRef.current === seq) {
+        pendingJumpSeqRef.current = null;
+      }
+    });
+  };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls to a quoted message once revealed in the DOM
+  useEffect(() => {
+    const seq = pendingJumpSeqRef.current;
+    if (seq === null || scrollElement === null || visibleReplies.length === 0) return;
+    const target = scrollElement.querySelector<HTMLElement>(`[data-chat-msg="${seq}"]`);
+    if (target === null) return;
+    pendingJumpSeqRef.current = null;
+    pauseFollowing();
+    target.scrollIntoView({ block: "center", behavior: "smooth" });
+    if (jumpFlashTimerRef.current !== null) {
+      window.clearTimeout(jumpFlashTimerRef.current);
+      jumpFlashTimerRef.current = null;
+    }
+    if (jumpFlashElRef.current !== null) {
+      delete jumpFlashElRef.current.dataset.jumpFlash;
+      jumpFlashElRef.current = null;
+    }
+    void target.offsetWidth;
+    target.dataset.jumpFlash = "true";
+    jumpFlashElRef.current = target;
+    jumpFlashTimerRef.current = window.setTimeout(() => {
+      delete target.dataset.jumpFlash;
+      if (jumpFlashElRef.current === target) jumpFlashElRef.current = null;
+      jumpFlashTimerRef.current = null;
+    }, 1800);
+  }, [scrollElement, visibleReplies.length, pauseFollowing]);
   const doer = task === undefined ? undefined : assistantOf(space, task.doerId);
   const mentionPool =
     props.room.kind === "dm"
@@ -561,6 +662,8 @@ export function ThreadPanel(props: {
               rootTask={task}
               onExpandBody={pauseFollowing}
               onOpenThread={() => {}}
+              onReply={(target) => setReplySeq(target.seq)}
+              onOpenQuote={(quoted) => focusMessage(quoted.seq)}
               selecting={selecting}
               selected={activeSelectedSeqs.includes(root.seq)}
               onToggleSelect={() => toggleSelectSeq(root.seq)}
@@ -599,6 +702,8 @@ export function ThreadPanel(props: {
                 rootTask={task}
                 onExpandBody={pauseFollowing}
                 onOpenThread={(seq) => actions.openThread(props.room.id, seq)}
+                onReply={(target) => setReplySeq(target.seq)}
+                onOpenQuote={(quoted) => focusMessage(quoted.seq)}
                 selecting={selecting}
                 selected={activeSelectedSeqs.includes(reply.seq)}
                 onToggleSelect={() => toggleSelectSeq(reply.seq)}
@@ -638,9 +743,11 @@ export function ThreadPanel(props: {
           room={props.room}
           environmentId={props.environmentId}
           demo={props.demo ?? false}
-          actions={actions}
+          actions={threadActions}
           userName={props.userName}
           thread={root.seq}
+          replyTo={replyTarget}
+          onCancelReply={() => setReplySeq(null)}
           sessionBusy={topicState.workingReply !== undefined || task?.status === "running"}
           {...(topicRecipient === undefined ? {} : { topicRecipient: topicRecipient.name })}
           {...(topicSwitchBackRecipient === undefined

@@ -93,7 +93,10 @@ describe("liveProgress process tracking", () => {
     expect(applyDomainEvent(progress, wrapTurnItemEvent(msgItem)).changed).toBe(true);
 
     expect(snapshotProcess(progress)).toEqual([
-      { kind: "step", step: { k: "read", target: "docs/practice.md" } },
+      {
+        kind: "step",
+        step: { k: "read", target: "docs/practice.md", detail: "docs/practice.md" },
+      },
       { kind: "thought", text: "Checking full-stack workflow", active: true },
       { kind: "message", text: "已梳理完仓库结构，准备重写教学版。", streaming: true },
     ]);
@@ -144,10 +147,58 @@ describe("liveProgress process tracking", () => {
 
     expect(extractFinalProcess(items)).toEqual([
       { kind: "thought", text: "Inspecting docs" },
-      { kind: "step", step: { k: "git" } },
+      { kind: "step", step: { k: "git", detail: "git status" } },
       { kind: "message", text: "已完成目录梳理，接下来改文档。" },
-      { kind: "step", step: { k: "edit", target: "docs/practice.md" } },
+      {
+        kind: "step",
+        step: { k: "edit", target: "docs/practice.md", detail: "docs/practice.md" },
+      },
     ]);
+  });
+
+  it("populates reasoning summary, strips redundant Read prefix, and relaxes shell 44-char truncation", () => {
+    const progress = createLiveProgress(RUN_ID);
+    const longCommand =
+      "ego-browser nodejs <<'EOF' const NAME = \"boss-zhipin\"; const task = await useTaskSpace(NAME); EOF";
+    const items: OrchestrationV2TurnItem[] = [
+      {
+        ...baseItem("r-1", 1),
+        type: "reasoning",
+        text: "Target environment access confirmed.\nMore details about pagination.",
+        streaming: false,
+        status: "completed",
+      },
+      {
+        ...baseItem("d-1", 2),
+        type: "dynamic_tool",
+        toolName: "read_file",
+        title: "Read /Users/wcl/.t3/userdata/providers/antigravity/248ffb52e76cad/shot-1.png",
+        input: {},
+        status: "completed",
+      },
+      {
+        ...baseItem("c-1", 3),
+        type: "command_execution",
+        input: longCommand,
+        status: "completed",
+      },
+    ];
+    for (const item of items) {
+      applyDomainEvent(progress, wrapTurnItemEvent(item));
+    }
+    const trail = snapshotTrail(progress);
+    expect(trail[0]).toMatchObject({
+      k: "think",
+      target: "Target environment access confirmed.",
+      detail: "Target environment access confirmed.\nMore details about pagination.",
+    });
+    expect(trail[1]).toMatchObject({
+      k: "read",
+      target: "/Users/wcl/.t3/userdata/providers/antigravity/248ffb52e76cad/shot-1.png",
+    });
+    expect(trail[2]?.k).toBe("shell");
+    expect((trail[2]?.target ?? "").length).toBeGreaterThan(44);
+    expect(trail[2]?.detail).toBe(longCommand);
   });
 
   it("tracks subagent.updated and turn-item subagents, deduplicates steps, and describes live status", () => {

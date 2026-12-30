@@ -325,6 +325,8 @@ export const BotWorkStep = Schema.Struct({
   failed: Schema.optionalKey(Schema.Boolean),
   driver: Schema.optionalKey(Schema.String),
   providerInstanceId: Schema.optionalKey(Schema.String),
+  at: Schema.optionalKey(Schema.Number),
+  detail: Schema.optionalKey(Schema.String),
 });
 export type BotWorkStep = typeof BotWorkStep.Type;
 

@@ -222,6 +222,8 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
               ...(step.providerInstanceId === undefined
                 ? {}
                 : { providerInstanceId: step.providerInstanceId }),
+              ...(step.at === undefined ? {} : { at: step.at }),
+              ...(step.detail === undefined ? {} : { detail: step.detail }),
             })),
           }
         : {}),

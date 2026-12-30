@@ -275,6 +275,8 @@ export interface MxMessage {
     failed?: boolean;
     driver?: string;
     providerInstanceId?: string;
+    at?: number;
+    detail?: string;
   }>;
   /** Chronological session process (tool steps, reasoning, intermediate non-conclusion text). */
   process?: BotProcessItem[];
@@ -1086,36 +1088,38 @@ export function isGrouped(
   return message.at - previous.at < 5 * 60_000;
 }
 
-/** One line of what a step was: 「读了 3 个文件」, 「运行了测试」. */
+/** One line of what a step was: 「已读取 foo.ts」, 「git status」, or thought summary. */
 export function stepDid(step: {
   k: string;
   target?: string;
   failed?: boolean | undefined;
 }): string {
   const rawTarget = step.target?.trim() ?? "";
-  const target = rawTarget === "" ? "" : ` ${rawTarget}`;
+  const cleanedRead = step.k === "read" ? rawTarget.replace(/^read\s+/i, "").trim() : rawTarget;
+  const target = cleanedRead === "" ? "" : ` ${cleanedRead}`;
   const words: Record<string, string> = {
-    think: "想了想",
-    read: `读了${target}`,
+    think: rawTarget === "" ? "想了想" : rawTarget,
+    read: `已读取${target}`,
     find: `找了${target}`,
     edit: `改了${target}`,
     test: "运行了测试",
     check: "检查了一遍",
-    shell: `执行了${target}`,
+    shell: rawTarget === "" ? "执行了命令" : rawTarget,
     web: "查了网上的资料",
     shot: "截了图",
     commit: "提交了代码",
     git: "看了代码记录",
     write: "写了回答",
     subagent: rawTarget === "" ? "调用了子代理" : `调用了子代理 ${rawTarget}`,
-    tool: "动了手",
+    tool: rawTarget === "" ? "动了手" : rawTarget,
   };
   return `${words[step.k] ?? "做了一步"}${step.failed ? "，没成" : ""}`;
 }
 
 export function stepDoing(step: { k: string; target?: string }): string {
   const rawTarget = step.target?.trim() ?? "";
-  const target = rawTarget === "" ? "" : ` ${rawTarget}`;
+  const cleanedRead = step.k === "read" ? rawTarget.replace(/^read\s+/i, "").trim() : rawTarget;
+  const target = cleanedRead === "" ? "" : ` ${cleanedRead}`;
   if (step.k === "subagent") {
     return rawTarget === "" ? "正在运行子代理" : `子代理执行中：${rawTarget}`;
   }
@@ -1125,13 +1129,13 @@ export function stepDoing(step: { k: string; target?: string }): string {
     return rawTarget === "" ? "正在处理" : `正在调用 ${rawTarget}`;
   }
   const words: Record<string, string> = {
-    think: "正在思考…",
+    think: rawTarget === "" ? "正在思考…" : rawTarget,
     read: `在读${target}`,
     find: `在找${target}`,
     edit: `在改${target}`,
     test: "在运行测试",
     check: "在检查",
-    shell: `在执行${target}`,
+    shell: rawTarget === "" ? "正在运行命令" : `正在运行${target}`,
     web: "在查网上的资料",
     shot: "在截图",
     commit: "在提交代码",
