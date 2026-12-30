@@ -9,7 +9,6 @@ import { createBrowserHistory, createHashHistory } from "@tanstack/react-router"
 import * as Schema from "effect/Schema";
 import { onCurrentMessagesChange } from "gt-react";
 
-import { isAgentDockOverlayWindow } from "./agentDockOverlay";
 import { applyAppearanceContrast } from "./appearanceContrast";
 import { applyAppearanceFontVariables, TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "./appearanceFonts";
 import { startElectronBrowserHost } from "./browser/ElectronBrowserHost";
@@ -65,8 +64,7 @@ import { environmentShell } from "./state/shell";
 import { installChatRouteCommands } from "./shortcuts/chatRouteCommands";
 import { startWorkspaceFocus } from "./lib/workspaceFocus";
 import { m } from "./i18n/messages";
-import { initializeI18n } from "./i18n/initializeI18n";
-import { startI18n, whenLocaleReady } from "./i18n/runtime";
+import { startI18n } from "./i18n/runtime";
 import { guardDomAgainstPageTranslation } from "./lib/pageTranslationGuard";
 import { installCommandPaletteCommands } from "./shortcuts/commandPaletteCommands";
 import { registerOpenFavoriteEditorCommand } from "./components/chat/OpenInPickerShortcut";
@@ -264,18 +262,8 @@ function startThreadOverlayRetention(router: AppRouter): void {
  * They run for the life of the page, so their disposers are dropped here.
  */
 export function startAppServices(): AppRouter {
-  const isAgentDockOverlay = isAgentDockOverlayWindow();
-
   // Electron loads the app from a file-backed shell, so hash history avoids path resolution issues.
   const router = getRouter(isElectron ? createHashHistory() : createBrowserHistory());
-
-  if (isAgentDockOverlay) {
-    // The overlay owns only its projection IPC. App-lifetime services assume the trusted main
-    // window and would otherwise call desktop IPC that the dock overlay must not access.
-    initializeI18n();
-    void whenLocaleReady();
-    return router;
-  }
 
   // Ahead of the history: the provider auth code must leave the address before anything reads it.
   startProviderAuthDelivery();

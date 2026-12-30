@@ -3,7 +3,6 @@ import type { DesktopBridge } from "@t3tools/contracts";
 import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
 import * as Schema from "effect/Schema";
 import { useSyncExternalStore } from "react";
-import { isAgentDockOverlayWindow } from "../agentDockOverlay";
 import {
   applyThemePalette,
   CUSTOM_THEMES_STORAGE_KEY,
@@ -279,7 +278,6 @@ function resolveBrowserChromeSurface(): HTMLElement {
 
 export function syncBrowserChromeTheme() {
   if (typeof document === "undefined" || typeof getComputedStyle === "undefined") return;
-  if (isAgentDockOverlayWindow()) return;
   const rootStyles = getComputedStyle(document.documentElement);
   const themeChromeColor = document.documentElement.dataset.themeId
     ? normalizeThemeColor(rootStyles.getPropertyValue("--app-chrome-background"))
@@ -372,12 +370,7 @@ function syncDesktopTheme(
   const bridge = window.desktopBridge;
   const halves = readStoredThemeHalves();
   const desktopTheme = resolveDesktopTheme(theme, followSystem, appearanceMode, halves);
-  if (
-    !bridge ||
-    typeof bridge.setTheme !== "function" ||
-    lastDesktopTheme === desktopTheme ||
-    isAgentDockOverlayWindow()
-  ) {
+  if (!bridge || typeof bridge.setTheme !== "function" || lastDesktopTheme === desktopTheme) {
     return;
   }
 

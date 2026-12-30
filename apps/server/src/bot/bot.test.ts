@@ -314,10 +314,12 @@ it("tells a dispatcher who it can hand work to, by name and id", () => {
   expect(botSystemInstructions(false)).toContain("for the user to see");
   expect(botSystemInstructions(false)).not.toContain("当成协作的理由");
   expect(botSystemInstructions(false)).not.toContain("默认；协作模式下");
+  expect(botSystemInstructions(false)).not.toContain("Lead with the conclusion");
   expect(botSystemInstructions(true)).toContain("Call `chat_mention`");
   expect(botSystemInstructions(true)).toContain(
-    "automatically echoed as a new message in the main timeline",
+    "automatically echoed in full as a new message in the main timeline",
   );
+  expect(botSystemInstructions(true)).not.toContain("first paragraph");
   expect(botSystemInstructions(true)).toContain("memory_add");
   expect(Buffer.byteLength(botSystemInstructions(false), "utf8")).toBeLessThan(4_500);
   expect(Buffer.byteLength(botSystemInstructions(true), "utf8")).toBeLessThan(4_500);
@@ -1955,7 +1957,9 @@ it.effect(
   () => {
     const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
     const followUpPrompts: Array<string> = [];
-    let currentTurnItems: Array<OrchestrationV2TurnItem> = [said(1, "初版调研结论。")];
+    let currentTurnItems: Array<OrchestrationV2TurnItem> = [
+      said(1, "初版调研结论。\n\n详细说明：\n- 核实了官网与仓库\n- 附对比表格"),
+    ];
     return Effect.gen(function* () {
       const bot = yield* Bot;
       const leadBinding = (yield* bot.command({
@@ -2005,7 +2009,9 @@ it.effect(
           message.card.taskId === running.id,
       );
       expect(initialReports).toHaveLength(1);
-      expect(initialReports[0]?.text).toBe("初版调研结论。");
+      expect(initialReports[0]?.text).toBe(
+        "初版调研结论。\n\n详细说明：\n- 核实了官网与仓库\n- 附对比表格",
+      );
       const initialInboxCount = afterInitial.inbox.filter(
         (item) => item.taskId === running.id,
       ).length;

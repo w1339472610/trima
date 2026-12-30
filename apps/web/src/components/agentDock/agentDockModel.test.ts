@@ -125,8 +125,8 @@ describe("agentDockModel clamps", () => {
 });
 
 describe("buildAgentDockProjection", () => {
-  it("enables Agent Dock and pins the lead assistant by default for unconfigured environments", () => {
-    expect(DEFAULT_CLIENT_SETTINGS.agentDockEnabled).toBe(true);
+  it("keeps Agent Dock off by default and preserves the default lead pin", () => {
+    expect(DEFAULT_CLIENT_SETTINGS.agentDockEnabled).toBe(false);
     expect(pinnedAssistantsForEnvironment(DEFAULT_CLIENT_SETTINGS, "env-1")).toEqual(["lead"]);
 
     const projection = buildAgentDockProjection({
@@ -137,7 +137,7 @@ describe("buildAgentDockProjection", () => {
       theme: "dark",
     });
 
-    expect(projection.settings.enabled).toBe(true);
+    expect(projection.settings.enabled).toBe(false);
     expect(projection.items.map((item) => `${item.kind}:${item.id}`)).toEqual(["assistant:lead"]);
     expect(projection.items[0]?.pinned).toBe(true);
   });

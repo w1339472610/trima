@@ -16,14 +16,6 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <script>
       (() => {
-        if (
-          window.location.pathname === "/agent-dock" ||
-          window.location.hash.startsWith("#/agent-dock")
-        ) {
-          document.documentElement.dataset.surface = "agent-dock";
-          document.documentElement.style.backgroundColor = "transparent";
-          return;
-        }
         const LIGHT_BACKGROUND = "#ffffff";
         const DARK_BACKGROUND = "#000000";
         const CUSTOM_THEMES_STORAGE_KEY = "t3code:themes:v1";
@@ -423,17 +415,6 @@
       html.dark body {
         background: #000000;
         color: #f5f5f5;
-      }
-
-      html[data-surface="agent-dock"],
-      html[data-surface="agent-dock"] body,
-      html[data-surface="agent-dock"] #root {
-        background: transparent !important;
-        overflow: hidden;
-      }
-
-      html[data-surface="agent-dock"] #boot-shell {
-        display: none !important;
       }
 
       #boot-shell {

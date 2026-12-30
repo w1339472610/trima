@@ -22,8 +22,6 @@ import {
   type ClientSettings,
 } from "@t3tools/contracts";
 
-export const AGENT_DOCK_ROUTE_PATH = "/agent-dock";
-export const AGENT_DOCK_COMPLETED_NOTICE_TTL_MS = 6_000;
 export const AGENT_DOCK_EXTENT_SLACK_PX = 4;
 const MAX_QUICK_MESSAGES = 14;
 const CHANNEL_PIN_PREFIX = "channel:";
@@ -74,7 +72,7 @@ export function agentDockItemKey(item: Pick<AgentDockItem, "kind" | "id">): stri
   return encodeAgentDockPinKey(item.kind, item.id);
 }
 
-export function isGroupBotChannel(channel: BotChannel): boolean {
+function isGroupBotChannel(channel: BotChannel): boolean {
   return (channel.kind ?? "channel") === "channel";
 }
 

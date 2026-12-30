@@ -1,8 +1,5 @@
 import type {
-  AgentDockAction,
-  AgentDockProjection,
   DesktopBridge,
-  DesktopDisplayInfo,
   DesktopPreviewAnnotationVoiceEvent,
   DesktopPreviewFindResultEvent,
   DesktopPreviewOpenLinkEvent,
@@ -578,45 +575,5 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       return () =>
         ipcRenderer.removeListener(IpcChannels.PREVIEW_FIND_RESULT_CHANNEL, wrappedListener);
     },
-  },
-  agentDock: {
-    listDisplays: () => ipcRenderer.invoke(IpcChannels.AGENT_DOCK_LIST_DISPLAYS_CHANNEL),
-    onDisplaysChanged: (listener) => {
-      const wrappedListener = (_event: Electron.IpcRendererEvent, displays: unknown) => {
-        if (!Array.isArray(displays)) return;
-        listener(displays as readonly DesktopDisplayInfo[]);
-      };
-      ipcRenderer.on(IpcChannels.AGENT_DOCK_DISPLAYS_CHANGED_CHANNEL, wrappedListener);
-      return () =>
-        ipcRenderer.removeListener(
-          IpcChannels.AGENT_DOCK_DISPLAYS_CHANGED_CHANNEL,
-          wrappedListener,
-        );
-    },
-    pushProjection: (projection) =>
-      ipcRenderer.invoke(IpcChannels.AGENT_DOCK_PUSH_PROJECTION_CHANNEL, projection),
-    getProjection: () => ipcRenderer.invoke(IpcChannels.AGENT_DOCK_GET_PROJECTION_CHANNEL),
-    onProjection: (listener) => {
-      const wrappedListener = (_event: Electron.IpcRendererEvent, projection: unknown) => {
-        if (typeof projection !== "object" || projection === null) return;
-        listener(projection as AgentDockProjection);
-      };
-      ipcRenderer.on(IpcChannels.AGENT_DOCK_PROJECTION_CHANNEL, wrappedListener);
-      return () =>
-        ipcRenderer.removeListener(IpcChannels.AGENT_DOCK_PROJECTION_CHANNEL, wrappedListener);
-    },
-    dispatchAction: (action) =>
-      ipcRenderer.invoke(IpcChannels.AGENT_DOCK_DISPATCH_ACTION_CHANNEL, action),
-    onAction: (listener) => {
-      const wrappedListener = (_event: Electron.IpcRendererEvent, action: unknown) => {
-        if (typeof action !== "object" || action === null) return;
-        listener(action as AgentDockAction);
-      };
-      ipcRenderer.on(IpcChannels.AGENT_DOCK_ACTION_CHANNEL, wrappedListener);
-      return () =>
-        ipcRenderer.removeListener(IpcChannels.AGENT_DOCK_ACTION_CHANNEL, wrappedListener);
-    },
-    setOverlayPointerPolicy: (policy) =>
-      ipcRenderer.invoke(IpcChannels.AGENT_DOCK_SET_OVERLAY_POINTER_POLICY_CHANNEL, policy),
   },
 } satisfies DesktopBridge);

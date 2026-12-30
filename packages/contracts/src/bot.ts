@@ -357,7 +357,7 @@ export const BotTaskStep = Schema.Struct({
 });
 export type BotTaskStep = typeof BotTaskStep.Type;
 
-/** `answer`: a reply of an assistant. `task`: work handed out. `task-mirror`: linked task entry in the doer's DM. `task-result`: full delivery inside the task topic. `task-report`: first-paragraph summary echoed to the main flow. `task-note`: additions. */
+/** `answer`: a reply of an assistant. `task`: work handed out. `task-mirror`: linked task entry in the doer's DM. `task-result`: full delivery inside the task topic. `task-report`: full delivery echoed to the main flow. `task-note`: additions. */
 export const BotMessageCard = Schema.Struct({
   kind: Schema.Literals([
     "answer",

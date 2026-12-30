@@ -611,13 +611,12 @@ export function MessengerComposer(props: {
       }));
     }
     const sentDraftKey = activeDraftKeyRef.current;
-    const sentRevision = draftRevision.current;
     const sentImages = images;
     const sentFiles = files;
     const sentFileRefs = fileRefs;
-    setSending(true);
-    const failure =
-      (await Promise.resolve(
+    let sendPromise: Promise<string | null | undefined>;
+    try {
+      sendPromise = Promise.resolve(
         actions.send(
           room.id,
           body,
@@ -625,24 +624,15 @@ export function MessengerComposer(props: {
           carried.length > 0 ? carried : undefined,
           ...(props.sessionBusy === true && options?.queue === true ? ["queue" as const] : []),
         ),
-      ).catch((error: unknown) =>
-        error instanceof Error ? error.message : "发送失败，请稍后再试。",
-      )) ?? null;
-    setSending(false);
-    if (failure !== null) {
-      flash(failure);
-      return;
+      );
+    } catch (error: unknown) {
+      sendPromise = Promise.reject(error);
     }
-    const stillOnSentDraft = activeDraftKeyRef.current === sentDraftKey;
-    if (stillOnSentDraft) {
-      if (draftRevision.current === sentRevision) {
-        patchMessengerComposerDraft(sentDraftKey, { text: "" });
-        setText("");
-        editorRef.current?.setText("");
-      }
-    } else if (getMessengerComposerDraft(sentDraftKey).text === draft) {
-      patchMessengerComposerDraft(sentDraftKey, { text: "" });
-    }
+    draftRevision.current += 1;
+    const clearedRevision = draftRevision.current;
+    patchMessengerComposerDraft(sentDraftKey, { text: "" });
+    setText("");
+    editorRef.current?.setText("");
     updateDraftImages(sentDraftKey, (current) =>
       current.filter((image) => !sentImages.includes(image)),
     );
@@ -652,6 +642,39 @@ export function MessengerComposer(props: {
     updateDraftFileRefs(sentDraftKey, (current) =>
       current.filter((reference) => !sentFileRefs.includes(reference)),
     );
+    setSending(true);
+    const failure =
+      (await sendPromise.catch((error: unknown) =>
+        error instanceof Error ? error.message : "发送失败，请稍后再试。",
+      )) ?? null;
+    setSending(false);
+    if (failure !== null) {
+      flash(failure);
+      const restoreAttachments = () => {
+        if (sentImages.length > 0) {
+          updateDraftImages(sentDraftKey, (current) => [...sentImages, ...current]);
+        }
+        if (sentFiles.length > 0) {
+          updateDraftFiles(sentDraftKey, (current) => [...sentFiles, ...current]);
+        }
+        if (sentFileRefs.length > 0) {
+          updateDraftFileRefs(sentDraftKey, (current) => [...sentFileRefs, ...current]);
+        }
+      };
+      if (activeDraftKeyRef.current === sentDraftKey) {
+        if (draftRevision.current === clearedRevision) {
+          draftRevision.current += 1;
+          patchMessengerComposerDraft(sentDraftKey, { text: draft });
+          setText(draft);
+          editorRef.current?.setText(draft, { start: draft.length, end: draft.length });
+          restoreAttachments();
+        }
+      } else if (getMessengerComposerDraft(sentDraftKey).text === "") {
+        patchMessengerComposerDraft(sentDraftKey, { text: draft });
+        restoreAttachments();
+      }
+      return;
+    }
   };
 
   const onKeyDown = (event: KeyboardEvent, active: ActiveEditorMention | null): boolean => {

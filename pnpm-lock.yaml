@@ -1344,9 +1344,6 @@ importers:
       '@milkdown/core':
         specifier: ^7.28.1
         version: 7.28.1(supports-color@8.1.1)
-      '@milkdown/ctx':
-        specifier: ^7.28.1
-        version: 7.28.1
       '@milkdown/plugin-clipboard':
         specifier: ^7.28.1
         version: 7.28.1(supports-color@8.1.1)

@@ -67,13 +67,6 @@ import {
   showContextMenu,
 } from "./methods/window.ts";
 import {
-  dispatchAgentDockAction,
-  getAgentDockProjection,
-  listAgentDockDisplays,
-  pushAgentDockProjection,
-  setAgentDockOverlayPointerPolicy,
-} from "./methods/agentDock.ts";
-import {
   acknowledgeSnapShot,
   checkSnapShotShortcut,
   dismissSnapShotAnimation,
@@ -143,11 +136,6 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(setSnapShotAnimationDestination);
   yield* ipc.handle(dismissSnapShotAnimation);
   yield* ipc.handle(acknowledgeSnapShot);
-  yield* ipc.handle(listAgentDockDisplays);
-  yield* ipc.handle(pushAgentDockProjection);
-  yield* ipc.handle(getAgentDockProjection);
-  yield* ipc.handle(dispatchAgentDockAction);
-  yield* ipc.handle(setAgentDockOverlayPointerPolicy);
   yield* ipc.handle(setConnectionCatalog);
 
   yield* ipc.handle(discoverSshHosts);

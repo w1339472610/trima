@@ -647,7 +647,7 @@ export const ClientSettingsSchema = Schema.Struct({
   ),
   snapShotFlash: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   snapShotAnimations: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  agentDockEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  agentDockEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   agentDockPlacement: AgentDockPlacement.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_AGENT_DOCK_PLACEMENT)),
   ),

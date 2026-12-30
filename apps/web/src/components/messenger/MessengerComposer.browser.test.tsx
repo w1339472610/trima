@@ -239,6 +239,7 @@ it("keeps the next topic draft when the previous send is acknowledged", async ()
   const input = screen.getByRole("combobox");
   await userEvent.click(input);
   await userEvent.keyboard("第一条{Enter}");
+  await expect.element(input).toHaveTextContent("");
   await expect.element(screen.getByRole("button", { name: "发送", exact: true })).toBeDisabled();
   await input.fill("第二条");
   first.resolve(null);
@@ -248,6 +249,19 @@ it("keeps the next topic draft when the previous send is acknowledged", async ()
     [channel.id, "第一条", 1, undefined],
     [channel.id, "第二条", 1, undefined],
   ]);
+});
+
+it("clears immediately on send and restores the draft if sending fails", async () => {
+  const first = Promise.withResolvers<string | null>();
+  const send = vi.fn<MxActions["send"]>().mockReturnValueOnce(first.promise);
+  const { screen, input } = await mount(channel, send);
+
+  await userEvent.keyboard("继续{Enter}");
+  await expect.element(input).toHaveTextContent("");
+  await expect.element(screen.getByRole("button", { name: "发送", exact: true })).toBeDisabled();
+
+  first.resolve("发送失败");
+  await expect.element(input).toHaveTextContent("继续");
 });
 
 it("inserts a quoted selection as an inline citation chip, edits it via popover, and sends it", async () => {

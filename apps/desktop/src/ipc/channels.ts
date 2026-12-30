@@ -158,12 +158,6 @@ export const RESTART_AUDIO_SERVICE_CHANNEL = "desktop:restart-audio-service";
 
 export const START_FILE_DRAG_CHANNEL = "desktop:start-file-drag";
 
-export const AGENT_DOCK_LIST_DISPLAYS_CHANNEL = "desktop:agent-dock-list-displays";
 export const AGENT_DOCK_DISPLAYS_CHANGED_CHANNEL = "desktop:agent-dock-displays-changed";
-export const AGENT_DOCK_PUSH_PROJECTION_CHANNEL = "desktop:agent-dock-push-projection";
-export const AGENT_DOCK_GET_PROJECTION_CHANNEL = "desktop:agent-dock-get-projection";
 export const AGENT_DOCK_PROJECTION_CHANNEL = "desktop:agent-dock-projection";
-export const AGENT_DOCK_DISPATCH_ACTION_CHANNEL = "desktop:agent-dock-dispatch-action";
 export const AGENT_DOCK_ACTION_CHANNEL = "desktop:agent-dock-action";
-export const AGENT_DOCK_SET_OVERLAY_POINTER_POLICY_CHANNEL =
-  "desktop:agent-dock-set-overlay-pointer-policy";

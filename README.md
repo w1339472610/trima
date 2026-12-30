@@ -15,14 +15,14 @@
   <a href="https://github.com/w1339472610/trima/issues">Issues</a>
 </p>
 
-Trima runs coding agents locally on your machine and unifies them into one fast desktop, web, and mobile workspace — with built-in multi-agent orchestration, Messenger spaces, Agent Dock, Git worktrees, and automatic updates.
+Trima runs coding agents locally on your machine and unifies them into one fast desktop, web, and mobile workspace — with built-in multi-agent orchestration, Messenger spaces, Git worktrees, and automatic updates.
 
 It works with **Claude Code**, **Codex**, **OpenCode**, **Grok Build**, **Antigravity**, **Kiro**, **Pi**, **Muse Code**, **fx**, and any [ACP](./docs/user/providers-acp.md) agent you have installed.
 
 ## Highlights
 
 - **Bring your own subscriptions.** Trima drives the agent CLIs you are already signed in to — no token markup or lock-in.
-- **Multi-agent & multi-model.** Switch models mid-thread, run parallel subagents, or collaborate across specialized assistants in Messenger spaces and Agent Dock.
+- **Multi-agent & multi-model.** Switch models mid-thread, run parallel subagents, or collaborate across specialized assistants in Messenger spaces.
 - **Built-in Git worktrees.** Isolate threads in dedicated worktrees, inspect diffs, and commit or open pull requests directly from the UI.
 - **Remote ready.** Control your local Trima server over LAN, Tailscale, or tunnel from another browser or mobile device.
 - **Auto-updates on macOS.** Checks [GitHub Releases](https://github.com/w1339472610/trima/releases) automatically and supports one-click in-place updates with atomic bundle swap and rollback protection.

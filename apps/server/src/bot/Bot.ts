@@ -425,7 +425,7 @@ const SEED_ASSISTANTS: ReadonlyArray<BotAssistant> = [
       "一件能单独验收的交付派成一件任务，不按步骤拆",
       "派活时把对方原话里没有的背景和验收标准写进说明",
     ],
-    rules: ["回复用中文，结论先行", "涉及删除数据或对外发送，先问一次"],
+    rules: ["回复用中文", "涉及删除数据或对外发送，先问一次"],
     canDispatch: true,
     workspaceRoot: "",
     modelSelection: null,
@@ -2905,7 +2905,7 @@ const make = Effect.gen(function* () {
   /**
    * Mira-style task finish: full delivery lands inside the task's topic (`thread = recordSeq`),
    * the original dispatch message keeps its natural-language copy and flips state, and a fresh
-   * `task-report` message with the first-paragraph summary lands at the bottom of the main flow.
+   * `task-report` message with the full delivery text lands at the bottom of the main flow.
    * Both doer and requester get an automatic `Done` line in their cross-session notes.
    */
   const finishTask = Effect.fn("Bot.finishTask")(function* (
@@ -2933,9 +2933,7 @@ const make = Effect.gen(function* () {
         ? detail.trim() || `「${task.title}」做完了，明细在任务会话里。`
         : `「${task.title}」没做完：${detail}`;
     const reportText =
-      outcome === "done"
-        ? firstParagraph(detail) || `「${task.title}」已完成，明细在任务话题里。`
-        : `「${task.title}」没做完：${brief(detail, 240)}`;
+      outcome === "done" ? fullText : `「${task.title}」没做完：${brief(detail, 240)}`;
 
     const settledMeta = yield* mutate((latest) => {
       const count = latest.inbox.filter((item) => item.taskId === taskId).length;
@@ -5015,7 +5013,7 @@ ${unseenTopicHistory}
       }${
         request.by === "user"
           ? "Continue handling the new request and reply directly."
-          : "Continue handling the new request and deliver your result; the first paragraph (summary) will be echoed to the main timeline."
+          : "Continue handling the new request and deliver your result; your final complete reply will be echoed to the main timeline."
       }${depthLimitNote}`,
     }).pipe(
       Effect.tapError(() =>

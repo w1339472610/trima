@@ -27,7 +27,6 @@ export type SettingsPath =
   | "/settings/diffs"
   | "/settings/keybindings"
   | "/settings/snap-shot"
-  | "/settings/agent-dock"
   | "/settings/providers"
   | "/settings/threads"
   | "/settings/browser"
@@ -106,7 +105,6 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/diffs": msg("Diffs & pull requests"),
   "/settings/keybindings": msg("Keybindings"),
   "/settings/snap-shot": msg("SnapShots"),
-  "/settings/agent-dock": msg("Agent Dock"),
   "/settings/providers": msg("Providers"),
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
@@ -150,7 +148,6 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/keybindings",
       "/settings/voice",
       "/settings/snap-shot",
-      "/settings/agent-dock",
     ],
   },
   {
@@ -1602,76 +1599,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/archived",
     searchTerms: [msg("restore reopen deleted history projects")],
   },
-  {
-    id: "agent-dock-enabled",
-    title: msg("Show Agent Dock"),
-    to: "/settings/agent-dock",
-    targetId: "agent-dock-enabled",
-    searchTerms: ["agent dock", "dock", "停靠栏", "floating", "sidebar", "channel", "频道"],
-  },
-  {
-    id: "agent-dock-placement",
-    title: msg("Position"),
-    to: "/settings/agent-dock",
-    targetId: "agent-dock-placement",
-    searchTerms: ["agent dock", "above other apps", "overlay", "window"],
-  },
-  {
-    id: "agent-dock-display",
-    title: msg("Display"),
-    to: "/settings/agent-dock",
-    targetId: "agent-dock-display",
-    searchTerms: ["agent dock", "monitor", "screen", "display"],
-  },
-  {
-    id: "agent-dock-edge",
-    title: msg("Screen edge"),
-    to: "/settings/agent-dock",
-    targetId: "agent-dock-edge",
-    searchTerms: ["agent dock", "left", "right", "edge"],
-  },
-  {
-    id: "agent-dock-scale",
-    title: msg("Dock size"),
-    to: "/settings/agent-dock",
-    targetId: "agent-dock-scale",
-    searchTerms: ["agent dock", "size", "scale"],
-  },
-  {
-    id: "agent-dock-quick-chat-size",
-    title: msg("Quick chat size"),
-    to: "/settings/agent-dock",
-    targetId: "agent-dock-quick-chat-size",
-    searchTerms: ["agent dock", "quick chat", "size", "scale", "resize"],
-  },
-  {
-    id: "agent-dock-auto-hide",
-    title: msg("Hide when not in use"),
-    to: "/settings/agent-dock",
-    targetId: "agent-dock-auto-hide",
-    searchTerms: ["agent dock", "auto hide", "hide"],
-  },
-  {
-    id: "agent-dock-edge-strip",
-    title: msg("Show thin strip at edge"),
-    to: "/settings/agent-dock",
-    targetId: "agent-dock-edge-strip",
-    searchTerms: ["agent dock", "strip", "wave", "edge"],
-  },
-  {
-    id: "agent-dock-completed-work",
-    title: msg("Show completed work"),
-    to: "/settings/agent-dock",
-    targetId: "agent-dock-completed-work",
-    searchTerms: ["agent dock", "completed", "toast", "results"],
-  },
-  {
-    id: "agent-dock-new-messages",
-    title: msg("Show agents with new messages"),
-    to: "/settings/agent-dock",
-    targetId: "agent-dock-new-messages",
-    searchTerms: ["agent dock", "unread", "new messages", "waiting"],
-  },
 ] as const satisfies ReadonlyArray<SettingsSearchItem>;
 
 export type SettingsSearchItemId = (typeof SETTINGS_SEARCH_ITEMS)[number]["id"];
@@ -1687,7 +1614,6 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/chat": null,
   "/settings/diffs": null,
   "/settings/snap-shot": null,
-  "/settings/agent-dock": null,
   "/settings/keybindings": null,
   "/settings/providers": null,
   "/settings/threads": null,
@@ -1709,6 +1635,7 @@ const RENAMED_SETTINGS_PATHS: ReadonlyMap<string, SettingsPath> = new Map([
   ["/settings/integrations", "/settings/browser"],
   ["/settings/storage", "/settings/maintenance"],
   ["/settings/beta", "/settings/labs"],
+  ["/settings/agent-dock", "/settings/general"],
 ]);
 const SPLIT_SETTINGS_PATHS: ReadonlySet<string> = new Set([
   "/settings/general",

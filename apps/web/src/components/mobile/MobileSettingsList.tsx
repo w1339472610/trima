@@ -27,7 +27,6 @@ import { useCloseAppModal } from "../sidebar/mainAppLocation";
 import { setMobileSettingsView } from "./mobileNavStore";
 
 const MOBILE_HIDDEN_SETTINGS_PATHS = new Set<SettingsPath>([
-  "/settings/agent-dock",
   "/settings/snap-shot",
   "/settings/keybindings",
 ]);
