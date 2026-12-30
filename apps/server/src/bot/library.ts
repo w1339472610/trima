@@ -85,6 +85,7 @@ function extractExcerpt(content: string, queryLower?: string): string {
 
 interface LibraryDocMetaRecord {
   readonly starred?: boolean;
+  readonly pinned?: boolean;
   readonly folder?: string;
   readonly lastOpenedAt?: string;
   readonly createdBy?: string;
@@ -305,6 +306,7 @@ export function makeBotLibrary(deps: BotLibraryDeps) {
         updatedAt: file.updatedAt,
         ...(rec?.lastOpenedAt ? { lastOpenedAt: IsoDateTime.make(rec.lastOpenedAt) } : {}),
         starred: rec?.starred === true,
+        pinned: rec?.pinned === true,
         ...(rec?.folder ? { folder: rec.folder } : {}),
         editable: true,
       });
@@ -335,6 +337,7 @@ export function makeBotLibrary(deps: BotLibraryDeps) {
           updatedAt: file.updatedAt,
           ...(rec?.lastOpenedAt ? { lastOpenedAt: IsoDateTime.make(rec.lastOpenedAt) } : {}),
           starred: rec?.starred === true,
+          pinned: rec?.pinned === true,
           ...(rec?.folder ? { folder: rec.folder } : {}),
           editable: true,
         });
@@ -374,6 +377,7 @@ export function makeBotLibrary(deps: BotLibraryDeps) {
             updatedAt: message.createdAt,
             ...(rec.lastOpenedAt ? { lastOpenedAt: IsoDateTime.make(rec.lastOpenedAt) } : {}),
             starred: rec.starred === true,
+            pinned: rec.pinned === true,
             ...(rec.folder ? { folder: rec.folder } : {}),
             deletedAt: IsoDateTime.make(rec.deletedAt ?? message.createdAt),
             editable: true,
@@ -396,6 +400,7 @@ export function makeBotLibrary(deps: BotLibraryDeps) {
           updatedAt: message.createdAt,
           ...(rec?.lastOpenedAt ? { lastOpenedAt: IsoDateTime.make(rec.lastOpenedAt) } : {}),
           starred: rec?.starred === true,
+          pinned: rec?.pinned === true,
           ...(rec?.folder ? { folder: rec.folder } : {}),
           editable: true,
         });
@@ -439,6 +444,7 @@ export function makeBotLibrary(deps: BotLibraryDeps) {
           updatedAt: updatedAtIso,
           ...(rec?.lastOpenedAt ? { lastOpenedAt: IsoDateTime.make(rec.lastOpenedAt) } : {}),
           starred: rec?.starred === true,
+          pinned: rec?.pinned === true,
           ...(rec?.folder ? { folder: rec.folder } : {}),
           ...(rec?.hidden ? { deletedAt: IsoDateTime.make(rec.deletedAt ?? updatedAtIso) } : {}),
           editable: true,
@@ -477,6 +483,7 @@ export function makeBotLibrary(deps: BotLibraryDeps) {
           sizeBytes: Number(stat.size),
           updatedAt: IsoDateTime.make(updatedAtIso),
           starred: false,
+          pinned: false,
           ...(rec?.folder ? { folder: rec.folder } : {}),
           deletedAt: IsoDateTime.make(rec?.deletedAt ?? updatedAtIso),
           editable: false,
@@ -810,6 +817,7 @@ export function makeBotLibrary(deps: BotLibraryDeps) {
     const nextRecord: LibraryDocMetaRecord = {
       ...prev,
       ...(input.starred !== undefined ? { starred: input.starred } : {}),
+      ...(input.pinned !== undefined ? { pinned: input.pinned } : {}),
       ...(input.folder !== undefined
         ? input.folder === null || input.folder.trim() === ""
           ? {}

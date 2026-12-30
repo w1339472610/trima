@@ -4179,17 +4179,33 @@ const make = Effect.gen(function* () {
       };
     };
     const claims = attachmentClaimMap(sent.message.attachments, attachments);
-    if (claims.size > 0) {
-      // The channel now points at the thread's copies, which live as long as the thread does.
+    const sessionRef = {
+      threadId: binding.threadId,
+      messageId: String(sent.messageId),
+      ...(sent.run === null ? {} : { runId: String(sent.run.id) }),
+    };
+    if (claims.size > 0 || input.requests.length > 0) {
+      // The channel now points at the thread's copies, which live as long as the thread does,
+      // and tracks the session message so channel recall can mark or cancel it.
       yield* mutate(
         (state) =>
           [
             undefined,
             input.requests.reduce(
               (latest, seq) =>
-                patchMessage(latest, channelId, seq, (message) =>
-                  withClaimedAttachments(message, claims),
-                ),
+                patchMessage(latest, channelId, seq, (message) => {
+                  const withClaims =
+                    claims.size > 0 ? withClaimedAttachments(message, claims) : message;
+                  const prevRefs = withClaims.sessionRefs ?? [];
+                  const alreadyTracked = prevRefs.some(
+                    (ref) =>
+                      ref.threadId === sessionRef.threadId &&
+                      ref.messageId === sessionRef.messageId,
+                  );
+                  return alreadyTracked
+                    ? withClaims
+                    : { ...withClaims, sessionRefs: [...prevRefs, sessionRef] };
+                }),
               state,
             ),
           ] as const,
@@ -8018,6 +8034,96 @@ ${unseenTopicHistory}
       }
     }
   });
+  const retractSessionMessages = Effect.fn("Bot.retractSessionMessages")(function* (
+    state: BotStoredState,
+    channelId: string,
+    recalled: BotMessage,
+  ) {
+    const syncTarget = Effect.fn("Bot.retractSessionTarget")(function* (
+      threadId: string,
+      messageId: string,
+      runId?: string,
+    ) {
+      if (runId !== undefined) {
+        const records = yield* threads
+          .getThreadRecords(ThreadId.make(threadId), ["runs"], {
+            runIds: [RunId.make(runId)],
+          })
+          .pipe(Effect.option);
+        const run = Option.isSome(records)
+          ? records.value?.runs?.find((candidate) => candidate.id === runId)
+          : undefined;
+        if (run?.status === "queued") {
+          yield* orchestrator
+            .dispatch({
+              type: "queued-run.cancel",
+              commandId: CommandId.make(`bot:recall-cancel:${yield* uuid}`),
+              threadId: ThreadId.make(threadId),
+              runId: run.id,
+            })
+            .pipe(Effect.ignore);
+          return;
+        }
+      }
+      yield* orchestrator
+        .dispatch({
+          type: "message.retract",
+          commandId: CommandId.make(`bot:recall:${yield* uuid}`),
+          threadId: ThreadId.make(threadId),
+          messageId: MessageId.make(messageId),
+        })
+        .pipe(Effect.ignore);
+    });
+
+    const refs = recalled.sessionRefs ?? [];
+    if (refs.length > 0) {
+      for (const ref of refs) {
+        const sharedWithLiveMessage = state.messages.some(
+          (candidate) =>
+            candidate.channelId === channelId &&
+            candidate.seq !== recalled.seq &&
+            candidate.by !== "host" &&
+            candidate.sessionRefs?.some(
+              (other) => other.threadId === ref.threadId && other.messageId === ref.messageId,
+            ) === true,
+        );
+        if (sharedWithLiveMessage) continue;
+        yield* syncTarget(ref.threadId, ref.messageId, ref.runId);
+      }
+      return;
+    }
+
+    // Fallback for messages sent before `sessionRefs` was tracked: match by `channelId#seq` in bound threads.
+    const refToken = `${channelId}#${recalled.seq}`;
+    const candidateThreadIds = new Set<string>();
+    for (const binding of Object.values(state.bindings)) {
+      if (binding.channelId !== channelId) continue;
+      if (recalled.thread !== undefined && binding.thread !== recalled.thread) continue;
+      candidateThreadIds.add(binding.threadId);
+    }
+    for (const threadId of candidateThreadIds) {
+      const records = yield* threads
+        .getThreadRecords(ThreadId.make(threadId), ["messages", "runs"])
+        .pipe(Effect.option);
+      if (Option.isNone(records) || records.value === null) continue;
+      const queuedRunIds = new Set(
+        (records.value.runs ?? []).filter((run) => run.status === "queued").map((run) => run.id),
+      );
+      for (const message of records.value.messages ?? []) {
+        if (message.role !== "user" || message.retractedAt !== undefined) continue;
+        const idx = message.text.indexOf(refToken);
+        if (idx === -1) continue;
+        const nextChar = message.text[idx + refToken.length];
+        if (nextChar !== undefined && !/[\s·\n\r]/.test(nextChar)) continue;
+        yield* syncTarget(
+          threadId,
+          message.id,
+          message.runId !== null && queuedRunIds.has(message.runId) ? message.runId : undefined,
+        );
+      }
+    }
+  });
+
   const stopMessageTurn = Effect.fn("Bot.stopMessageTurn")(function* (
     state: BotStoredState,
     channelId: string,
@@ -9514,6 +9620,7 @@ ${unseenTopicHistory}
             ? "你"
             : (state.assistants.find((assistant) => assistant.id === existing.by)?.name ??
               existing.by);
+        yield* retractSessionMessages(state, input.channelId, existing);
         yield* mutate(
           (latest) =>
             [

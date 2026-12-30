@@ -3846,6 +3846,7 @@ it.effect(
         text: "你好",
       });
       const userMsg = posted.messages.find((m) => m.channelId === leadChannel && m.by === "user")!;
+      expect(userMsg.sessionRefs?.length).toBe(1);
       const workingCard = posted.messages.find(
         (m) => m.channelId === leadChannel && m.by === "lead" && m.card?.state === "working",
       )!;
@@ -3871,6 +3872,14 @@ it.effect(
             command.type === "run.interrupt" &&
             command.threadId === threadId &&
             command.reason === "对应消息已撤回",
+        ),
+      ).toBe(true);
+      expect(
+        dispatched.some(
+          (command) =>
+            command.type === "message.retract" &&
+            command.threadId === threadId &&
+            command.messageId === userMsg.sessionRefs?.[0]?.messageId,
         ),
       ).toBe(true);
     }).pipe(

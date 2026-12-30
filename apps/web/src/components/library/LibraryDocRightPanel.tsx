@@ -15,6 +15,8 @@ import {
   Loader2Icon,
   MessageSquareTextIcon,
   MoreHorizontalIcon,
+  PinIcon,
+  PinOffIcon,
   RefreshCwIcon,
   Share2Icon,
   StarIcon,
@@ -308,6 +310,25 @@ export default function LibraryDocRightPanel(props: LibraryDocRightPanelProps) {
     }
   };
 
+  const handleTogglePin = async () => {
+    if (!doc) return;
+    const nextPinned = !doc.pinned;
+    const res = await runUpdateMeta({
+      environmentId,
+      input: { docId: doc.id, pinned: nextPinned },
+    });
+    if (res._tag === "Success" && res.value.doc) {
+      docRef.current = res.value.doc;
+      setDoc(res.value.doc);
+      toastManager.add({
+        type: "success",
+        title: nextPinned ? `已将「${doc.title}」置顶` : `已取消置顶「${doc.title}」`,
+      });
+    } else {
+      toastManager.add({ type: "error", title: "更新置顶状态失败" });
+    }
+  };
+
   const handleCopyPath = (path: string) => {
     void navigator.clipboard?.writeText(path);
     toastManager.add({ type: "success", title: "已复制本地路径" });
@@ -564,6 +585,18 @@ export default function LibraryDocRightPanel(props: LibraryDocRightPanelProps) {
                 </div>
 
                 <div className="flex flex-col gap-0.5 border-t border-border/60 pt-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleTogglePin()}
+                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-accent cursor-pointer"
+                  >
+                    {doc.pinned ? (
+                      <PinOffIcon className="size-3.5 text-muted-foreground" />
+                    ) : (
+                      <PinIcon className="size-3.5 text-muted-foreground" />
+                    )}
+                    <span>{doc.pinned ? "取消置顶" : "置顶文档"}</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => void handleToggleStar()}

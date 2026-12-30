@@ -2096,10 +2096,6 @@ export function LibraryMilkdownEditor(props: LibraryMilkdownEditorProps) {
                       top: tableChrome.tableTop - 10,
                       width: segWidth,
                       height: 10,
-                      boxShadow:
-                        idx < tableChrome.cols.length - 1 && col.left + col.width <= visibleRight
-                          ? "inset -1px 0 0 rgba(255,255,255,0.75)"
-                          : undefined,
                     }}
                     onMouseDown={(e) => startTableSegInteraction(e, "col", col.index)}
                   />
@@ -2172,10 +2168,6 @@ export function LibraryMilkdownEditor(props: LibraryMilkdownEditorProps) {
                     top: row.top,
                     width: 10,
                     height: row.height,
-                    boxShadow:
-                      idx < tableChrome.rows.length - 1
-                        ? "inset 0 -1px 0 rgba(255,255,255,0.75)"
-                        : undefined,
                   }}
                   onMouseDown={(e) => startTableSegInteraction(e, "row", row.index)}
                 />

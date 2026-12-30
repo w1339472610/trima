@@ -147,9 +147,14 @@ describe("BotLibrary", () => {
           const afterPromote = yield* library.list({});
           expect(afterPromote.docs.filter((d) => d.sourceKind === "attachment")).toHaveLength(0);
 
-          // 5. Star, trash, restore, permanent delete
+          // 5. Star, pin, trash, restore, permanent delete
           const starred = yield* library.updateMeta({ docId: created.doc.id, starred: true });
           expect(starred.doc?.starred).toBe(true);
+
+          const pinned = yield* library.updateMeta({ docId: created.doc.id, pinned: true });
+          expect(pinned.doc?.pinned).toBe(true);
+          const unpinned = yield* library.updateMeta({ docId: created.doc.id, pinned: false });
+          expect(unpinned.doc?.pinned).toBe(false);
 
           yield* library.updateMeta({ docId: created.doc.id, action: "trash" });
           const withoutTrash = yield* library.list({});

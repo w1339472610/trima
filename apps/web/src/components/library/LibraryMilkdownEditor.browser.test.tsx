@@ -262,4 +262,72 @@ describe("LibraryMilkdownEditor Mermaid split editor", () => {
       }
     });
   });
+
+  it("renders Feishu-aligned table column selection styling without inner blue borders", async () => {
+    const tableMd = `# 表格选中样式
+
+| A | B | C |
+| --- | --- | --- |
+| 1 | 2 | 3 |
+| 4 | 5 | 6 |
+`;
+    const { container } = await render(
+      <div style={{ width: 720, height: 480, padding: 64 }}>
+        <LibraryMilkdownEditor defaultValue={tableMd} onChange={vi.fn()} />
+      </div>,
+    );
+
+    const tableEl = await vi.waitFor(
+      () => {
+        const el = container.querySelector("table") as HTMLTableElement | null;
+        expect(el).not.toBeNull();
+        return el!;
+      },
+      { timeout: 4000 },
+    );
+
+    const tRect = tableEl.getBoundingClientRect();
+    const editorRoot = container.querySelector("[data-doc-editor]")!;
+    editorRoot.dispatchEvent(
+      new MouseEvent("mousemove", {
+        clientX: tRect.left + 40,
+        clientY: tRect.top + 20,
+        bubbles: true,
+      }),
+    );
+
+    const col3Seg = await vi.waitFor(
+      () => {
+        const btn = container.querySelector(
+          'button[aria-label^="第 3 列"]',
+        ) as HTMLButtonElement | null;
+        expect(btn).not.toBeNull();
+        return btn!;
+      },
+      { timeout: 3000 },
+    );
+
+    // Unselected bar uses continuous #eff0f1 with no white divider shadow
+    expect(getComputedStyle(col3Seg).backgroundColor).toBe("rgb(239, 240, 241)");
+    expect(getComputedStyle(col3Seg).boxShadow).toBe("none");
+
+    // Select column 3
+    col3Seg.dispatchEvent(new MouseEvent("mousedown", { button: 0, bubbles: true }));
+    window.dispatchEvent(new MouseEvent("mouseup", { button: 0, bubbles: true }));
+
+    await vi.waitFor(() => {
+      expect(col3Seg.getAttribute("data-on")).toBe("true");
+      expect(getComputedStyle(col3Seg).backgroundColor).toBe("rgb(44, 89, 234)");
+      const selectedCells = Array.from(tableEl.querySelectorAll(".selectedCell"));
+      expect(selectedCells.length).toBe(3);
+      for (const cell of selectedCells) {
+        expect(getComputedStyle(cell).backgroundColor).toBe("rgb(217, 225, 251)");
+        expect(getComputedStyle(cell).boxShadow).toBe("none");
+      }
+      const overlay = container.querySelector("[data-dt-select-box]");
+      if (overlay) {
+        expect(getComputedStyle(overlay).backgroundColor).toBe("rgba(0, 0, 0, 0)");
+      }
+    });
+  });
 });

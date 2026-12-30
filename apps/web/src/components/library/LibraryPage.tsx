@@ -12,7 +12,6 @@ import {
   CopyIcon,
   ExternalLinkIcon,
   EyeIcon,
-  FilePlus2Icon,
   FileTextIcon,
   FolderIcon,
   HashIcon,
@@ -24,6 +23,8 @@ import {
   MoreHorizontalIcon,
   PanelRightOpenIcon,
   PaperclipIcon,
+  PinIcon,
+  PinOffIcon,
   PlusIcon,
   RotateCcwIcon,
   SearchIcon,
@@ -44,6 +45,7 @@ import { AppRouteModal, AppRouteModalClose } from "../AppRouteModal";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { toastManager } from "../ui/toast";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   LibraryMilkdownEditor,
   type LibraryDocFontSize,
@@ -90,17 +92,87 @@ type NavSection =
   | { readonly kind: "folder"; readonly folder: string };
 
 type ViewMode = "list" | "grid";
+type SortMode = "updated" | "title" | "size";
 type EditorMode = "wysiwyg" | "source";
 type SaveState = "saved" | "dirty" | "saving" | "error";
 
 function formatShortTime(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
+  const now = new Date();
+  const isToday =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
   const hh = String(date.getHours()).padStart(2, "0");
   const mm = String(date.getMinutes()).padStart(2, "0");
+  if (isToday) return `今天 ${hh}:${mm}`;
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
   return `${month}-${day} ${hh}:${mm}`;
+}
+
+function splitFileName(name: string): { readonly base: string; readonly ext: string } {
+  const match = /^(.+?)(\.(?:md|mdx|markdown|txt))$/i.exec(name);
+  if (!match) return { base: name, ext: "" };
+  return { base: match[1] ?? name, ext: match[2] ?? "" };
+}
+
+function displayShortPath(doc: BotLibraryDoc): string | null {
+  if (doc.sourceKind !== "workspace_file") return null;
+  if (doc.relativePath) return doc.relativePath;
+  if (!doc.path) return null;
+  const parts = doc.path.split(/[\\/]/).filter(Boolean);
+  return parts.length > 3 ? parts.slice(-3).join("/") : parts.join("/");
+}
+
+function authorMonogram(name: string): string {
+  const trimmed = name.trim();
+  return trimmed ? (trimmed[0] ?? "我") : "我";
+}
+
+function getDocSourceVisual(sourceKind: BotLibraryDoc["sourceKind"]): {
+  readonly glyphClass: string;
+  readonly dotClass: string;
+} {
+  switch (sourceKind) {
+    case "channel_doc":
+      return {
+        glyphClass: "bg-blue-500/10 text-blue-600 dark:bg-blue-400/15 dark:text-blue-400",
+        dotClass: "bg-blue-600 dark:bg-blue-400",
+      };
+    case "workspace_file":
+      return {
+        glyphClass:
+          "bg-emerald-500/10 text-emerald-600 dark:bg-emerald-400/15 dark:text-emerald-400",
+        dotClass: "bg-emerald-600 dark:bg-emerald-400",
+      };
+    case "attachment":
+      return {
+        glyphClass: "bg-violet-500/10 text-violet-600 dark:bg-violet-400/15 dark:text-violet-400",
+        dotClass: "bg-violet-600 dark:bg-violet-400",
+      };
+    default:
+      return {
+        glyphClass: "bg-muted text-muted-foreground",
+        dotClass: "bg-muted-foreground/70",
+      };
+  }
+}
+
+function getAuthorAvatarClass(doc: BotLibraryDoc): string {
+  if (!isAgentDoc(doc)) {
+    return "bg-foreground text-background";
+  }
+  const key = doc.authorName ?? doc.authorId ?? "A";
+  let hash = 0;
+  for (let i = 0; i < key.length; i += 1) {
+    hash = (hash * 31 + key.charCodeAt(i)) % 3;
+  }
+  if (hash === 0) return "bg-blue-500/12 text-blue-700 dark:bg-blue-400/20 dark:text-blue-300";
+  if (hash === 1)
+    return "bg-emerald-500/12 text-emerald-700 dark:bg-emerald-400/20 dark:text-emerald-300";
+  return "bg-amber-500/15 text-amber-800 dark:bg-amber-400/20 dark:text-amber-300";
 }
 
 function sourceBadgeLabel(doc: BotLibraryDoc): string {
@@ -185,8 +257,10 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
   const [scope, setScope] = useState<ScopeFilter>("all");
   const [section, setSection] = useState<NavSection>({ kind: "recent" });
   const [viewMode, setViewMode] = useState<ViewMode>("list");
+  const [sortMode, setSortMode] = useState<SortMode>("updated");
   const [searchQuery, setSearchQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   // Active document editor state
   const [activeDoc, setActiveDoc] = useState<BotLibraryDoc | null>(null);
@@ -494,6 +568,27 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
     }
   };
 
+  const handleTogglePin = async (doc: BotLibraryDoc) => {
+    if (environmentId === null) return;
+    const nextPinned = !doc.pinned;
+    const res = await runUpdateMeta({
+      environmentId,
+      input: { docId: doc.id, pinned: nextPinned },
+    });
+    if (res._tag === "Success") {
+      if (activeDoc?.id === doc.id && res.value.doc) {
+        setActiveDoc(res.value.doc);
+      }
+      toastManager.add({
+        type: "success",
+        title: nextPinned ? `已将「${doc.title}」置顶` : `已取消置顶「${doc.title}」`,
+      });
+      void refreshList();
+    } else {
+      toastManager.add({ type: "error", title: "更新置顶状态失败" });
+    }
+  };
+
   const handleTrashDoc = async (doc: BotLibraryDoc) => {
     if (environmentId === null) return;
     const res = await runUpdateMeta({
@@ -649,6 +744,9 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
   const openCommentCount = comments.filter((c) => !c.resolvedAt).length;
 
   const activeDocs = docs.filter((d) => !d.deletedAt);
+  const pinnedDocs = activeDocs
+    .filter((d) => Boolean(d.pinned))
+    .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const trashedDocs = docs.filter((d) => Boolean(d.deletedAt));
 
   const channelsInDocs = (() => {
@@ -679,30 +777,58 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
     trash: trashedDocs.length,
   };
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses library search on Cmd/Ctrl+K
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k" && !activeDoc) {
+        event.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [activeDoc]);
+
   const visibleDocs = (() => {
-    if (section.kind === "trash") return trashedDocs;
-    let list = activeDocs;
-    if (scope === "agent") {
-      list = list.filter(isAgentDoc);
-    } else if (scope === "mine") {
-      list = list.filter((d) => !isAgentDoc(d));
+    let list: ReadonlyArray<BotLibraryDoc>;
+    if (section.kind === "trash") {
+      list = trashedDocs;
+    } else {
+      list = activeDocs;
+      if (scope === "agent") {
+        list = list.filter(isAgentDoc);
+      } else if (scope === "mine") {
+        list = list.filter((d) => !isAgentDoc(d));
+      }
+      switch (section.kind) {
+        case "starred":
+          list = list.filter((d) => d.starred);
+          break;
+        case "channel_docs":
+          list = list.filter((d) => d.sourceKind === "channel_doc");
+          break;
+        case "attachments":
+          list = list.filter(
+            (d) => d.sourceKind === "attachment" || d.sourceKind === "workspace_file",
+          );
+          break;
+        case "channel":
+          list = list.filter((d) => d.channelId === section.channelId);
+          break;
+        case "folder":
+          list = list.filter((d) => d.folder === section.folder);
+          break;
+        default:
+          break;
+      }
     }
-    switch (section.kind) {
-      case "starred":
-        return list.filter((d) => d.starred);
-      case "channel_docs":
-        return list.filter((d) => d.sourceKind === "channel_doc");
-      case "attachments":
-        return list.filter(
-          (d) => d.sourceKind === "attachment" || d.sourceKind === "workspace_file",
-        );
-      case "channel":
-        return list.filter((d) => d.channelId === section.channelId);
-      case "folder":
-        return list.filter((d) => d.folder === section.folder);
-      default:
-        return list;
-    }
+    return [...list].toSorted((a, b) => {
+      const pinDiff = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
+      if (pinDiff !== 0) return pinDiff;
+      if (sortMode === "title") return a.name.localeCompare(b.name, "zh-CN");
+      if (sortMode === "size") return b.sizeBytes - a.sizeBytes;
+      return b.updatedAt.localeCompare(a.updatedAt);
+    });
   })();
 
   const sectionTitle = (() => {
@@ -714,7 +840,7 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
       case "channel_docs":
         return "频道文档";
       case "attachments":
-        return "聊天附件与引用";
+        return "附件与引用";
       case "trash":
         return "回收站";
       case "channel":
@@ -940,6 +1066,18 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
                     </div>
 
                     <div className="flex flex-col gap-0.5 border-t border-border/60 pt-1.5">
+                      <button
+                        type="button"
+                        onClick={() => void handleTogglePin(activeDoc)}
+                        className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-accent cursor-pointer"
+                      >
+                        {activeDoc.pinned ? (
+                          <PinOffIcon className="size-3.5 text-muted-foreground" />
+                        ) : (
+                          <PinIcon className="size-3.5 text-muted-foreground" />
+                        )}
+                        <span>{activeDoc.pinned ? "取消置顶" : "置顶文档"}</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => void handleToggleStar(activeDoc)}
@@ -1221,115 +1359,140 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
       ) : (
         <div className="flex min-h-0 flex-1 overflow-hidden bg-background">
           {/* Left Navigation Rail */}
-          <aside className="flex w-56 shrink-0 flex-col border-r border-border bg-sidebar/60 p-3 max-sm:hidden">
-            <div className="mb-3 flex items-center justify-between px-1">
+          <aside className="flex w-52 shrink-0 flex-col border-r border-border bg-sidebar/70 px-2.5 pt-3.5 pb-2.5 max-sm:hidden">
+            <div className="mb-3.5 flex items-center justify-between px-2">
               <div className="flex items-center gap-2">
-                <BookOpenIcon className="size-4 text-foreground" />
-                <span className="text-sm font-semibold text-foreground">资料库</span>
+                <span className="flex size-6 items-center justify-center rounded-md bg-foreground text-background">
+                  <BookOpenIcon className="size-3.5" />
+                </span>
+                <span className="text-sm font-semibold tracking-tight text-foreground">资料库</span>
               </div>
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label="新建文档"
-                title="新建文档"
-                onClick={() => void handleCreateDoc()}
-              >
-                <PlusIcon className="size-4" />
-              </Button>
+              <span className="text-2xs text-muted-foreground">Trima</span>
             </div>
 
-            {/* Scope Filter Tabs */}
-            <div className="mb-3 grid grid-cols-3 rounded-lg bg-muted/70 p-0.5 text-xs">
-              {(
-                [
-                  { id: "all", label: "全部" },
-                  { id: "agent", label: "Agent" },
-                  { id: "mine", label: "我创建的" },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setScope(tab.id)}
-                  className={cn(
-                    "rounded-md py-1 text-center transition-colors cursor-pointer",
-                    scope === tab.id
-                      ? "bg-background font-medium text-foreground shadow-2xs"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-
-            <nav className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto text-sm">
+            <nav className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto">
               <NavButton
                 active={section.kind === "recent"}
-                icon={<ClockIcon className="size-4" />}
+                icon={<ClockIcon className="size-3.5" />}
                 label="最近"
                 count={counts.recent}
                 onClick={() => setSection({ kind: "recent" })}
               />
               <NavButton
                 active={section.kind === "starred"}
-                icon={<StarIcon className="size-4" />}
+                icon={<StarIcon className="size-3.5" />}
                 label="收藏"
                 count={counts.starred}
                 onClick={() => setSection({ kind: "starred" })}
               />
               <NavButton
                 active={section.kind === "channel_docs"}
-                icon={<FileTextIcon className="size-4" />}
+                icon={<FileTextIcon className="size-3.5" />}
                 label="频道文档"
                 count={counts.channelDocs}
                 onClick={() => setSection({ kind: "channel_docs" })}
               />
               <NavButton
                 active={section.kind === "attachments"}
-                icon={<PaperclipIcon className="size-4" />}
-                label="聊天附件与引用"
+                icon={<PaperclipIcon className="size-3.5" />}
+                label="附件与引用"
                 count={counts.attachments}
                 onClick={() => setSection({ kind: "attachments" })}
               />
 
+              {pinnedDocs.length > 0 && (
+                <div className="mt-4.5" data-testid="library-pinned-section">
+                  <div className="mb-1 flex items-center justify-between px-2.5 text-2xs font-medium text-muted-foreground">
+                    <span>置顶</span>
+                    <span className="font-mono tabular-nums">{pinnedDocs.length}</span>
+                  </div>
+                  <div className="flex flex-col gap-0.5">
+                    {pinnedDocs.map((doc) => {
+                      const { base } = splitFileName(doc.name);
+                      const visual = getDocSourceVisual(doc.sourceKind);
+                      return (
+                        <div
+                          key={doc.id}
+                          className="group flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => void openDoc(doc.id)}
+                            className="flex min-w-0 flex-1 items-center gap-2 text-left cursor-pointer"
+                          >
+                            <span
+                              className={cn("size-1.5 shrink-0 rounded-full", visual.dotClass)}
+                            />
+                            <span className="min-w-0 flex-1 truncate">{base}</span>
+                          </button>
+                          <Tooltip>
+                            <TooltipTrigger
+                              render={
+                                <button
+                                  type="button"
+                                  aria-label="取消置顶"
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    void handleTogglePin(doc);
+                                  }}
+                                  className="inline-flex size-4.5 shrink-0 items-center justify-center rounded text-muted-foreground/70 opacity-0 transition-opacity hover:bg-background hover:text-foreground group-focus-within:opacity-100 group-hover:opacity-100 cursor-pointer"
+                                >
+                                  <PinOffIcon className="size-3" />
+                                </button>
+                              }
+                            />
+                            <TooltipPopup>取消置顶</TooltipPopup>
+                          </Tooltip>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {channelsInDocs.length > 0 && (
-                <div className="mt-4">
-                  <div className="mb-1 px-2 text-2xs font-medium text-muted-foreground">按频道</div>
-                  {channelsInDocs.map((ch) => (
-                    <NavButton
-                      key={ch.id}
-                      active={section.kind === "channel" && section.channelId === ch.id}
-                      icon={<HashIcon className="size-3.5" />}
-                      label={ch.name}
-                      count={ch.count}
-                      onClick={() =>
-                        setSection({ kind: "channel", channelId: ch.id, channelName: ch.name })
-                      }
-                    />
-                  ))}
+                <div className="mt-4.5">
+                  <div className="mb-1 px-2.5 text-2xs font-medium text-muted-foreground">
+                    按频道
+                  </div>
+                  <div className="flex flex-col gap-0.5">
+                    {channelsInDocs.map((ch) => (
+                      <NavButton
+                        key={ch.id}
+                        active={section.kind === "channel" && section.channelId === ch.id}
+                        icon={<HashIcon className="size-3.5" />}
+                        label={ch.name}
+                        count={ch.count}
+                        onClick={() =>
+                          setSection({ kind: "channel", channelId: ch.id, channelName: ch.name })
+                        }
+                      />
+                    ))}
+                  </div>
                 </div>
               )}
 
               {folders.length > 0 && (
-                <div className="mt-4">
-                  <div className="mb-1 px-2 text-2xs font-medium text-muted-foreground">分组</div>
-                  {folders.map((folder) => (
-                    <NavButton
-                      key={folder}
-                      active={section.kind === "folder" && section.folder === folder}
-                      icon={<FolderIcon className="size-3.5" />}
-                      label={folder}
-                      onClick={() => setSection({ kind: "folder", folder })}
-                    />
-                  ))}
+                <div className="mt-4.5">
+                  <div className="mb-1 px-2.5 text-2xs font-medium text-muted-foreground">分组</div>
+                  <div className="flex flex-col gap-0.5">
+                    {folders.map((folder) => (
+                      <NavButton
+                        key={folder}
+                        active={section.kind === "folder" && section.folder === folder}
+                        icon={<FolderIcon className="size-3.5" />}
+                        label={folder}
+                        onClick={() => setSection({ kind: "folder", folder })}
+                      />
+                    ))}
+                  </div>
                 </div>
               )}
 
-              <div className="mt-auto pt-3 border-t border-border/60">
+              <div className="mt-auto border-t border-border/70 pt-2.5">
                 <NavButton
                   active={section.kind === "trash"}
-                  icon={<Trash2Icon className="size-4" />}
+                  icon={<Trash2Icon className="size-3.5" />}
                   label="回收站"
                   count={counts.trash}
                   onClick={() => setSection({ kind: "trash" })}
@@ -1339,44 +1502,116 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
           </aside>
 
           {/* Right Main Content */}
-          <div className="flex min-h-0 flex-1 flex-col">
-            <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border px-5">
-              <div className="flex items-center gap-2 min-w-0">
-                <h1 className="truncate text-base font-semibold text-foreground">{sectionTitle}</h1>
-                <span className="text-xs text-muted-foreground">({visibleDocs.length})</span>
+          <div className="flex min-h-0 flex-1 flex-col bg-background">
+            {/* Primary Top Header */}
+            <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-border/60 px-6">
+              <div className="flex min-w-0 items-baseline gap-2">
+                <h1 className="truncate text-lg font-semibold tracking-tight text-foreground">
+                  {sectionTitle}
+                </h1>
+                <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                  {visibleDocs.length}
+                </span>
               </div>
 
-              <div className="flex items-center gap-2">
-                <div className="relative w-56 sm:w-64">
+              <div className="flex shrink-0 items-center gap-2">
+                <div className="relative hidden w-56 sm:block md:w-64">
                   <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
                   <input
+                    ref={searchInputRef}
                     type="search"
                     value={searchQuery}
                     onChange={(event) => setSearchQuery(event.target.value)}
-                    placeholder="搜索标题和正文…"
+                    placeholder="搜索标题、正文或路径…"
                     aria-label="搜索标题和正文"
-                    className="h-8 w-full rounded-lg border border-border bg-muted/40 pr-3 pl-8 text-xs text-foreground placeholder:text-muted-foreground outline-none focus:border-ring focus:bg-background"
+                    className="h-8 w-full rounded-lg border border-border bg-sidebar/60 pr-10 pl-8 text-xs text-foreground placeholder:text-muted-foreground outline-none transition-colors focus:border-ring focus:bg-background"
                   />
+                  <kbd className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 rounded border border-border bg-background px-1 py-0.5 font-mono text-3xs leading-none text-muted-foreground">
+                    ⌘K
+                  </kbd>
                 </div>
 
-                <Button
-                  size="icon-sm"
-                  variant={tocOpen ? "secondary" : "ghost"}
-                  aria-label={tocOpen ? "隐藏标题目录" : "显示标题目录"}
-                  title={tocOpen ? "隐藏标题目录" : "显示标题目录"}
-                  data-testid="library-toc-toggle"
-                  onClick={() => setTocOpen((prev) => !prev)}
-                >
-                  <ListTreeIcon className="size-4" />
-                </Button>
+                {section.kind !== "trash" && (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      data-testid="library-import-doc-btn"
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      <UploadIcon className="size-3.5" />
+                      <span>导入</span>
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="default"
+                      data-testid="library-create-doc-btn"
+                      onClick={() => void handleCreateDoc()}
+                    >
+                      <PlusIcon className="size-3.5" />
+                      <span>新建文档</span>
+                    </Button>
+                  </>
+                )}
 
-                <div className="inline-flex items-center rounded-lg border border-border bg-muted/40 p-0.5">
+                <AppRouteModalClose />
+              </div>
+            </header>
+
+            {/* Secondary Filter & View Subbar */}
+            <div className="flex h-11 shrink-0 items-center justify-between gap-4 border-b border-border/60 px-6">
+              {section.kind === "trash" ? (
+                <span className="text-xs text-muted-foreground">
+                  移入回收站的文档可随时恢复或永久删除
+                </span>
+              ) : (
+                <div className="flex h-full items-center gap-5">
+                  {(
+                    [
+                      { id: "all", label: "全部" },
+                      { id: "agent", label: "Agent 生成" },
+                      { id: "mine", label: "我创建的" },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setScope(tab.id)}
+                      className={cn(
+                        "relative flex h-full items-center text-xs transition-colors cursor-pointer",
+                        scope === tab.id
+                          ? "font-medium text-foreground"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      <span>{tab.label}</span>
+                      {scope === tab.id && (
+                        <span className="absolute right-0 bottom-0 left-0 h-0.5 rounded-t bg-foreground" />
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex shrink-0 items-center gap-2">
+                <select
+                  value={sortMode}
+                  onChange={(event) => setSortMode(event.target.value as SortMode)}
+                  aria-label="排序方式"
+                  className="h-7 cursor-pointer rounded-md border border-transparent bg-transparent px-2 text-xs text-muted-foreground outline-none transition-colors hover:bg-muted/60 hover:text-foreground"
+                >
+                  <option value="updated">最近更新</option>
+                  <option value="title">按名称</option>
+                  <option value="size">按大小</option>
+                </select>
+
+                <div className="inline-flex items-center rounded-lg border border-border bg-muted/50 p-0.5">
                   <button
                     type="button"
                     aria-label="列表视图"
                     onClick={() => setViewMode("list")}
                     className={cn(
-                      "inline-flex size-6.5 items-center justify-center rounded-md cursor-pointer",
+                      "inline-flex size-6 items-center justify-center rounded-md transition-colors cursor-pointer",
                       viewMode === "list"
                         ? "bg-background text-foreground shadow-2xs"
                         : "text-muted-foreground hover:text-foreground",
@@ -1389,7 +1624,7 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
                     aria-label="卡片视图"
                     onClick={() => setViewMode("grid")}
                     className={cn(
-                      "inline-flex size-6.5 items-center justify-center rounded-md cursor-pointer",
+                      "inline-flex size-6 items-center justify-center rounded-md transition-colors cursor-pointer",
                       viewMode === "grid"
                         ? "bg-background text-foreground shadow-2xs"
                         : "text-muted-foreground hover:text-foreground",
@@ -1398,60 +1633,21 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
                     <LayoutGridIcon className="size-3.5" />
                   </button>
                 </div>
-
-                <AppRouteModalClose />
               </div>
-            </header>
+            </div>
 
-            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-              {/* Quick Action Cards */}
-              {section.kind !== "trash" && (
-                <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <button
-                    type="button"
-                    data-testid="library-create-doc-btn"
-                    onClick={() => void handleCreateDoc()}
-                    className="group flex items-center gap-3.5 rounded-xl border border-border bg-card/60 px-4 py-3.5 text-left transition-colors hover:border-ring/50 hover:bg-accent/50 cursor-pointer"
-                  >
-                    <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                      <FilePlus2Icon className="size-4.5" />
-                    </span>
-                    <div className="min-w-0">
-                      <div className="text-sm font-medium text-foreground">新建 Markdown 文档</div>
-                      <div className="text-xs text-muted-foreground">
-                        写方案、纪要和说明，支持所见即所得与源码编辑
-                      </div>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    data-testid="library-import-doc-btn"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="group flex items-center gap-3.5 rounded-xl border border-border bg-card/60 px-4 py-3.5 text-left transition-colors hover:border-ring/50 hover:bg-accent/50 cursor-pointer"
-                  >
-                    <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-warning/15 text-warning">
-                      <UploadIcon className="size-4.5" />
-                    </span>
-                    <div className="min-w-0">
-                      <div className="text-sm font-medium text-foreground">导入本地 .md 文件</div>
-                      <div className="text-xs text-muted-foreground">
-                        从本机添加到资料库，Agent 可直接通过 @文档 引用
-                      </div>
-                    </div>
-                  </button>
-                </div>
-              )}
-
+            <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-8">
               {/* Document List / Grid */}
               {loadingList && docs.length === 0 ? (
-                <div className="flex h-48 items-center justify-center gap-2 text-sm text-muted-foreground">
+                <div className="flex h-52 items-center justify-center gap-2 text-sm text-muted-foreground">
                   <Loader2Icon className="size-4 animate-spin" />
                   <span>正在汇总资料库文档…</span>
                 </div>
               ) : visibleDocs.length === 0 ? (
-                <div className="flex h-52 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border/80 text-center">
-                  <FileTextIcon className="size-7 text-muted-foreground/50" />
+                <div className="flex h-64 flex-col items-center justify-center gap-2 text-center">
+                  <span className="mb-1 flex size-11 items-center justify-center rounded-xl bg-muted text-muted-foreground/70">
+                    <FileTextIcon className="size-5" />
+                  </span>
                   <div className="text-sm font-medium text-foreground">
                     {section.kind === "trash"
                       ? "回收站是空的"
@@ -1459,194 +1655,363 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
                         ? `没有找到包含「${debouncedQuery}」的文档`
                         : "这里还没有 Markdown 文档"}
                   </div>
-                  <div className="max-w-sm text-xs text-muted-foreground">
+                  <div className="max-w-sm text-xs leading-relaxed text-muted-foreground">
                     {section.kind === "trash"
                       ? "移入回收站的文档可以在这里随时恢复"
-                      : "Agent 写入频道文档空间或上传到 Trima 的 .md 文档会自动汇总到这里，你也可以随时新建"}
+                      : "Agent 写入频道文档或导入的 .md 文件会自动汇总到这里，也可以点击右上角直接新建"}
                   </div>
                 </div>
               ) : viewMode === "list" ? (
-                <div className="flex flex-col divide-y divide-border/50">
-                  {visibleDocs.map((doc) => (
-                    <div
-                      key={doc.id}
-                      className="group flex items-center gap-3 rounded-lg px-2.5 py-2.5 transition-colors hover:bg-accent/60"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => void openDoc(doc.id)}
-                        className="flex min-w-0 flex-1 items-center gap-3 text-left cursor-pointer"
-                      >
-                        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                          <FileTextIcon className="size-4" />
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2">
-                            <span className="truncate text-sm font-medium text-foreground">
-                              {doc.name}
+                <div>
+                  <div className="sticky top-0 z-10 grid grid-cols-[minmax(220px,1fr)_104px] items-center gap-3.5 border-b border-border/60 bg-background px-3 pt-3.5 pb-2 text-2xs font-medium text-muted-foreground sm:grid-cols-[minmax(240px,1fr)_128px_104px] md:grid-cols-[minmax(260px,1fr)_136px_112px_76px_108px]">
+                    <div>名称</div>
+                    <div className="hidden sm:block">来源</div>
+                    <div className="hidden md:block">作者</div>
+                    <div className="hidden text-right md:block">大小</div>
+                    <div className="text-right">更新</div>
+                  </div>
+                  <div className="flex flex-col">
+                    {visibleDocs.map((doc) => {
+                      const { base, ext } = splitFileName(doc.name);
+                      const visual = getDocSourceVisual(doc.sourceKind);
+                      const shortPath = displayShortPath(doc);
+                      const authorLabel = doc.authorName ?? "我";
+                      return (
+                        <div
+                          key={doc.id}
+                          className="group grid grid-cols-[minmax(220px,1fr)_104px] items-center gap-3.5 border-b border-border/50 px-3 py-3 transition-colors hover:bg-muted/45 sm:grid-cols-[minmax(240px,1fr)_128px_104px] md:grid-cols-[minmax(260px,1fr)_136px_112px_76px_108px]"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => void openDoc(doc.id)}
+                            className="flex min-w-0 items-start gap-3 text-left cursor-pointer"
+                          >
+                            <span
+                              className={cn(
+                                "mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md",
+                                visual.glyphClass,
+                              )}
+                            >
+                              {doc.sourceKind === "workspace_file" ? (
+                                <Code2Icon className="size-3.5" />
+                              ) : doc.sourceKind === "attachment" ? (
+                                <PaperclipIcon className="size-3.5" />
+                              ) : (
+                                <FileTextIcon className="size-3.5" />
+                              )}
                             </span>
-                            {doc.starred && !doc.deletedAt && (
-                              <StarIcon className="size-3 shrink-0 fill-warning text-warning" />
-                            )}
-                          </div>
-                          <div className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-muted-foreground">
-                            <span className="truncate">{sourceBadgeLabel(doc)}</span>
-                            <span>·</span>
-                            <span className="shrink-0">{formatBytes(doc.sizeBytes)}</span>
-                            {doc.excerpt && (
-                              <>
-                                <span>·</span>
-                                <span className="truncate text-muted-foreground/80">
-                                  {doc.excerpt}
+                            <div className="min-w-0 flex-1">
+                              <div className="flex min-w-0 items-center gap-1.5">
+                                <span className="truncate text-sm font-medium text-foreground">
+                                  {base}
                                 </span>
-                              </>
-                            )}
+                                {ext && (
+                                  <span className="shrink-0 font-mono text-2xs font-normal text-muted-foreground">
+                                    {ext}
+                                  </span>
+                                )}
+                                {doc.pinned && !doc.deletedAt && (
+                                  <PinIcon className="size-3 shrink-0 rotate-45 text-foreground/70" />
+                                )}
+                                {doc.starred && !doc.deletedAt && (
+                                  <StarIcon className="size-3 shrink-0 fill-warning text-warning" />
+                                )}
+                              </div>
+                              {(shortPath || doc.excerpt) && (
+                                <div className="mt-0.5 flex min-w-0 items-center gap-1.5 truncate text-xs text-muted-foreground">
+                                  {shortPath && (
+                                    <span className="shrink-0 rounded bg-muted px-1.5 py-px font-mono text-2xs text-foreground/70">
+                                      {shortPath}
+                                    </span>
+                                  )}
+                                  {doc.excerpt && (
+                                    <span className="truncate text-muted-foreground/85">
+                                      {doc.excerpt}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          </button>
+
+                          <div className="hidden min-w-0 sm:block">
+                            <span className="inline-flex max-w-full items-center gap-1.5 text-xs text-muted-foreground">
+                              <span
+                                className={cn("size-1.5 shrink-0 rounded-full", visual.dotClass)}
+                              />
+                              <span className="truncate">{sourceBadgeLabel(doc)}</span>
+                            </span>
+                          </div>
+
+                          <div className="hidden min-w-0 items-center gap-1.5 text-xs text-muted-foreground md:flex">
+                            <span
+                              className={cn(
+                                "flex size-5 shrink-0 items-center justify-center rounded-full text-3xs font-semibold",
+                                getAuthorAvatarClass(doc),
+                              )}
+                            >
+                              {authorMonogram(authorLabel)}
+                            </span>
+                            <span className="truncate">{authorLabel}</span>
+                          </div>
+
+                          <div className="hidden text-right font-mono text-2xs tabular-nums text-muted-foreground md:block">
+                            {formatBytes(doc.sizeBytes)}
+                          </div>
+
+                          {/* Zero-jump trailing slot: time crossfades with hover actions */}
+                          <div className="relative flex h-7 items-center justify-end">
+                            <span className="font-mono text-2xs tabular-nums text-muted-foreground transition-opacity group-focus-within:opacity-0 group-hover:opacity-0">
+                              {formatShortTime(doc.updatedAt)}
+                            </span>
+                            <div className="pointer-events-none absolute top-1/2 right-0 flex -translate-y-1/2 items-center gap-0.5 opacity-0 transition-opacity group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100">
+                              {doc.deletedAt ? (
+                                <>
+                                  <Tooltip>
+                                    <TooltipTrigger
+                                      render={
+                                        <Button
+                                          size="icon-sm"
+                                          variant="ghost"
+                                          aria-label="恢复文档"
+                                          onClick={() => void handleRestoreDoc(doc)}
+                                        >
+                                          <RotateCcwIcon className="size-3.5" />
+                                        </Button>
+                                      }
+                                    />
+                                    <TooltipPopup>恢复</TooltipPopup>
+                                  </Tooltip>
+                                  {doc.id.startsWith("trash:") && (
+                                    <Tooltip>
+                                      <TooltipTrigger
+                                        render={
+                                          <Button
+                                            size="icon-sm"
+                                            variant="ghost"
+                                            aria-label="永久删除"
+                                            onClick={() => void handleDeletePermanently(doc)}
+                                          >
+                                            <Trash2Icon className="size-3.5 text-destructive" />
+                                          </Button>
+                                        }
+                                      />
+                                      <TooltipPopup>永久删除</TooltipPopup>
+                                    </Tooltip>
+                                  )}
+                                </>
+                              ) : (
+                                <>
+                                  <Tooltip>
+                                    <TooltipTrigger
+                                      render={
+                                        <Button
+                                          size="icon-sm"
+                                          variant="ghost"
+                                          aria-label={doc.pinned ? "取消置顶" : "置顶"}
+                                          onClick={() => void handleTogglePin(doc)}
+                                        >
+                                          <PinIcon
+                                            className={cn(
+                                              "size-3.5",
+                                              doc.pinned && "rotate-45 text-foreground",
+                                            )}
+                                          />
+                                        </Button>
+                                      }
+                                    />
+                                    <TooltipPopup>{doc.pinned ? "取消置顶" : "置顶"}</TooltipPopup>
+                                  </Tooltip>
+                                  <Tooltip>
+                                    <TooltipTrigger
+                                      render={
+                                        <Button
+                                          size="icon-sm"
+                                          variant="ghost"
+                                          aria-label={doc.starred ? "取消收藏" : "收藏"}
+                                          onClick={() => void handleToggleStar(doc)}
+                                        >
+                                          <StarIcon
+                                            className={cn(
+                                              "size-3.5",
+                                              doc.starred && "fill-warning text-warning",
+                                            )}
+                                          />
+                                        </Button>
+                                      }
+                                    />
+                                    <TooltipPopup>{doc.starred ? "取消收藏" : "收藏"}</TooltipPopup>
+                                  </Tooltip>
+                                  {doc.channelId && (
+                                    <Tooltip>
+                                      <TooltipTrigger
+                                        render={
+                                          <Button
+                                            size="icon-sm"
+                                            variant="ghost"
+                                            aria-label="前往来源频道"
+                                            onClick={() => handleJumpToSource(doc)}
+                                          >
+                                            <ExternalLinkIcon className="size-3.5" />
+                                          </Button>
+                                        }
+                                      />
+                                      <TooltipPopup>前往来源频道</TooltipPopup>
+                                    </Tooltip>
+                                  )}
+                                  <Tooltip>
+                                    <TooltipTrigger
+                                      render={
+                                        <Button
+                                          size="icon-sm"
+                                          variant="ghost"
+                                          aria-label="移入回收站"
+                                          onClick={() => void handleTrashDoc(doc)}
+                                        >
+                                          <Trash2Icon className="size-3.5" />
+                                        </Button>
+                                      }
+                                    />
+                                    <TooltipPopup>移入回收站</TooltipPopup>
+                                  </Tooltip>
+                                </>
+                              )}
+                            </div>
                           </div>
                         </div>
-                      </button>
-
-                      <div className="hidden w-24 shrink-0 truncate text-right text-xs text-muted-foreground md:block">
-                        {doc.authorName ?? "我"}
-                      </div>
-                      <div className="hidden w-24 shrink-0 text-right text-xs text-muted-foreground sm:block">
-                        {formatShortTime(doc.updatedAt)}
-                      </div>
-
-                      <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-                        {doc.deletedAt ? (
-                          <>
-                            <Button
-                              size="icon-sm"
-                              variant="ghost"
-                              aria-label="恢复文档"
-                              title="恢复"
-                              onClick={() => void handleRestoreDoc(doc)}
-                            >
-                              <RotateCcwIcon className="size-3.5" />
-                            </Button>
-                            {doc.id.startsWith("trash:") && (
-                              <Button
-                                size="icon-sm"
-                                variant="ghost"
-                                aria-label="永久删除"
-                                title="永久删除"
-                                onClick={() => void handleDeletePermanently(doc)}
-                              >
-                                <Trash2Icon className="size-3.5 text-destructive" />
-                              </Button>
-                            )}
-                          </>
-                        ) : (
-                          <>
-                            <Button
-                              size="icon-sm"
-                              variant="ghost"
-                              aria-label={doc.starred ? "取消收藏" : "收藏"}
-                              title={doc.starred ? "取消收藏" : "收藏"}
-                              onClick={() => void handleToggleStar(doc)}
-                            >
-                              <StarIcon
-                                className={cn(
-                                  "size-3.5",
-                                  doc.starred && "fill-warning text-warning",
-                                )}
-                              />
-                            </Button>
-                            {doc.channelId && (
-                              <Button
-                                size="icon-sm"
-                                variant="ghost"
-                                aria-label="前往来源频道"
-                                title="前往来源频道"
-                                onClick={() => handleJumpToSource(doc)}
-                              >
-                                <ExternalLinkIcon className="size-3.5" />
-                              </Button>
-                            )}
-                            <Button
-                              size="icon-sm"
-                              variant="ghost"
-                              aria-label="移入回收站"
-                              title="移入回收站"
-                              onClick={() => void handleTrashDoc(doc)}
-                            >
-                              <Trash2Icon className="size-3.5" />
-                            </Button>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  ))}
+                      );
+                    })}
+                  </div>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                  {visibleDocs.map((doc) => (
-                    <div
-                      key={doc.id}
-                      className="group flex flex-col justify-between rounded-xl border border-border bg-card/50 p-3.5 transition-colors hover:border-ring/50 hover:bg-accent/40"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => void openDoc(doc.id)}
-                        className="text-left cursor-pointer"
+                <div className="grid grid-cols-1 gap-3.5 pt-4 sm:grid-cols-2 lg:grid-cols-3">
+                  {visibleDocs.map((doc) => {
+                    const { base, ext } = splitFileName(doc.name);
+                    const visual = getDocSourceVisual(doc.sourceKind);
+                    const shortPath = displayShortPath(doc);
+                    const authorLabel = doc.authorName ?? "我";
+                    return (
+                      <div
+                        key={doc.id}
+                        className="group flex flex-col overflow-hidden rounded-xl border border-border bg-card transition-all hover:border-foreground/25 hover:shadow-sm"
                       >
-                        <div className="mb-2 flex items-center justify-between gap-2">
-                          <span className="flex size-7 items-center justify-center rounded-md bg-primary/10 text-primary">
-                            <FileTextIcon className="size-3.5" />
-                          </span>
-                          <span className="text-2xs text-muted-foreground">
-                            {formatShortTime(doc.updatedAt)}
-                          </span>
-                        </div>
-                        <div className="truncate text-sm font-medium text-foreground">
-                          {doc.name}
-                        </div>
-                        <div className="mt-1 truncate text-xs text-muted-foreground">
-                          {sourceBadgeLabel(doc)} · {formatBytes(doc.sizeBytes)}
-                        </div>
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => void openDoc(doc.id)}
+                          className="flex flex-1 flex-col text-left cursor-pointer"
+                        >
+                          <div className="relative h-24 overflow-hidden border-b border-border/50 bg-muted/35 px-3.5 pt-3 pb-2">
+                            <div className="truncate text-2xs font-semibold text-foreground/85">
+                              {doc.title || base}
+                            </div>
+                            <div className="mt-1 line-clamp-3 text-2xs leading-relaxed text-muted-foreground">
+                              {shortPath ? `${shortPath}: ` : ""}
+                              {doc.excerpt || "点击打开编辑 Markdown 正文…"}
+                            </div>
+                            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-muted/60 to-transparent" />
+                          </div>
 
-                      <div className="mt-3 flex items-center justify-between border-t border-border/50 pt-2 text-xs text-muted-foreground">
-                        <span className="truncate">{doc.authorName ?? "我"}</span>
-                        <div className="flex items-center gap-0.5">
-                          {!doc.deletedAt ? (
-                            <>
-                              <Button
-                                size="icon-sm"
-                                variant="ghost"
-                                aria-label="收藏"
-                                onClick={() => void handleToggleStar(doc)}
-                              >
-                                <StarIcon
-                                  className={cn(
-                                    "size-3.5",
-                                    doc.starred && "fill-warning text-warning",
-                                  )}
-                                />
-                              </Button>
-                              <Button
-                                size="icon-sm"
-                                variant="ghost"
-                                aria-label="移入回收站"
-                                onClick={() => void handleTrashDoc(doc)}
-                              >
-                                <Trash2Icon className="size-3.5" />
-                              </Button>
-                            </>
-                          ) : (
-                            <Button
-                              size="icon-sm"
-                              variant="ghost"
-                              aria-label="恢复"
-                              onClick={() => void handleRestoreDoc(doc)}
+                          <div className="flex flex-1 flex-col gap-2 px-3.5 pt-3 pb-2.5">
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={cn("size-1.5 shrink-0 rounded-full", visual.dotClass)}
+                              />
+                              <span className="truncate text-sm font-medium text-foreground">
+                                {base}
+                              </span>
+                              {ext && (
+                                <span className="shrink-0 font-mono text-2xs text-muted-foreground">
+                                  {ext}
+                                </span>
+                              )}
+                              {doc.pinned && !doc.deletedAt && (
+                                <PinIcon className="size-3 shrink-0 rotate-45 text-foreground/70" />
+                              )}
+                              {doc.starred && !doc.deletedAt && (
+                                <StarIcon className="ml-auto size-3 shrink-0 fill-warning text-warning" />
+                              )}
+                            </div>
+
+                            <div className="flex items-center justify-between text-2xs text-muted-foreground">
+                              <span className="truncate">{sourceBadgeLabel(doc)}</span>
+                              <span className="shrink-0 font-mono tabular-nums">
+                                {formatBytes(doc.sizeBytes)}
+                              </span>
+                            </div>
+                          </div>
+                        </button>
+
+                        <div className="flex items-center justify-between border-t border-border/50 px-3.5 py-2 text-xs text-muted-foreground">
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <span
+                              className={cn(
+                                "flex size-4.5 shrink-0 items-center justify-center rounded-full text-3xs font-semibold",
+                                getAuthorAvatarClass(doc),
+                              )}
                             >
-                              <RotateCcwIcon className="size-3.5" />
-                            </Button>
-                          )}
+                              {authorMonogram(authorLabel)}
+                            </span>
+                            <span className="truncate">{authorLabel}</span>
+                          </div>
+
+                          <div className="flex items-center gap-0.5">
+                            <span className="mr-1 font-mono text-2xs tabular-nums text-muted-foreground group-hover:hidden">
+                              {formatShortTime(doc.updatedAt)}
+                            </span>
+                            <div className="hidden items-center gap-0.5 group-hover:flex">
+                              {!doc.deletedAt ? (
+                                <>
+                                  <Button
+                                    size="icon-sm"
+                                    variant="ghost"
+                                    aria-label={doc.pinned ? "取消置顶" : "置顶"}
+                                    onClick={() => void handleTogglePin(doc)}
+                                  >
+                                    <PinIcon
+                                      className={cn(
+                                        "size-3.5",
+                                        doc.pinned && "rotate-45 text-foreground",
+                                      )}
+                                    />
+                                  </Button>
+                                  <Button
+                                    size="icon-sm"
+                                    variant="ghost"
+                                    aria-label={doc.starred ? "取消收藏" : "收藏"}
+                                    onClick={() => void handleToggleStar(doc)}
+                                  >
+                                    <StarIcon
+                                      className={cn(
+                                        "size-3.5",
+                                        doc.starred && "fill-warning text-warning",
+                                      )}
+                                    />
+                                  </Button>
+                                  <Button
+                                    size="icon-sm"
+                                    variant="ghost"
+                                    aria-label="移入回收站"
+                                    onClick={() => void handleTrashDoc(doc)}
+                                  >
+                                    <Trash2Icon className="size-3.5" />
+                                  </Button>
+                                </>
+                              ) : (
+                                <Button
+                                  size="icon-sm"
+                                  variant="ghost"
+                                  aria-label="恢复"
+                                  onClick={() => void handleRestoreDoc(doc)}
+                                >
+                                  <RotateCcwIcon className="size-3.5" />
+                                </Button>
+                              )}
+                            </div>
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -1671,14 +2036,25 @@ function NavButton(props: {
       className={cn(
         "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer",
         props.active
-          ? "bg-accent font-medium text-foreground"
-          : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+          ? "bg-background font-medium text-foreground shadow-2xs ring-1 ring-border/70"
+          : "text-muted-foreground hover:bg-muted/70 hover:text-foreground",
       )}
     >
-      <span className="shrink-0 opacity-80">{props.icon}</span>
+      <span
+        className={cn("shrink-0", props.active ? "text-foreground" : "text-muted-foreground/80")}
+      >
+        {props.icon}
+      </span>
       <span className="min-w-0 flex-1 truncate">{props.label}</span>
       {props.count !== undefined && props.count > 0 && (
-        <span className="shrink-0 text-2xs tabular-nums opacity-70">{props.count}</span>
+        <span
+          className={cn(
+            "shrink-0 font-mono text-2xs tabular-nums",
+            props.active ? "text-muted-foreground" : "text-muted-foreground/75",
+          )}
+        >
+          {props.count}
+        </span>
       )}
     </button>
   );

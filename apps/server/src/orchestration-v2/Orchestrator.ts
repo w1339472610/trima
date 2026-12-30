@@ -740,6 +740,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "queued-run.reorder":
     case "queued-run.cancel":
     case "queued-run.edit":
+    case "message.retract":
     case "runtime-request.respond":
     case "runtime-request.delivery.fail":
     case "thread.user-input.dismiss":
@@ -13481,6 +13482,48 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
   });
 
+  const dispatchMessageRetract = Effect.fn("Orchestrator.dispatchMessageRetract")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "message.retract" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const projection = yield* loadProjectionForCommand(command, ["messages", "turnItems"]);
+    const message = projection.messages.find((candidate) => candidate.id === command.messageId);
+    if (message === undefined || message.retractedAt !== undefined) {
+      return;
+    }
+    const now = yield* DateTime.now;
+    const emitEvent = emit(events, command);
+    yield* emitEvent({
+      type: "message.updated",
+      threadId: command.threadId,
+      ...(message.runId === null ? {} : { runId: message.runId }),
+      ...(message.nodeId === null ? {} : { nodeId: message.nodeId }),
+      providerInstanceId: projection.thread.providerInstanceId,
+      occurredAt: now,
+      payload: {
+        ...message,
+        retractedAt: now,
+        updatedAt: now,
+      },
+    });
+    for (const item of projection.turnItems) {
+      if (item.type !== "user_message" || item.messageId !== command.messageId) continue;
+      yield* emitEvent({
+        type: "turn-item.updated",
+        threadId: command.threadId,
+        runId: item.runId,
+        nodeId: item.nodeId,
+        providerInstanceId: projection.thread.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          ...item,
+          retractedAt: now,
+          updatedAt: now,
+        },
+      });
+    }
+  });
+
   const subagentCount = (threadId: ThreadId) =>
     projectionStore
       .getSubagentCount(threadId)
@@ -17389,6 +17432,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "queued-run.edit":
         yield* dispatchQueuedRunEdit(command, events, effects);
+        break;
+      case "message.retract":
+        yield* dispatchMessageRetract(command, events);
         break;
       case "run.output.submit":
         yield* dispatchRunOutputSubmit(command, events);

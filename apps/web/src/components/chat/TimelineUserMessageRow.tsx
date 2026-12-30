@@ -44,6 +44,7 @@ import {
   MessagesSquareIcon,
   MonitorUpIcon,
   Redo2Icon,
+  Undo2Icon,
   PencilIcon,
   LinkIcon,
 } from "lucide-react";
@@ -282,7 +283,9 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
 
 function UserMessageContent({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
-  return ctx.workflowOpening?.messageId === row.message.id ? (
+  return row.message.retractedAt !== undefined ? (
+    <RetractedMessageRow row={row} />
+  ) : ctx.workflowOpening?.messageId === row.message.id ? (
     <WorkflowOpeningBlock
       opening={ctx.workflowOpening}
       environmentId={ctx.activeThreadEnvironmentId}
@@ -342,6 +345,52 @@ function ThreadMovedRow(props: {
         </span>
       }
     />
+  );
+}
+
+/** A channel message retracted after dispatch stays in history as a collapsed notice. */
+function RetractedMessageRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
+  const ctx = use(TimelineRowCtx);
+  const gt = useGT();
+  const [expanded, setExpanded] = useState(false);
+  const revealRef = findRevealRef(() => setExpanded(true));
+  const { text } = resolveUserMessagePresentation(row.message);
+  const bodyMounted = expanded || ctx.findActive;
+
+  return (
+    <div className="group flex flex-col items-end gap-1" data-user-message-retracted="true">
+      <div
+        className={cn(
+          "min-w-0 max-w-[80%] rounded-2xl bg-message/60 text-muted-foreground",
+          BUBBLE_CHIP_CLASS_NAME,
+          expanded && "w-full",
+        )}
+        data-user-message-bubble=""
+      >
+        <FoldedMessageHeader
+          icon={Undo2Icon}
+          label={gt`Retracted in channel`}
+          fitLabel
+          summary=""
+          expanded={expanded}
+          onToggle={() => setExpanded((value) => !value)}
+        />
+        {bodyMounted ? (
+          <div
+            ref={revealRef}
+            hidden={!expanded}
+            className={cn(
+              "px-3 pb-3 text-message-foreground",
+              !ctx.findActive && "max-h-96 overflow-auto",
+            )}
+            data-thread-find-text="true"
+          >
+            <UserMessageBody text={text} skills={ctx.skills} markdownCwd={ctx.markdownCwd} />
+          </div>
+        ) : null}
+      </div>
+      <UserMessageProjectedStatus row={row} />
+    </div>
   );
 }
 

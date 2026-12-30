@@ -151,6 +151,7 @@ export interface ThreadFeedMessage {
   readonly sourceThreadId: ThreadId;
   readonly createdAt: string;
   readonly updatedAt: string;
+  readonly retractedAt?: string;
   readonly projectedItem?: OrchestrationV2ProjectedTurnItem;
 }
 
@@ -2797,6 +2798,7 @@ export function buildThreadFeed(
                 ...(item.senderThreadId ? { senderThreadId: item.senderThreadId } : {}),
                 ...(item.linkedSender ? { linkedSender: item.linkedSender } : {}),
                 ...(item.idleCompaction ? { idleCompaction: item.idleCompaction } : {}),
+                ...(item.retractedAt ? { retractedAt: DateTime.formatIso(item.retractedAt) } : {}),
               }
             : {}),
           visibility: row.visibility,

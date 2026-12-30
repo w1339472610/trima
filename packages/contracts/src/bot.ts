@@ -531,6 +531,13 @@ export const BotForwardedBundle = Schema.Struct({
 });
 export type BotForwardedBundle = typeof BotForwardedBundle.Type;
 
+export const BotSessionMessageRef = Schema.Struct({
+  threadId: Schema.String,
+  messageId: Schema.String,
+  runId: Schema.optionalKey(Schema.String),
+});
+export type BotSessionMessageRef = typeof BotSessionMessageRef.Type;
+
 export const BotMessage = Schema.Struct({
   seq: Schema.Number,
   channelId: Schema.String,
@@ -551,6 +558,8 @@ export const BotMessage = Schema.Struct({
   forwardedBundle: Schema.optionalKey(BotForwardedBundle),
   /** Underlying T3 run id that produced this assistant message, enabling silent native session fork. */
   sourceRunId: Schema.optionalKey(Schema.String),
+  /** Underlying thread message(s) this channel message was dispatched into, for retraction sync. */
+  sessionRefs: Schema.optionalKey(Schema.Array(BotSessionMessageRef)),
   /** The message this one answers. */
   replyTo: Schema.optionalKey(Schema.Number),
   /** All request seqs answered together when multiple consecutive messages were batched in one turn. */
@@ -1193,6 +1202,7 @@ export const BotLibraryDoc = Schema.Struct({
   updatedAt: IsoDateTime,
   lastOpenedAt: Schema.optionalKey(IsoDateTime),
   starred: Schema.Boolean,
+  pinned: Schema.optionalKey(Schema.Boolean),
   folder: Schema.optionalKey(Schema.String),
   deletedAt: Schema.optionalKey(IsoDateTime),
   editable: Schema.Boolean,
@@ -1247,6 +1257,7 @@ export type BotLibraryUpdateMetaAction = typeof BotLibraryUpdateMetaAction.Type;
 export const BotLibraryUpdateMetaInput = Schema.Struct({
   docId: TrimmedNonEmptyString,
   starred: Schema.optionalKey(Schema.Boolean),
+  pinned: Schema.optionalKey(Schema.Boolean),
   folder: Schema.optionalKey(Schema.NullOr(Schema.String)),
   action: Schema.optionalKey(BotLibraryUpdateMetaAction),
 });
