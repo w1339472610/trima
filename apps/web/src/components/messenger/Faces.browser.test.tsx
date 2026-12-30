@@ -89,3 +89,40 @@ it("keeps a single cluster member as a full-size single avatar without medallion
   expect(screen.container.querySelector(".mx-avatar-disc")).toBeNull();
   expect(screen.container.querySelector(".mx-face")).not.toBeNull();
 });
+
+it("keeps channel glyph tone gradient consistent inside sidebar list rows", async () => {
+  const room: MxRoom = {
+    id: "ch-policy",
+    kind: "channel",
+    title: "经营管理新政策",
+    members: [ME],
+    lastAt: 0,
+    unread: 0,
+  };
+
+  await using screen = await render(
+    <div>
+      <div className="mx-v2-row-avatar" data-testid="row">
+        <RoomFace size={36} room={room} />
+      </div>
+      <div data-testid="standalone">
+        <RoomFace size={22} room={room} />
+      </div>
+    </div>,
+    { router: false },
+  );
+
+  const rowGlyph = screen.container.querySelector<HTMLElement>(
+    '[data-testid="row"] .mx-channel-glyph',
+  );
+  const standaloneGlyph = screen.container.querySelector<HTMLElement>(
+    '[data-testid="standalone"] .mx-channel-glyph',
+  );
+  expect(rowGlyph).not.toBeNull();
+  expect(standaloneGlyph).not.toBeNull();
+  const rowStyle = getComputedStyle(rowGlyph!);
+  const standaloneStyle = getComputedStyle(standaloneGlyph!);
+  expect(rowStyle.backgroundImage).toContain("linear-gradient");
+  expect(rowStyle.backgroundImage).toBe(standaloneStyle.backgroundImage);
+  expect(rowStyle.boxShadow).toBe(standaloneStyle.boxShadow);
+});

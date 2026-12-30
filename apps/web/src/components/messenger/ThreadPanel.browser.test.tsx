@@ -1091,3 +1091,58 @@ it("shows the right panel toggle when standalone or expanded", async () => {
   await userEvent.click(toggle);
   expect(onToggleRightPanel).toHaveBeenCalledOnce();
 });
+
+it("does not clip the status pill hover tooltip inside the thread header", async () => {
+  const actions: MxActions = {
+    ...makeActions(),
+    archiveTopic: vi.fn(),
+  };
+  const root: MxMessage = {
+    seq: 80,
+    roomId: ROOM.id,
+    by: ME,
+    at: 1_000,
+    text: "查找 agency_management 源码",
+    kind: "text",
+  };
+  const reply: MxMessage = {
+    seq: 81,
+    roomId: ROOM.id,
+    by: "lead",
+    at: 1_500,
+    text: "已找到源码路径",
+    kind: "answer",
+    thread: 80,
+  };
+  const space: MxSpace = {
+    now: 2_000,
+    assistants: [LEAD, CODER],
+    rooms: [ROOM],
+    messages: [root, reply],
+  };
+
+  await using screen = await render(
+    <div className="mx-root" style={{ width: 640, height: 600 }}>
+      <ThreadPanel
+        space={space}
+        room={ROOM}
+        sessions={[]}
+        root={root}
+        now={2_000}
+        userName="你"
+        actions={actions}
+      />
+    </div>,
+    { router: false },
+  );
+
+  const settleBtn = screen.getByRole("button", { name: "收尾" }).element();
+  expect(settleBtn.getAttribute("data-tip")).toBe("点击收尾");
+  expect(settleBtn.getAttribute("data-tip-pos")).toBe("below");
+
+  const headMain = settleBtn.closest(".mx-thread-head-main");
+  expect(headMain).toBeInstanceOf(HTMLElement);
+  const style = window.getComputedStyle(headMain!);
+  expect(style.overflowY).toBe("visible");
+  expect(style.overflowX).toBe("visible");
+});

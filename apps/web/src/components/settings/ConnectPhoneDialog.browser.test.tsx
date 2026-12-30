@@ -4,7 +4,9 @@ import {
   AuthEnvironmentMaintainScope,
   AuthStandardClientScopes,
   EnvironmentId,
+  type AdvertisedEndpoint,
   type AuthPairingCredentialResult,
+  type DesktopServerExposureState,
   type ServerDirectEndpoint,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -15,6 +17,7 @@ import "~/index.css";
 import { render } from "../../../test/render";
 import ConnectPhoneDialog from "./ConnectPhoneDialog";
 import { readOnlyPairingScopes } from "./ConnectionsSettings.logic";
+import { desktopNetworkAccessStateAtom } from "~/state/desktopNetworkAccess";
 
 const envId = EnvironmentId.make("env-local");
 const allScopes = [
@@ -26,6 +29,10 @@ const allScopes = [
 
 const state = vi.hoisted(() => ({
   directEndpoints: [] as ReadonlyArray<ServerDirectEndpoint>,
+  desktopNetwork: null as {
+    readonly advertisedEndpoints: ReadonlyArray<AdvertisedEndpoint>;
+    readonly serverExposureState: DesktopServerExposureState;
+  } | null,
   clientSessions: [] as Array<{ id: string; client: { label?: string } }>,
   pairingLinks: [] as Array<{ id: string }>,
   create: vi.fn(),
@@ -76,6 +83,14 @@ vi.mock("~/state/session", () => ({
 vi.mock("~/state/query", () => ({
   useEnvironmentQuery: (atom: unknown) => {
     if (atom === null) return { data: null, error: null, isPending: false, refresh: vi.fn() };
+    if (atom === desktopNetworkAccessStateAtom) {
+      return {
+        data: state.desktopNetwork,
+        error: null,
+        isPending: false,
+        refresh: vi.fn(),
+      };
+    }
     return {
       data: {
         type: "snapshot",
@@ -133,6 +148,7 @@ function setup(endpoints?: ReadonlyArray<ServerDirectEndpoint>) {
     { kind: "lan", httpBaseUrl: "http://192.168.1.25:3773" } as ServerDirectEndpoint,
     { kind: "tailnet", httpBaseUrl: "https://macbook.tail123.ts.net" } as ServerDirectEndpoint,
   ];
+  state.desktopNetwork = null;
   state.clientSessions = [];
   state.pairingLinks = [];
   state.create.mockReset();
@@ -147,6 +163,26 @@ function setup(endpoints?: ReadonlyArray<ServerDirectEndpoint>) {
     },
   );
   state.revoke.mockResolvedValue({ _tag: "Success", value: undefined });
+}
+
+function installDesktopNetwork(desktopNetwork: NonNullable<typeof state.desktopNetwork>) {
+  const win = window as { desktopBridge?: unknown };
+  const previous = win.desktopBridge;
+  win.desktopBridge = {
+    getLocalEnvironmentEnabled: () => true,
+    setServerExposureMode: vi.fn(),
+  };
+  state.desktopNetwork = desktopNetwork;
+  return {
+    [Symbol.dispose]() {
+      if (previous === undefined) {
+        delete win.desktopBridge;
+      } else {
+        win.desktopBridge = previous;
+      }
+      state.desktopNetwork = null;
+    },
+  };
 }
 
 describe("ConnectPhoneDialog", () => {
@@ -184,5 +220,92 @@ describe("ConnectPhoneDialog", () => {
         page.getByText("No Tailscale address found. Connect both devices to the same tailnet."),
       )
       .toBeVisible();
+  });
+
+  it("falls back to VPN endpoints on the Local network tab when no LAN endpoint exists", async () => {
+    setup([]);
+    using _desktop = installDesktopNetwork({
+      serverExposureState: {
+        mode: "network-accessible",
+        endpointUrl: null,
+        advertisedHost: null,
+        tailscaleServeEnabled: false,
+        tailscaleServePort: 443,
+      },
+      advertisedEndpoints: [
+        {
+          id: "desktop-loopback:3773",
+          label: "This machine",
+          httpBaseUrl: "http://127.0.0.1:3773",
+          reachability: "loopback",
+          status: "available",
+          provider: { id: "desktop-core", label: "Desktop", kind: "core", isAddon: false },
+          source: "desktop-core",
+          compatibility: { hostedHttpsApp: "incompatible" },
+        } as unknown as AdvertisedEndpoint,
+        {
+          id: "vpn-ip:http://100.75.247.144:3773",
+          label: "VPN IP",
+          httpBaseUrl: "http://100.75.247.144:3773",
+          reachability: "private-network",
+          status: "available",
+          provider: { id: "vpn", label: "VPN", kind: "private-network", isAddon: true },
+          source: "desktop-addon",
+          compatibility: { hostedHttpsApp: "incompatible" },
+        } as unknown as AdvertisedEndpoint,
+      ],
+    });
+
+    await using _screen = await render(<ConnectPhoneDialog onClose={vi.fn()} onManage={vi.fn()} />);
+
+    await expect.element(page.getByText("http://100.75.247.144:3773")).toBeVisible();
+    expect(state.create).toHaveBeenCalledTimes(1);
+
+    await userEvent.click(page.getByRole("tab", { name: /Tailscale/ }));
+    await expect
+      .element(
+        page.getByText("No Tailscale address found. Connect both devices to the same tailnet."),
+      )
+      .toBeVisible();
+  });
+
+  it("prefers LAN endpoints over VPN endpoints when both are advertised", async () => {
+    setup([]);
+    using _desktop = installDesktopNetwork({
+      serverExposureState: {
+        mode: "network-accessible",
+        endpointUrl: "http://192.168.1.25:3773",
+        advertisedHost: "192.168.1.25",
+        tailscaleServeEnabled: false,
+        tailscaleServePort: 443,
+      },
+      advertisedEndpoints: [
+        {
+          id: "desktop-lan:http://192.168.1.25:3773",
+          label: "Local network",
+          httpBaseUrl: "http://192.168.1.25:3773",
+          reachability: "lan",
+          status: "available",
+          isDefault: true,
+          provider: { id: "desktop-core", label: "Desktop", kind: "core", isAddon: false },
+          source: "desktop-core",
+          compatibility: { hostedHttpsApp: "incompatible" },
+        } as unknown as AdvertisedEndpoint,
+        {
+          id: "vpn-ip:http://100.75.247.144:3773",
+          label: "VPN IP",
+          httpBaseUrl: "http://100.75.247.144:3773",
+          reachability: "private-network",
+          status: "available",
+          provider: { id: "vpn", label: "VPN", kind: "private-network", isAddon: true },
+          source: "desktop-addon",
+          compatibility: { hostedHttpsApp: "incompatible" },
+        } as unknown as AdvertisedEndpoint,
+      ],
+    });
+
+    await using _screen = await render(<ConnectPhoneDialog onClose={vi.fn()} onManage={vi.fn()} />);
+
+    await expect.element(page.getByText("http://192.168.1.25:3773")).toBeVisible();
   });
 });

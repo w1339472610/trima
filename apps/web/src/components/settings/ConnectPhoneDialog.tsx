@@ -145,15 +145,23 @@ function PhoneAccess({ environment }: { environment: EnvironmentPresentation }) 
     );
 
   const exposure = network.data?.serverExposureState;
+  const shareable = network.data?.advertisedEndpoints.filter(isQrShareableEndpoint) ?? [];
+  const lanEndpoints =
+    exposure?.mode === "network-accessible"
+      ? shareable.filter((e) => e.reachability === "lan")
+      : [];
+  // CGNAT addresses without a running Tailscale daemon are advertised as `vpn`
+  // (`private-network`). Fall back to them here so the dialog still produces a
+  // QR code via `selectPairingEndpoint` instead of stranding the user.
+  const vpnEndpoints =
+    exposure?.mode === "network-accessible" ? shareable.filter((e) => e.provider.id === "vpn") : [];
+  const tailscaleEndpoints = shareable.filter(
+    (e) =>
+      e.provider.id === "tailscale" &&
+      (isTailscaleHttpsEndpoint(e) || exposure?.mode === "network-accessible"),
+  );
   const endpoints =
-    network.data?.advertisedEndpoints.filter(
-      (e) =>
-        isQrShareableEndpoint(e) &&
-        (route === "lan"
-          ? e.reachability === "lan" && exposure?.mode === "network-accessible"
-          : e.provider.id === "tailscale" &&
-            (isTailscaleHttpsEndpoint(e) || exposure?.mode === "network-accessible")),
-    ) ?? [];
+    route === "lan" ? (lanEndpoints.length > 0 ? lanEndpoints : vpnEndpoints) : tailscaleEndpoints;
   const direct = serverConfig?.directEndpoints?.filter((e) => e.kind === route) ?? [];
   const url = desktop
     ? (endpoints.find(isTailscaleHttpsEndpoint) ?? selectPairingEndpoint(endpoints))?.httpBaseUrl

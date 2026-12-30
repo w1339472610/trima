@@ -4958,7 +4958,6 @@ button.mx-brief-fold-title:hover {
   display: flex;
   flex-direction: column;
   gap: 1px;
-  overflow: hidden;
 }
 
 .mx-thread-title-row {
@@ -7329,7 +7328,7 @@ button.mx-brief-fold-title:hover {
 
 /* Demo: keep every identity in one calm circular field and separate saturated bots/groups
    from the intentionally quiet topic glyph. Overlapping avatar clusters stay frameless. */
-.mx-v2-row-avatar .mx-face:not(.mx-avatar-cluster, .mx-topic-face) {
+.mx-v2-row-avatar .mx-face:not(.mx-avatar-cluster, .mx-topic-face, .mx-channel-glyph) {
   overflow: hidden;
   border-radius: 50%;
   background: color-mix(in oklab, var(--mx-fg) 4%, var(--mx-sidebar));
@@ -8584,39 +8583,131 @@ button.mx-brief-fold-title:hover {
 }
 
 .mx-topic-face-neutral {
-  background: #2e3c4b;
-  border: 1px solid rgba(15, 23, 42, 0.2);
-  color: #f8fafc;
+  background: #f8faf9;
+  border: 1px solid rgba(28, 42, 56, 0.14);
+  color: #2c3e50;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
 }
 
 .mx-v2-row[data-on] .mx-topic-face-neutral:not([data-settled]) {
-  background: #1b2836;
-  border-color: rgba(15, 23, 42, 0.28);
-  color: #ffffff;
+  background: #ffffff;
+  border-color: rgba(28, 42, 56, 0.26);
+  color: #10202e;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
 }
 
 .mx-topic-face[data-settled] {
-  background: #cbd5e1;
-  border-color: transparent;
-  color: #334155;
+  background: rgba(248, 250, 249, 0.65);
+  border-color: rgba(28, 42, 56, 0.09);
+  color: #6b7f79;
+  box-shadow: none;
 }
 
 .dark .mx-topic-face-neutral {
   background: #d7e1ec;
   border: 1px solid rgba(255, 255, 255, 0.35);
   color: #1c2a38;
+  box-shadow: none;
 }
 
 .dark .mx-v2-row[data-on] .mx-topic-face-neutral:not([data-settled]) {
   background: #eef4fa;
   border-color: rgba(255, 255, 255, 0.5);
   color: #12202e;
+  box-shadow: none;
 }
 
 .dark .mx-topic-face[data-settled] {
   background: #8d9fb0;
   border-color: transparent;
   color: #1c2a38;
+}
+
+/* Circular channel mini badge on topic rows (Scheme B: bottom-right channel badge + top-right status badge) */
+
+.mx-topic-channel-badge {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid var(--mx-sidebar);
+  box-sizing: border-box;
+  display: inline-grid;
+  place-items: center;
+  font-size: 8.5px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  pointer-events: none;
+  z-index: 1;
+  user-select: none;
+}
+
+.mx-v2-row:hover .mx-topic-channel-badge {
+  border-color: var(--mx-row-hover);
+}
+
+.mx-v2-row[data-on] .mx-topic-channel-badge {
+  border-color: var(--mx-row-on);
+}
+
+.mx-topic-channel-badge[data-settled] {
+  opacity: 0.78;
+}
+
+.mx-topic-channel-badge[data-kind="two"] {
+  font-size: 6.5px;
+  letter-spacing: -0.04em;
+}
+
+.mx-topic-channel-badge[data-kind="emoji"] {
+  background: #f8faf9;
+  box-shadow: inset 0 0 0 1px rgba(28, 42, 56, 0.14);
+  font-size: 9px;
+}
+
+.dark .mx-topic-channel-badge[data-kind="emoji"] {
+  background: #d7e1ec;
+  box-shadow: none;
+}
+
+.mx-topic-channel-badge[data-kind="cluster"] {
+  background: #2c3e50;
+  display: block;
+}
+
+.mx-topic-channel-badge[data-kind="cluster"] > i {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  border: 1px solid #2c3e50;
+  box-sizing: border-box;
+}
+
+.mx-topic-channel-badge[data-kind="cluster"] > i:nth-child(1) {
+  top: 2px;
+  left: 2px;
+}
+
+.mx-topic-channel-badge[data-kind="cluster"] > i:nth-child(2) {
+  bottom: 2px;
+  right: 2px;
+}
+
+.mx-topic-channel-badge[data-kind="cluster"] > i:nth-child(3) {
+  top: 3px;
+  right: 1.5px;
+  width: 5px;
+  height: 5px;
+}
+
+.mx-topic-channel-badge ~ .mx-felt-badge {
+  top: -4px;
+  right: -5px;
+  bottom: auto;
 }
 
 /* OpenBot Cutout-Ring Status Badges (Working / Waiting / Unread) */
@@ -13742,10 +13833,11 @@ button.mx-botdesk-row:hover {
   line-height: 1.1;
 }
 
-.mx-chset-wall-del {
+.mx-chset-wall-cell > .mx-chset-wall-del {
   position: absolute;
   top: 2px;
   right: calc(50% - 24px);
+  z-index: 2;
   width: 18px;
   height: 18px;
   border-radius: 999px;
@@ -17344,6 +17436,176 @@ button.mx-botdesk-row:hover {
   height: 13px;
   color: var(--mx-fg);
   flex: none;
+}
+
+.mx-v2-machine-trio {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.mx-v2-machine-trio > i {
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 999px;
+  border: 1.5px solid var(--mx-sidebar);
+  margin-left: -2.5px;
+  box-sizing: border-box;
+}
+
+.mx-v2-machine-trio > i:first-child {
+  margin-left: 0;
+}
+
+.mx-v2-machine-dropdown .mx-v2-machine-trio > i {
+  border-color: var(--mx-popover);
+}
+
+.mx-v2-machine-dd-sep {
+  height: 1px;
+  background: color-mix(in oklab, var(--mx-fg) 10%, transparent);
+  margin: 4px 6px;
+}
+
+/* Quick environment filter pills (Scheme C) */
+.mx-v2-machine-pills {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 12px 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.mx-v2-machine-pills::-webkit-scrollbar {
+  display: none;
+}
+
+.mx-v2-machine-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 0;
+  background: color-mix(in oklab, var(--mx-fg) 6%, transparent);
+  color: var(--mx-fg-3);
+  font-size: 11px;
+  font-weight: 450;
+  line-height: 1.4;
+  white-space: nowrap;
+  flex: none;
+  cursor: pointer;
+  transition:
+    background 120ms ease,
+    color 120ms ease;
+}
+
+.mx-v2-machine-pill:hover {
+  background: color-mix(in oklab, var(--mx-fg) 10%, transparent);
+  color: var(--mx-fg);
+}
+
+.mx-v2-machine-pill[data-active] {
+  background: var(--mx-fg);
+  color: var(--mx-sidebar);
+  font-weight: 550;
+}
+
+.mx-v2-machine-pill-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  flex: none;
+}
+
+/* Collapsible machine groups (Scheme C) */
+.mx-v2-machine-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mx-v2-machine-group {
+  display: flex;
+  flex-direction: column;
+}
+
+.mx-v2-machine-group-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--mx-fg-4);
+  font-size: 11px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition: color 110ms ease;
+}
+
+.mx-v2-machine-group-head:hover {
+  color: var(--mx-fg);
+}
+
+.mx-v2-machine-group-chev {
+  width: 11px;
+  height: 11px;
+  flex: none;
+  transition: transform 140ms ease;
+}
+
+.mx-v2-machine-group-chev[data-collapsed] {
+  transform: rotate(-90deg);
+}
+
+.mx-v2-machine-group-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--mx-fg-3);
+}
+
+.mx-v2-machine-group-head:hover .mx-v2-machine-group-name {
+  color: var(--mx-fg);
+}
+
+.mx-v2-machine-group-unread {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #22a055;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+  display: inline-grid;
+  place-items: center;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.mx-v2-machine-group-role {
+  margin-left: auto;
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--mx-fg-5);
+  flex: none;
+}
+
+.mx-v2-machine-group-body {
+  display: flex;
+  flex-direction: column;
+}
+
+.mx-v2-machine-group-empty {
+  padding: 4px 12px 8px 28px;
+  font-size: 11.5px;
+  color: var(--mx-fg-5);
 }
 
 /* Machine picker inside CreateChannelDialog */

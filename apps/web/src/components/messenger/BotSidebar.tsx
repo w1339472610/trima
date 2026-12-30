@@ -254,9 +254,15 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
     navigateSpace({ channel: roomId });
   };
 
-  const handleOpenThread = (roomId: string, seq: number) => {
+  const handleOpenThread = (roomId: string, seq: number, envId?: EnvironmentId) => {
+    const targetEnv = envId ?? activeEnvironmentId ?? undefined;
     unsolveRoom(roomId);
-    navigateSpace({ channel: roomId, thread: seq, solo: "1" });
+    navigateSpace({
+      ...(targetEnv !== undefined ? { env: targetEnv } : {}),
+      channel: roomId,
+      thread: seq,
+      solo: "1",
+    });
   };
 
   const handleOpenSettingsForRoom = (roomId: string) => {

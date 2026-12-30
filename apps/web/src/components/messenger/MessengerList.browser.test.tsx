@@ -673,7 +673,15 @@ it("keeps topic working badges on the topic row without marking its parent group
 
   const topicRow = screen.getByText("按 PRD 字段结构起草统一定义").element().closest(".mx-v2-row");
   expect(topicRow?.getAttribute("data-kind")).toBe("topic");
-  expect(topicRow?.querySelector(".mx-felt-working")).not.toBeNull();
+  const topicChannelBadge = topicRow?.querySelector(".mx-topic-channel-badge");
+  const topicWorkingBadge = topicRow?.querySelector(".mx-felt-working");
+  expect(topicChannelBadge).toBeInstanceOf(HTMLElement);
+  expect(topicChannelBadge?.textContent).toBe("经");
+  expect(topicWorkingBadge).toBeInstanceOf(HTMLElement);
+  const badgeRect = (topicChannelBadge as HTMLElement).getBoundingClientRect();
+  const workingRect = (topicWorkingBadge as HTMLElement).getBoundingClientRect();
+  expect(getComputedStyle(topicChannelBadge as HTMLElement).borderRadius).toBe("50%");
+  expect(workingRect.bottom).toBeLessThanOrEqual(badgeRect.top + 1);
 
   const parentGroupRow = screen.getByText("经营管理新政策").element().closest(".mx-v2-row");
   expect(parentGroupRow).toBeInstanceOf(HTMLElement);
@@ -959,8 +967,9 @@ it("supports right-click context menu on topics for unread, flag, mute, and sett
   expect(onArchiveTopic).toHaveBeenCalledWith(room.id, 10, false);
 });
 
-it("replaces the 消息 heading with a minimal machine switcher dropdown when multiple machines exist", async () => {
+it("groups all machines by default with quick filter pills and dropdown switching", async () => {
   const onSwitchMachine = vi.fn();
+  const onOpenRoom = vi.fn();
   const localEnvId = "env-local" as EnvironmentId;
   const serverEnvId = "env-server" as EnvironmentId;
   const remoteRoom: MxRoom = {
@@ -987,7 +996,7 @@ it("replaces the 消息 heading with a minimal machine switcher dropdown when mu
       ]}
       activeEnvironmentId={localEnvId}
       onSwitchMachine={onSwitchMachine}
-      onOpenRoom={vi.fn()}
+      onOpenRoom={onOpenRoom}
       onOpenThread={vi.fn()}
       onOpenSettings={vi.fn()}
       onCreateChannel={vi.fn()}
@@ -997,29 +1006,43 @@ it("replaces the 消息 heading with a minimal machine switcher dropdown when mu
     { router: false },
   );
 
-  // Old grouped list is gone; only current machine rooms are rendered.
-  expect(document.querySelector(".mx-v2-machine-groups")).toBeNull();
-  expect(screen.getByText("远端大厅").query()).toBeNull();
+  // Scheme C: grouped list is shown by default with both machines visible.
+  expect(document.querySelector(".mx-v2-machine-groups")).not.toBeNull();
+  await expect.element(screen.getByText("远端大厅")).toBeVisible();
 
-  // Title switcher shows active machine name and unread dot for other machines.
+  // Clicking a room inside a remote machine group forwards its environmentId.
+  const remoteRow = screen.getByText("远端大厅").element().closest(".mx-v2-row");
+  expect(remoteRow).toBeInstanceOf(HTMLElement);
+  remoteRow!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  expect(onOpenRoom).toHaveBeenCalledWith("remote-lobby", serverEnvId);
+
+  // Quick filter pills exist and filter to a single machine.
+  const pills = screen.getByRole("tablist", { name: "环境筛选" });
+  await expect
+    .element(pills.getByRole("tab", { name: "全部" }))
+    .toHaveAttribute("aria-selected", "true");
+  await userEvent.click(pills.getByRole("tab", { name: "服务器" }));
+  expect(onSwitchMachine).toHaveBeenCalledWith(serverEnvId);
+  expect(document.querySelector(".mx-v2-machine-groups")).toBeNull();
+
+  // Opening dropdown lists 全部环境 + both machines with unread count.
+  await userEvent.click(pills.getByRole("tab", { name: "全部" }));
   const switcher = screen.getByRole("button", { name: "切换机器空间" });
   await expect.element(switcher).toBeVisible();
-  await expect.element(switcher).toHaveTextContent("G6D0X2QYLJ");
-  expect(switcher.element().querySelector(".mx-v2-machine-unread-dot")).not.toBeNull();
+  await expect.element(switcher).toHaveTextContent("全部环境");
 
-  // Opening dropdown lists both machines and switching invokes onSwitchMachine.
   await userEvent.click(switcher);
   const menu = page.getByRole("menu", { name: "切换机器空间" });
   await expect.element(menu).toBeVisible();
   await expect
-    .element(menu.getByRole("menuitemradio", { name: /G6D0X2QYLJ/ }))
+    .element(menu.getByRole("menuitemradio", { name: /全部环境/ }))
     .toHaveAttribute("aria-checked", "true");
   const serverItem = menu.getByRole("menuitemradio", { name: /服务器/ });
   await expect.element(serverItem).toBeVisible();
   expect(serverItem.element().querySelector(".mx-v2-machine-option-unread")?.textContent).toBe("3");
   await userEvent.click(serverItem);
 
-  expect(onSwitchMachine).toHaveBeenCalledExactlyOnceWith(serverEnvId);
+  expect(onSwitchMachine).toHaveBeenLastCalledWith(serverEnvId);
 });
 
 it("truncates long machine names without overlapping the group toggle or header actions", async () => {
@@ -1050,13 +1073,21 @@ it("truncates long machine names without overlapping the group toggle or header 
     { router: false },
   );
 
-  const toggle = screen.container.querySelector(".mx-v2-head-left > .mx-v2-group-toggle");
+  // Switch to the long-named single machine so the header displays the full host name.
   const switcher = screen.container.querySelector(".mx-v2-head-left .mx-v2-machine-title-switch");
+  expect(switcher).not.toBeNull();
+  await userEvent.click(switcher!);
+  await userEvent.click(
+    page
+      .getByRole("menu", { name: "切换机器空间" })
+      .getByRole("menuitemradio", { name: new RegExp(longLabel) }),
+  );
+
+  const toggle = screen.container.querySelector(".mx-v2-head-left > .mx-v2-group-toggle");
   const labelEl = screen.container.querySelector(".mx-v2-machine-title-text");
   const actions = screen.container.querySelector(".mx-v2-head-actions");
 
   expect(toggle).not.toBeNull();
-  expect(switcher).not.toBeNull();
   expect(labelEl).not.toBeNull();
   expect(actions).not.toBeNull();
 
@@ -1073,4 +1104,67 @@ it("truncates long machine names without overlapping the group toggle or header 
   const dropdown = screen.container.querySelector(".mx-v2-machine-dropdown");
   expect(dropdown).not.toBeNull();
   expect(dropdown!.getBoundingClientRect().width).toBeLessThanOrEqual(260);
+});
+
+it("immediately hides an archived standalone topic from Messages while keeping open unsubscribed ones visible", async () => {
+  const openTopicSpace: MxSpace = {
+    assistants: [assistant],
+    rooms: [room],
+    messages: [
+      { seq: 1, roomId: room.id, by: assistant.id, at: 10, text: "独立话题待收尾", kind: "answer" },
+      {
+        seq: 2,
+        roomId: room.id,
+        by: assistant.id,
+        at: 20,
+        text: "已整理完",
+        kind: "answer",
+        thread: 1,
+      },
+    ],
+    now: 100,
+  };
+  const archivedTopicSpace: MxSpace = {
+    ...openTopicSpace,
+    archivedTopics: { [`${room.id}:1`]: true },
+  };
+
+  await using screen = await render(
+    <MessengerList
+      space={openTopicSpace}
+      now={100}
+      roomId={undefined}
+      activeThreadKey={`${room.id}:1`}
+      standaloneTopic
+      onOpenRoom={vi.fn()}
+      onOpenThread={vi.fn()}
+      onOpenSettings={vi.fn()}
+      onCreateChannel={vi.fn()}
+      onCreateAssistant={vi.fn()}
+      onDeleteRoom={vi.fn()}
+    />,
+    { router: false },
+  );
+
+  // Open unsubscribed standalone topic stays visible in the sidebar.
+  await expect.element(screen.getByText("独立话题待收尾")).toBeVisible();
+
+  await screen.rerender(
+    <MessengerList
+      space={archivedTopicSpace}
+      now={100}
+      roomId={undefined}
+      activeThreadKey={`${room.id}:1`}
+      standaloneTopic
+      onOpenRoom={vi.fn()}
+      onOpenThread={vi.fn()}
+      onOpenSettings={vi.fn()}
+      onCreateChannel={vi.fn()}
+      onCreateAssistant={vi.fn()}
+      onDeleteRoom={vi.fn()}
+    />,
+  );
+
+  // Once archived, it disappears immediately even though activeThreadKey still points to it.
+  expect(screen.getByText("独立话题待收尾").query()).toBeNull();
 });

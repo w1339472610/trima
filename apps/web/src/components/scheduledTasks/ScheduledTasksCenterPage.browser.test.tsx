@@ -270,7 +270,7 @@ vi.mock("~/state/use-atom-command", () => ({
 }));
 
 describe("ScheduledTasksCenterPage", () => {
-  it("renders settings-styled two-pane page with sidebar filters and editor", async () => {
+  it("renders streamlined table layout with top filters, deduplicated popover, detail sheet, and editor", async () => {
     envState.multiEnv = false;
     using _darkMode = {
       [Symbol.dispose]: () => document.documentElement.classList.remove("dark"),
@@ -292,36 +292,50 @@ describe("ScheduledTasksCenterPage", () => {
     expect(pageEl).not.toBeNull();
     const initialRect = pageEl!.getBoundingClientRect();
     expect(initialRect.width).toBeGreaterThanOrEqual(700);
-    expect(initialRect.height).toBeGreaterThanOrEqual(500);
+
+    // Nested sidebar navigation should be gone
+    expect(document.querySelector('nav[aria-label="Filter scheduled tasks"]')).toBeNull();
 
     await expect.element(page.getByText("工作日研发早报")).toBeVisible();
     await expect.element(page.getByText("CI 失败自动排查")).toBeVisible();
     await expect.element(page.getByText("夜间依赖安全扫描")).toBeVisible();
     await expect.element(page.getByText(/45m ago/)).toBeVisible();
 
-    // Filter by specific assistant in left sidebar
-    const nav = page.getByRole("navigation", { name: "Filter scheduled tasks" });
-    await userEvent.click(nav.getByRole("button", { name: /Mira（主管助手）/ }));
+    // Filter by specific assistant via deduplicated popover
+    await userEvent.click(page.getByRole("button", { name: "Filter by assistant or channel" }));
+    await userEvent.click(page.getByRole("button", { name: "Mira（主管助手） 1", exact: true }));
     await expect.element(page.getByText("工作日研发早报")).toBeVisible();
     await expect.element(page.getByText("长跑任务停顿巡检")).not.toBeInTheDocument();
 
-    // Filter by paused status
-    await userEvent.click(nav.getByRole("button", { name: /Paused/ }));
+    // Clear assistant filter chip
+    await userEvent.click(page.getByRole("button", { name: "Mira（主管助手）", exact: true }));
+
+    // Filter by paused status tab
+    await userEvent.click(page.getByRole("tab", { name: /Paused/ }));
     await expect.element(page.getByText("夜间依赖安全扫描")).toBeVisible();
     await expect.element(page.getByText("工作日研发早报")).not.toBeInTheDocument();
 
-    // Filter by channel
-    await userEvent.click(nav.getByRole("button", { name: /CI-构建监控/ }));
+    // Return to All status and filter by channel via popover
+    await userEvent.click(page.getByRole("tab", { name: /^All$/ }));
+    await userEvent.click(page.getByRole("button", { name: "Filter by assistant or channel" }));
+    await userEvent.click(page.getByRole("button", { name: "CI-构建监控 1", exact: true }));
     await expect.element(page.getByText("CI 失败自动排查")).toBeVisible();
     await expect.element(page.getByText("工作日研发早报")).not.toBeInTheDocument();
 
-    // Return to All tasks and open editor
-    await userEvent.click(nav.getByRole("button", { name: /All tasks/ }));
+    // Clear channel filter and open detail sheet by clicking row
+    await userEvent.click(page.getByRole("button", { name: "CI-构建监控", exact: true }));
     await expect.element(page.getByText("工作日研发早报")).toBeVisible();
+    await userEvent.click(page.getByText("工作日研发早报"));
+    await expect
+      .element(page.getByText("汇总昨日合并的 PR、阻塞中的任务与待拍板事项，整理成 3 条以内要点。"))
+      .toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Edit" }));
+    await expect.element(page.getByText("Send result to")).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Back" }));
 
+    // Open new task editor
     await userEvent.click(page.getByRole("button", { name: "New task" }));
     await expect.element(page.getByText("Send result to")).toBeVisible();
-
     await userEvent.click(page.getByRole("button", { name: "Back" }));
   });
 

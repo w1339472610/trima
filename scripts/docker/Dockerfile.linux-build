@@ -1,0 +1,45 @@
+FROM --platform=linux/amd64 ubuntu:24.04
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/usr/local/cargo \
+    PATH="/usr/local/cargo/bin:/usr/local/bin:${PATH}"
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    ca-certificates \
+    curl \
+    git \
+    python3 \
+    pkg-config \
+    libsecret-1-dev \
+    libgtk-3-0t64 \
+    libnss3 \
+    libasound2t64 \
+    libgbm1 \
+    libnotify4 \
+    libxss1 \
+    libxtst6 \
+    libuuid1 \
+    xdg-utils \
+    imagemagick \
+    patchelf \
+    xz-utils \
+    bzip2 \
+    tar \
+    unzip \
+    file \
+    && rm -rf /var/lib/apt/lists/*
+
+ARG NODE_VERSION=26.13.1
+RUN curl -fsSL --retry 3 "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" \
+    | tar -xJ -C /usr/local --strip-components=1 \
+    && node -v
+
+RUN npm install -g pnpm@12.14.0 && pnpm -v
+
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+    | sh -s -- -y --profile minimal --default-toolchain stable --target x86_64-unknown-linux-gnu \
+    && rustc --version && cargo --version
+
+WORKDIR /build

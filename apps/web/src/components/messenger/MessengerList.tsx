@@ -34,7 +34,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarInput } from "../ui/sidebar";
 import { SidebarSearchField } from "../sidebar/SidebarSearchField";
 import { CreateChannelDialog } from "./CreateChannelDialog";
-import { AssistantFace, isLobbyRoom, RoomFace, TopicFace } from "./Faces";
+import { AssistantFace, isLobbyRoom, RoomFace, TopicChannelBadge, TopicFace } from "./Faces";
 import {
   anyAssistantOf,
   assistantOf,
@@ -55,6 +55,7 @@ import {
   clearMarkUnreadTopic,
   setGroupRailOpen,
   solveRoom,
+  toggleCollapsedMachine,
   toggleFlagRoom,
   toggleFlagTopic,
   toggleMarkUnreadRoom,
@@ -127,6 +128,26 @@ const CUSTOMIZABLE_TABS: ReadonlyArray<{ readonly key: BotSidebarTabKey; readonl
     label: GROUP_LABELS[key],
   }));
 
+const MACHINE_ACCENT_COLORS = [
+  "#22c55e",
+  "#3b82f6",
+  "#d97706",
+  "#8b5cf6",
+  "#0ea5e9",
+  "#ec4899",
+] as const;
+
+function machineAccentColor(index: number): string {
+  return MACHINE_ACCENT_COLORS[index % MACHINE_ACCENT_COLORS.length]!;
+}
+
+function shortMachineLabel(label: string): string {
+  if (label.length > 8 && /^[A-Z0-9_-]+$/i.test(label) && !/[a-z]/.test(label)) {
+    return label.slice(0, 4);
+  }
+  return label;
+}
+
 function GroupRailToggleIcon({ open }: { readonly open: boolean }) {
   return (
     <svg
@@ -155,7 +176,7 @@ export function MessengerList(props: {
   readonly activeEnvironmentId?: EnvironmentId | null | undefined;
   readonly onSwitchMachine?: ((environmentId: EnvironmentId) => void) | undefined;
   readonly onOpenRoom: (roomId: string, environmentId?: EnvironmentId) => void;
-  readonly onOpenThread: (roomId: string, seq: number) => void;
+  readonly onOpenThread: (roomId: string, seq: number, environmentId?: EnvironmentId) => void;
   readonly onOpenSettings: (roomId: string) => void;
   readonly onCreateChannel: (
     name: string,
@@ -176,6 +197,7 @@ export function MessengerList(props: {
   const [creating, setCreating] = useState(false);
   const [creatingEnvId, setCreatingEnvId] = useState<EnvironmentId | null>(null);
   const [machineMenuOpen, setMachineMenuOpen] = useState(false);
+  const [showAllMachines, setShowAllMachines] = useState(true);
   const [tabFilterOpen, setTabFilterOpen] = useState(false);
   const [newMenu, setNewMenu] = useState<"root" | "chat" | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
@@ -273,19 +295,6 @@ export function MessengerList(props: {
         message.state === "working" &&
         message.by !== "me",
     );
-  const liveWaitingInRoom = (roomId: string) =>
-    space.messages.some(
-      (message) =>
-        message.roomId === roomId &&
-        !(
-          message.thread !== undefined &&
-          space.archivedTopics?.[`${roomId}:${message.thread}`] === true
-        ) &&
-        (message.waiting === true ||
-          (message.task !== undefined &&
-            message.task.archived !== true &&
-            message.task.status === "waiting")),
-    );
   const needle = query.trim().toLowerCase();
   const matches = (haystack: string) => needle === "" || haystack.toLowerCase().includes(needle);
   const latest = (room: MxRoom) => roomMessages(space, room.id).at(-1)?.at ?? room.lastAt;
@@ -360,7 +369,9 @@ export function MessengerList(props: {
     !baseMessageTopics.some((topic) => topic.key === props.activeThreadKey)
       ? (() => {
           const active = allTopics.find((topic) => topic.key === props.activeThreadKey);
-          return active !== undefined ? [active, ...baseMessageTopics] : baseMessageTopics;
+          return active !== undefined && !active.topicState.archived
+            ? [active, ...baseMessageTopics]
+            : baseMessageTopics;
         })()
       : baseMessageTopics;
   const allOpenTopics = allTopics.filter((topic) => !topic.topicState.archived);
@@ -457,37 +468,76 @@ export function MessengerList(props: {
     }
   };
 
-  const renderRoomRow = (room: MxRoom, options: { readonly allowSolve: boolean }) => {
-    const isSelected = room.id === props.roomId;
+  const renderRoomRow = (
+    room: MxRoom,
+    options: {
+      readonly allowSolve: boolean;
+      readonly space?: MxSpace;
+      readonly environmentId?: EnvironmentId;
+    },
+  ) => {
+    const targetSpace = options.space ?? space;
+    const targetEnvId = options.environmentId;
+    const isSameEnv =
+      !hasMultiMachines || targetEnvId === undefined || targetEnvId === activeEnvironmentId;
+    const isSelected = isSameEnv && room.id === props.roomId;
     const isSolved = ui.solvedRoomIds.includes(room.id);
     const isFlagged = ui.flaggedRoomIds.includes(room.id);
     const isMuted = ui.mutedRoomIds.includes(room.id);
     const isMarkedUnread = ui.markedUnreadRoomIds.includes(room.id);
     const unreadCount = room.unread > 0 ? room.unread : isMarkedUnread ? 1 : 0;
     const hasUnreadMentionMe = (room.unreadMentions ?? 0) > 0;
-    const assistant = room.kind === "dm" ? anyAssistantOf(space, room.assistantId) : undefined;
-    const isDepartedDm = room.kind === "dm" && isDepartedAssistant(space, room.assistantId);
+    const assistant =
+      room.kind === "dm" ? anyAssistantOf(targetSpace, room.assistantId) : undefined;
+    const isDepartedDm = room.kind === "dm" && isDepartedAssistant(targetSpace, room.assistantId);
 
-    const isWorking = workingInRoom(room.id);
-    const isWaiting = !isWorking && liveWaitingInRoom(room.id);
+    const isWorking = targetSpace.messages.some(
+      (message) =>
+        message.roomId === room.id &&
+        message.thread === undefined &&
+        message.kind !== "dispatch" &&
+        message.kind !== "task-mirror" &&
+        message.task === undefined &&
+        message.state === "working" &&
+        message.by !== "me",
+    );
+    const isWaiting =
+      !isWorking &&
+      targetSpace.messages.some(
+        (message) =>
+          message.roomId === room.id &&
+          !(
+            message.thread !== undefined &&
+            targetSpace.archivedTopics?.[`${room.id}:${message.thread}`] === true
+          ) &&
+          (message.waiting === true ||
+            (message.task !== undefined &&
+              message.task.archived !== true &&
+              message.task.status === "waiting")),
+      );
+    const roomLatest = roomMessages(targetSpace, room.id).at(-1)?.at ?? room.lastAt;
+    const openThisRoom = () =>
+      targetEnvId !== undefined
+        ? props.onOpenRoom(room.id, targetEnvId)
+        : props.onOpenRoom(room.id);
 
     return (
       <div
-        key={room.id}
+        key={targetEnvId !== undefined ? `${targetEnvId}:${room.id}` : room.id}
         className="mx-v2-row group"
         data-on={isSelected || undefined}
         data-unread={unreadCount > 0 || undefined}
         data-flagged={isFlagged || undefined}
         data-mention-me={hasUnreadMentionMe || undefined}
         data-muted={isMuted || undefined}
-        onClick={() => props.onOpenRoom(room.id)}
+        onClick={openThisRoom}
         onContextMenu={(event) => openRoomContextMenu(event, room)}
         role="button"
         tabIndex={0}
         onKeyDown={(event) => {
           if (event.key === "Enter" || event.key === " ") {
             event.preventDefault();
-            props.onOpenRoom(room.id);
+            openThisRoom();
           }
         }}
       >
@@ -495,7 +545,7 @@ export function MessengerList(props: {
           {room.kind === "dm" ? (
             <AssistantFace assistant={assistant} size={36} working={isWorking} animate />
           ) : (
-            <RoomFace size={36} room={room} assistants={space.assistants} />
+            <RoomFace size={36} room={room} assistants={targetSpace.assistants} />
           )}
           {isWorking ? (
             <span className="mx-felt-badge mx-felt-working" aria-label="后台执行中">
@@ -526,7 +576,7 @@ export function MessengerList(props: {
               {isFlagged && <FlagIcon className="mx-v2-flagged-ico" aria-label="已标记" />}
               {isMuted && <BellOffIcon className="mx-v2-muted-ico" aria-label="免打扰" />}
             </span>
-            <span className="mx-v2-row-time">{listTime(latest(room), now)}</span>
+            <span className="mx-v2-row-time">{listTime(roomLatest, now)}</span>
             {options.allowSolve && !isSolved && (
               <SharedTooltipTrigger
                 side="right"
@@ -570,46 +620,66 @@ export function MessengerList(props: {
           </div>
           <div className="mx-v2-row-preview">
             {hasUnreadMentionMe && <span className="mx-v2-mention-me">[有人@我]</span>}
-            {roomPreview(space, room)}
+            {roomPreview(targetSpace, room)}
           </div>
         </div>
       </div>
     );
   };
 
-  const renderFreshAssistantRow = (assistant: MxAssistant) => (
-    <div
-      key={`fresh-${assistant.id}`}
-      className="mx-v2-row"
-      onClick={() => props.onOpenRoom(`dm-${assistant.id}`)}
-      role="button"
-      tabIndex={0}
-      onKeyDown={(event) => {
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault();
-          props.onOpenRoom(`dm-${assistant.id}`);
+  const renderFreshAssistantRow = (assistant: MxAssistant, targetEnvId?: EnvironmentId) => {
+    const openDm = () =>
+      targetEnvId !== undefined
+        ? props.onOpenRoom(`dm-${assistant.id}`, targetEnvId)
+        : props.onOpenRoom(`dm-${assistant.id}`);
+    return (
+      <div
+        key={
+          targetEnvId !== undefined
+            ? `${targetEnvId}:fresh-${assistant.id}`
+            : `fresh-${assistant.id}`
         }
-      }}
-    >
-      <div className="mx-v2-row-avatar">
-        <AssistantFace assistant={assistant} size={36} animate />
-      </div>
-      <div className="mx-v2-row-main">
-        <div className="mx-v2-row-top">
-          <span className="mx-v2-row-title">{assistant.name}</span>
-          {assistant.remote !== undefined && (
-            <span className="mx-v2-row-time">@{assistant.remote.environmentLabel}</span>
-          )}
+        className="mx-v2-row"
+        onClick={openDm}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            openDm();
+          }
+        }}
+      >
+        <div className="mx-v2-row-avatar">
+          <AssistantFace assistant={assistant} size={36} animate />
         </div>
-        <div className="mx-v2-row-preview">{assistant.tagline}</div>
+        <div className="mx-v2-row-main">
+          <div className="mx-v2-row-top">
+            <span className="mx-v2-row-title">{assistant.name}</span>
+            {assistant.remote !== undefined && (
+              <span className="mx-v2-row-time">@{assistant.remote.environmentLabel}</span>
+            )}
+          </div>
+          <div className="mx-v2-row-preview">{assistant.tagline}</div>
+        </div>
       </div>
-    </div>
-  );
+    );
+  };
 
-  const renderTopicRow = (topic: MxSubscribedTopic) => {
+  const renderTopicRow = (
+    topic: MxSubscribedTopic,
+    options?: {
+      readonly space?: MxSpace;
+      readonly environmentId?: EnvironmentId;
+    },
+  ) => {
+    const targetSpace = options?.space ?? space;
+    const targetEnvId = options?.environmentId;
     const { key, roomId, recordSeq, title, root, task, topicState, effectiveStatus, lastAt } =
       topic;
-    const isSelected = props.activeThreadKey === key;
+    const isSameEnv =
+      !hasMultiMachines || targetEnvId === undefined || targetEnvId === activeEnvironmentId;
+    const isSelected = isSameEnv && props.activeThreadKey === key;
     const isSettled = topicState.archived;
     const isWorking = !isSettled && effectiveStatus === "running";
     const isWaiting = !isSettled && !isWorking && effectiveStatus === "waiting";
@@ -634,30 +704,36 @@ export function MessengerList(props: {
     addParticipant(topicState.activeActorId);
 
     const participants = [...participantIds]
-      .map((id) => assistantOf(space, id))
+      .map((id) => assistantOf(targetSpace, id))
       .filter((assistant): assistant is MxAssistant => assistant !== undefined);
 
     const actor =
-      assistantOf(space, topicState.activeActorId ?? task?.doerId ?? last?.by ?? root?.by) ??
+      assistantOf(targetSpace, topicState.activeActorId ?? task?.doerId ?? last?.by ?? root?.by) ??
       participants[0];
 
     const previewLine =
       last !== undefined
-        ? `${speakerName(space, last.by, "你")}：${oneLine(last.text)}`
+        ? `${speakerName(targetSpace, last.by, "你")}：${oneLine(last.text)}`
         : isWorking
           ? `${actor?.name ?? "助手"}：工作中`
           : oneLine(root?.text ?? "");
 
     const canArchive = canArchiveTopic(topic);
+    const originRoom = targetSpace.rooms.find((room) => room.id === roomId);
 
     const toggleTopicArchive = (event: ReactMouseEvent) => {
       event.stopPropagation();
       archiveTopicRow(topic);
     };
 
+    const openThisTopic = () =>
+      targetEnvId !== undefined
+        ? props.onOpenThread(roomId, recordSeq, targetEnvId)
+        : props.onOpenThread(roomId, recordSeq);
+
     return (
       <div
-        key={key}
+        key={targetEnvId !== undefined ? `${targetEnvId}:${key}` : key}
         className="mx-v2-row"
         data-kind="topic"
         data-settled={isSettled || undefined}
@@ -665,19 +741,26 @@ export function MessengerList(props: {
         data-unread={isMarkedUnread || undefined}
         data-flagged={isFlagged || undefined}
         data-muted={isMuted || undefined}
-        onClick={() => props.onOpenThread(roomId, recordSeq)}
+        onClick={openThisTopic}
         onContextMenu={(event) => openTopicContextMenu(event, topic)}
         role="button"
         tabIndex={0}
         onKeyDown={(event) => {
           if (event.key === "Enter" || event.key === " ") {
             event.preventDefault();
-            props.onOpenThread(roomId, recordSeq);
+            openThisTopic();
           }
         }}
       >
         <div className="mx-v2-row-avatar">
           <TopicFace size={36} settled={isSettled} />
+          {originRoom !== undefined && (
+            <TopicChannelBadge
+              room={originRoom}
+              assistants={targetSpace.assistants}
+              settled={isSettled}
+            />
+          )}
           {isWorking ? (
             <span className="mx-felt-badge mx-felt-working" aria-label="后台执行中">
               <i />
@@ -819,6 +902,303 @@ export function MessengerList(props: {
     );
   };
 
+  const renderMachineDropdownLabel = () => {
+    if (showAllMachines) return "全部环境";
+    return activeMachine?.label ?? "";
+  };
+
+  const renderMachineGroupList = () => {
+    if (!hasMultiMachines) return null;
+    return (
+      <div className="mx-v2-machine-groups" aria-label="按机器分组">
+        {machines.map((machine, idx) => {
+          const mSpace = machine.space;
+          const isCollapsed = ui.collapsedMachineIds.includes(machine.environmentId);
+          const color = machineAccentColor(idx);
+          const unreadSum = mSpace ? mSpace.rooms.reduce((sum, r) => sum + (r.unread ?? 0), 0) : 0;
+
+          if (!mSpace) {
+            return (
+              <section key={machine.environmentId} className="mx-v2-machine-group">
+                <button
+                  type="button"
+                  className="mx-v2-machine-group-head"
+                  aria-expanded={!isCollapsed}
+                  onClick={() => toggleCollapsedMachine(machine.environmentId)}
+                >
+                  <ChevronDownIcon
+                    className="mx-v2-machine-group-chev"
+                    data-collapsed={isCollapsed || undefined}
+                    aria-hidden="true"
+                  />
+                  <span
+                    className="mx-v2-machine-option-dot"
+                    data-status={machine.connected ? "connected" : "offline"}
+                    style={machine.connected ? { background: color } : undefined}
+                    aria-hidden="true"
+                  />
+                  <span className="mx-v2-machine-group-name">{machine.label}</span>
+                  <span className="mx-v2-machine-group-role">
+                    {machine.connected ? "连接中" : "离线"}
+                  </span>
+                </button>
+                {!isCollapsed && (
+                  <div className="mx-v2-machine-group-empty">
+                    {machine.connected ? "正在加载…" : "当前离线"}
+                  </div>
+                )}
+              </section>
+            );
+          }
+
+          const mLatest = (room: MxRoom) => roomMessages(mSpace, room.id).at(-1)?.at ?? room.lastAt;
+          const mSortedRooms = [...mSpace.rooms].toSorted(
+            (left, right) => mLatest(right) - mLatest(left),
+          );
+          const mTalkedTo = new Set(
+            mSpace.rooms.filter((r) => r.kind === "dm").map((r) => r.assistantId),
+          );
+          const mFreshAssistants = mSpace.assistants.filter((a) => !mTalkedTo.has(a.id));
+          const mIsActiveDm = (r: MxRoom) =>
+            r.kind === "dm" && assistantOf(mSpace, r.assistantId) !== undefined;
+          const mAllTopics = spaceAllTopics(mSpace);
+          const mMessageTopics = spaceMessageTopics(mSpace);
+          const mMatchesTopic = ({ title, roomId }: MxSubscribedTopic) => {
+            if (matches(title)) return true;
+            const origin = mSpace.rooms.find((r) => r.id === roomId);
+            return origin !== undefined && matches(origin.title);
+          };
+
+          const mRows: ReadonlyArray<MessageListRow> = (() => {
+            switch (effectiveScope) {
+              case "all": {
+                const activeRooms = mSortedRooms.filter((r) => {
+                  const isSolved = ui.solvedRoomIds.includes(r.id);
+                  if (needle === "") return !isSolved;
+                  return matches(r.title) || matches(roomPreview(mSpace, r));
+                });
+                const topicsForAll = mMessageTopics.filter(mMatchesTopic);
+                return [
+                  ...activeRooms.map((room): MessageListRow => ({
+                    kind: "room",
+                    key: room.id,
+                    at: mLatest(room),
+                    room,
+                  })),
+                  ...topicsForAll.map((topic): MessageListRow => ({
+                    kind: "topic",
+                    key: topic.key,
+                    at: topic.lastAt,
+                    topic,
+                  })),
+                ].toSorted((left, right) => right.at - left.at);
+              }
+              case "unread":
+                return [
+                  ...mSortedRooms
+                    .filter(
+                      (r) =>
+                        !ui.solvedRoomIds.includes(r.id) &&
+                        (r.unread > 0 || ui.markedUnreadRoomIds.includes(r.id)) &&
+                        (matches(r.title) || matches(roomPreview(mSpace, r))),
+                    )
+                    .map((room): MessageListRow => ({
+                      kind: "room",
+                      key: room.id,
+                      at: mLatest(room),
+                      room,
+                    })),
+                  ...mMessageTopics
+                    .filter((t) => ui.markedUnreadTopicKeys.includes(t.key) && mMatchesTopic(t))
+                    .map((topic): MessageListRow => ({
+                      kind: "topic",
+                      key: topic.key,
+                      at: topic.lastAt,
+                      topic,
+                    })),
+                ].toSorted((left, right) => right.at - left.at);
+              case "waiting":
+                return [
+                  ...mSortedRooms
+                    .filter(
+                      (r) =>
+                        ui.flaggedRoomIds.includes(r.id) &&
+                        (matches(r.title) || matches(roomPreview(mSpace, r))),
+                    )
+                    .map((room): MessageListRow => ({
+                      kind: "room",
+                      key: room.id,
+                      at: mLatest(room),
+                      room,
+                    })),
+                  ...mAllTopics
+                    .filter((t) => ui.flaggedTopicKeys.includes(t.key) && mMatchesTopic(t))
+                    .map((topic): MessageListRow => ({
+                      kind: "topic",
+                      key: topic.key,
+                      at: topic.lastAt,
+                      topic,
+                    })),
+                ].toSorted((left, right) => right.at - left.at);
+              case "mention":
+                return mSortedRooms
+                  .filter(
+                    (r) =>
+                      !ui.solvedRoomIds.includes(r.id) &&
+                      (r.unreadMentions ?? 0) > 0 &&
+                      (matches(r.title) || matches(roomPreview(mSpace, r))),
+                  )
+                  .map((room): MessageListRow => ({
+                    kind: "room",
+                    key: room.id,
+                    at: mLatest(room),
+                    room,
+                  }));
+              case "dm":
+                return mSortedRooms
+                  .filter(
+                    (r) => mIsActiveDm(r) && (matches(r.title) || matches(roomPreview(mSpace, r))),
+                  )
+                  .map((room): MessageListRow => ({
+                    kind: "room",
+                    key: room.id,
+                    at: mLatest(room),
+                    room,
+                  }));
+              case "channel":
+                return mSortedRooms
+                  .filter(
+                    (r) =>
+                      r.kind === "channel" && (matches(r.title) || matches(roomPreview(mSpace, r))),
+                  )
+                  .map((room): MessageListRow => ({
+                    kind: "room",
+                    key: room.id,
+                    at: mLatest(room),
+                    room,
+                  }));
+              case "topic":
+                return mAllTopics
+                  .filter((t) => !t.topicState.archived && mMatchesTopic(t))
+                  .map((topic): MessageListRow => ({
+                    kind: "topic",
+                    key: topic.key,
+                    at: topic.lastAt,
+                    topic,
+                  }));
+              case "settled":
+                return mAllTopics
+                  .filter((t) => t.topicState.archived && mMatchesTopic(t))
+                  .map((topic): MessageListRow => ({
+                    kind: "topic",
+                    key: topic.key,
+                    at: topic.lastAt,
+                    topic,
+                  }));
+              case "solved":
+                return mSortedRooms
+                  .filter(
+                    (r) =>
+                      ui.solvedRoomIds.includes(r.id) &&
+                      (matches(r.title) || matches(roomPreview(mSpace, r))),
+                  )
+                  .map((room): MessageListRow => ({
+                    kind: "room",
+                    key: room.id,
+                    at: mLatest(room),
+                    room,
+                  }));
+            }
+          })();
+
+          const mFreshFiltered =
+            effectiveScope === "dm"
+              ? mFreshAssistants.filter(
+                  (a) =>
+                    matches(a.name) ||
+                    matches(a.tagline) ||
+                    (a.remote !== undefined && matches(a.remote.environmentLabel)),
+                )
+              : effectiveScope === "all" && needle === ""
+                ? mFreshAssistants
+                : [];
+
+          const isEmpty = mRows.length === 0 && mFreshFiltered.length === 0;
+          if (isEmpty && needle !== "") return null;
+
+          return (
+            <section
+              key={machine.environmentId}
+              className="mx-v2-machine-group"
+              data-env-id={machine.environmentId}
+            >
+              <button
+                type="button"
+                className="mx-v2-machine-group-head"
+                aria-expanded={!isCollapsed}
+                onClick={() => toggleCollapsedMachine(machine.environmentId)}
+              >
+                <ChevronDownIcon
+                  className="mx-v2-machine-group-chev"
+                  data-collapsed={isCollapsed || undefined}
+                  aria-hidden="true"
+                />
+                <span
+                  className="mx-v2-machine-option-dot"
+                  data-status={machine.connected ? "connected" : "offline"}
+                  style={machine.connected ? { background: color } : undefined}
+                  aria-hidden="true"
+                />
+                <span className="mx-v2-machine-group-name">{machine.label}</span>
+                {unreadSum > 0 && (
+                  <span className="mx-v2-machine-group-unread">
+                    {unreadSum > 99 ? "99+" : unreadSum}
+                  </span>
+                )}
+                <span className="mx-v2-machine-group-role">
+                  {!machine.connected ? "离线" : idx === 0 ? "本机" : "远端"}
+                </span>
+              </button>
+              {!isCollapsed && (
+                <div className="mx-v2-machine-group-body">
+                  {mRows.map((row) =>
+                    row.kind === "room"
+                      ? renderRoomRow(row.room, {
+                          allowSolve:
+                            effectiveScope === "all" ||
+                            effectiveScope === "unread" ||
+                            effectiveScope === "waiting" ||
+                            effectiveScope === "mention",
+                          space: mSpace,
+                          environmentId: machine.environmentId,
+                        })
+                      : renderTopicRow(row.topic, {
+                          space: mSpace,
+                          environmentId: machine.environmentId,
+                        }),
+                  )}
+                  {effectiveScope === "all" && mFreshFiltered.length > 0 && needle === "" && (
+                    <>
+                      {mRows.length > 0 && <div className="mx-v2-section-label">还没聊过</div>}
+                      {mFreshFiltered.map((assistant) =>
+                        renderFreshAssistantRow(assistant, machine.environmentId),
+                      )}
+                    </>
+                  )}
+                  {effectiveScope === "dm" &&
+                    mFreshFiltered.map((assistant) =>
+                      renderFreshAssistantRow(assistant, machine.environmentId),
+                    )}
+                  {isEmpty && <div className="mx-v2-machine-group-empty">暂无会话</div>}
+                </div>
+              )}
+            </section>
+          );
+        })}
+      </div>
+    );
+  };
+
   const hasVisibleCategoryGroups = CATEGORY_GROUP_KEYS.some((key) => ui.visibleTabs[key]);
   const activeGroupLabel = GROUP_LABELS[effectiveScope];
 
@@ -925,8 +1305,42 @@ export function MessengerList(props: {
                     aria-expanded={machineMenuOpen}
                     onClick={() => setMachineMenuOpen((open) => !open)}
                   >
-                    <span className="mx-v2-machine-title-text">{activeMachine.label}</span>
-                    {otherMachinesHaveUnread && (
+                    {showAllMachines ? (
+                      <span className="mx-v2-machine-trio" aria-hidden="true">
+                        {machines.slice(0, 3).map((m, idx) => (
+                          <i
+                            key={m.environmentId}
+                            style={{
+                              background: m.connected
+                                ? machineAccentColor(idx)
+                                : "color-mix(in oklab, var(--mx-fg) 26%, transparent)",
+                            }}
+                          />
+                        ))}
+                      </span>
+                    ) : (
+                      <span
+                        className="mx-v2-machine-option-dot"
+                        data-status={activeMachine.connected ? "connected" : "offline"}
+                        style={
+                          activeMachine.connected
+                            ? {
+                                background: machineAccentColor(
+                                  Math.max(
+                                    0,
+                                    machines.findIndex(
+                                      (m) => m.environmentId === activeMachine.environmentId,
+                                    ),
+                                  ),
+                                ),
+                              }
+                            : undefined
+                        }
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="mx-v2-machine-title-text">{renderMachineDropdownLabel()}</span>
+                    {!showAllMachines && otherMachinesHaveUnread && (
                       <span className="mx-v2-machine-unread-dot" aria-label="其他机器有未读消息" />
                     )}
                     <ChevronDownIcon
@@ -941,11 +1355,42 @@ export function MessengerList(props: {
                       role="menu"
                       aria-label="切换机器空间"
                     >
-                      {machines.map((machine) => {
-                        const isActive = machine.environmentId === activeMachine.environmentId;
+                      <button
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={showAllMachines}
+                        className="mx-v2-machine-option"
+                        data-active={showAllMachines || undefined}
+                        onClick={() => {
+                          setMachineMenuOpen(false);
+                          setShowAllMachines(true);
+                        }}
+                      >
+                        <span className="mx-v2-machine-trio" aria-hidden="true">
+                          {machines.slice(0, 3).map((m, idx) => (
+                            <i
+                              key={m.environmentId}
+                              style={{
+                                background: m.connected
+                                  ? machineAccentColor(idx)
+                                  : "color-mix(in oklab, var(--mx-fg) 26%, transparent)",
+                              }}
+                            />
+                          ))}
+                        </span>
+                        <span className="mx-v2-machine-option-name">全部环境</span>
+                        {showAllMachines && (
+                          <CheckIcon className="mx-v2-machine-option-check" aria-hidden="true" />
+                        )}
+                      </button>
+                      <div className="mx-v2-machine-dd-sep" />
+                      {machines.map((machine, idx) => {
+                        const isActive =
+                          !showAllMachines && machine.environmentId === activeMachine.environmentId;
                         const unreadSum = machine.space
                           ? machine.space.rooms.reduce((sum, r) => sum + (r.unread ?? 0), 0)
                           : 0;
+                        const color = machineAccentColor(idx);
                         return (
                           <button
                             key={machine.environmentId}
@@ -956,12 +1401,14 @@ export function MessengerList(props: {
                             data-active={isActive || undefined}
                             onClick={() => {
                               setMachineMenuOpen(false);
+                              setShowAllMachines(false);
                               props.onSwitchMachine?.(machine.environmentId);
                             }}
                           >
                             <span
                               className="mx-v2-machine-option-dot"
                               data-status={machine.connected ? "connected" : "offline"}
+                              style={machine.connected ? { background: color } : undefined}
                               aria-hidden="true"
                             />
                             <span className="mx-v2-machine-option-name">{machine.label}</span>
@@ -1133,6 +1580,51 @@ export function MessengerList(props: {
             </div>
           </div>
 
+          {hasMultiMachines && activeMachine !== undefined && (
+            <div className="mx-v2-machine-pills" role="tablist" aria-label="环境筛选">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={showAllMachines}
+                className="mx-v2-machine-pill"
+                data-active={showAllMachines || undefined}
+                onClick={() => setShowAllMachines(true)}
+              >
+                全部
+              </button>
+              {machines.map((machine, idx) => {
+                const isActive =
+                  !showAllMachines && machine.environmentId === activeMachine.environmentId;
+                const color = machineAccentColor(idx);
+                return (
+                  <button
+                    key={machine.environmentId}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    className="mx-v2-machine-pill"
+                    data-active={isActive || undefined}
+                    onClick={() => {
+                      setShowAllMachines(false);
+                      props.onSwitchMachine?.(machine.environmentId);
+                    }}
+                  >
+                    <span
+                      className="mx-v2-machine-pill-dot"
+                      style={{
+                        background: machine.connected
+                          ? color
+                          : "color-mix(in oklab, var(--mx-fg) 26%, transparent)",
+                      }}
+                      aria-hidden="true"
+                    />
+                    <span>{shortMachineLabel(machine.label)}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {searchVisible && (
             <div className="mx-v2-search-row">
               <SidebarSearchField>
@@ -1224,101 +1716,113 @@ export function MessengerList(props: {
         </div>
 
         <div className="mx-v2-scroll">
-          {effectiveScope === "all" && (
+          {hasMultiMachines && showAllMachines ? (
+            renderMachineGroupList()
+          ) : (
             <>
-              {allMessageRows.map((row) =>
-                row.kind === "room"
-                  ? renderRoomRow(row.room, { allowSolve: true })
-                  : renderTopicRow(row.topic),
-              )}
-              {allMessageRows.length === 0 && (
-                <div className="mx-v2-empty-hint">
-                  {needle !== ""
-                    ? "没有匹配的对话"
-                    : sortedRooms.length > 0
-                      ? "当前活跃对话已全部收起"
-                      : "暂无消息"}
-                </div>
-              )}
-              {freshAssistants.length > 0 && needle === "" && (
+              {effectiveScope === "all" && (
                 <>
-                  <div className="mx-v2-section-label">还没聊过</div>
-                  {freshAssistants.map(renderFreshAssistantRow)}
+                  {allMessageRows.map((row) =>
+                    row.kind === "room"
+                      ? renderRoomRow(row.room, { allowSolve: true })
+                      : renderTopicRow(row.topic),
+                  )}
+                  {allMessageRows.length === 0 && (
+                    <div className="mx-v2-empty-hint">
+                      {needle !== ""
+                        ? "没有匹配的对话"
+                        : sortedRooms.length > 0
+                          ? "当前活跃对话已全部收起"
+                          : "暂无消息"}
+                    </div>
+                  )}
+                  {freshAssistants.length > 0 && needle === "" && (
+                    <>
+                      <div className="mx-v2-section-label">还没聊过</div>
+                      {freshAssistants.map((assistant) => renderFreshAssistantRow(assistant))}
+                    </>
+                  )}
                 </>
               )}
-            </>
-          )}
 
-          {effectiveScope === "unread" && (
-            <>
-              {unreadMessageRows.map((row) =>
-                row.kind === "room"
-                  ? renderRoomRow(row.room, { allowSolve: true })
-                  : renderTopicRow(row.topic),
+              {effectiveScope === "unread" && (
+                <>
+                  {unreadMessageRows.map((row) =>
+                    row.kind === "room"
+                      ? renderRoomRow(row.room, { allowSolve: true })
+                      : renderTopicRow(row.topic),
+                  )}
+                  {unreadMessageRows.length === 0 && (
+                    <div className="mx-v2-empty-hint">暂无未读会话</div>
+                  )}
+                </>
               )}
-              {unreadMessageRows.length === 0 && (
-                <div className="mx-v2-empty-hint">暂无未读会话</div>
+
+              {effectiveScope === "waiting" && (
+                <>
+                  {flaggedMessageRows.map((row) =>
+                    row.kind === "room"
+                      ? renderRoomRow(row.room, { allowSolve: true })
+                      : renderTopicRow(row.topic),
+                  )}
+                  {flaggedMessageRows.length === 0 && (
+                    <div className="mx-v2-empty-hint">暂无标记会话</div>
+                  )}
+                </>
               )}
-            </>
-          )}
 
-          {effectiveScope === "waiting" && (
-            <>
-              {flaggedMessageRows.map((row) =>
-                row.kind === "room"
-                  ? renderRoomRow(row.room, { allowSolve: true })
-                  : renderTopicRow(row.topic),
+              {effectiveScope === "mention" && (
+                <>
+                  {mentionRooms.map((room) => renderRoomRow(room, { allowSolve: true }))}
+                  {mentionRooms.length === 0 && (
+                    <div className="mx-v2-empty-hint">暂无 @我 的未读会话</div>
+                  )}
+                </>
               )}
-              {flaggedMessageRows.length === 0 && (
-                <div className="mx-v2-empty-hint">暂无标记会话</div>
+
+              {effectiveScope === "dm" && (
+                <>
+                  {dmRooms.map((room) => renderRoomRow(room, { allowSolve: false }))}
+                  {dmFresh.map((assistant) => renderFreshAssistantRow(assistant))}
+                  {dmRooms.length === 0 && dmFresh.length === 0 && (
+                    <div className="mx-v2-empty-hint">没有匹配的助手</div>
+                  )}
+                </>
               )}
-            </>
-          )}
 
-          {effectiveScope === "mention" && (
-            <>
-              {mentionRooms.map((room) => renderRoomRow(room, { allowSolve: true }))}
-              {mentionRooms.length === 0 && (
-                <div className="mx-v2-empty-hint">暂无 @我 的未读会话</div>
+              {effectiveScope === "channel" && (
+                <>
+                  {channelRooms.map((room) => renderRoomRow(room, { allowSolve: false }))}
+                  {channelRooms.length === 0 && (
+                    <div className="mx-v2-empty-hint">没有匹配的频道</div>
+                  )}
+                </>
               )}
-            </>
-          )}
 
-          {effectiveScope === "dm" && (
-            <>
-              {dmRooms.map((room) => renderRoomRow(room, { allowSolve: false }))}
-              {dmFresh.map(renderFreshAssistantRow)}
-              {dmRooms.length === 0 && dmFresh.length === 0 && (
-                <div className="mx-v2-empty-hint">没有匹配的助手</div>
+              {effectiveScope === "topic" && (
+                <>
+                  {topics.map((topic) => renderTopicRow(topic))}
+                  {topics.length === 0 && <div className="mx-v2-empty-hint">暂无未收尾话题</div>}
+                </>
               )}
-            </>
-          )}
 
-          {effectiveScope === "channel" && (
-            <>
-              {channelRooms.map((room) => renderRoomRow(room, { allowSolve: false }))}
-              {channelRooms.length === 0 && <div className="mx-v2-empty-hint">没有匹配的频道</div>}
-            </>
-          )}
+              {effectiveScope === "settled" && (
+                <>
+                  {settledTopics.map((topic) => renderTopicRow(topic))}
+                  {settledTopics.length === 0 && (
+                    <div className="mx-v2-empty-hint">暂无已收尾话题</div>
+                  )}
+                </>
+              )}
 
-          {effectiveScope === "topic" && (
-            <>
-              {topics.map(renderTopicRow)}
-              {topics.length === 0 && <div className="mx-v2-empty-hint">暂无未收尾话题</div>}
-            </>
-          )}
-
-          {effectiveScope === "settled" && (
-            <>
-              {settledTopics.map(renderTopicRow)}
-              {settledTopics.length === 0 && <div className="mx-v2-empty-hint">暂无已收尾话题</div>}
-            </>
-          )}
-
-          {effectiveScope === "solved" && (
-            <>
-              {solvedRooms.map((room) => renderRoomRow(room, { allowSolve: false }))}
-              {solvedRooms.length === 0 && <div className="mx-v2-empty-hint">暂无已完成会话</div>}
+              {effectiveScope === "solved" && (
+                <>
+                  {solvedRooms.map((room) => renderRoomRow(room, { allowSolve: false }))}
+                  {solvedRooms.length === 0 && (
+                    <div className="mx-v2-empty-hint">暂无已完成会话</div>
+                  )}
+                </>
+              )}
             </>
           )}
         </div>

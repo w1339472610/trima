@@ -3,6 +3,7 @@ import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { ChannelSettingsDrawer } from "./ChannelSettingsDrawer";
+import "./messenger.css";
 import { ME, type MxAssistant, type MxRoom, type MxSpace } from "./messengerModel";
 
 const lead: MxAssistant = {
@@ -52,12 +53,14 @@ it("adds, inspects, and removes assistants via the avatar wall", async () => {
   const onUpdateMembers = vi.fn();
 
   await using screen = await render(
-    <ChannelSettingsDrawer
-      space={space}
-      room={room}
-      onUpdateMembers={onUpdateMembers}
-      onClose={vi.fn()}
-    />,
+    <div className="mx-root" style={{ display: "flex", width: 1200 }}>
+      <ChannelSettingsDrawer
+        space={space}
+        room={room}
+        onUpdateMembers={onUpdateMembers}
+        onClose={vi.fn()}
+      />
+    </div>,
     { router: false },
   );
 
@@ -299,4 +302,55 @@ it("opens assistant settings when clicking an assistant tile outside member mana
   await userEvent.click(screen.getByRole("button", { name: "管理" }));
   await userEvent.click(screen.getByRole("button", { name: "Mira Bot" }));
   expect(onOpenAssistantSettings).toHaveBeenCalledTimes(1);
+});
+
+it("anchors member remove badges on the avatar corner inside .mx-root", async () => {
+  const fullRoom: MxRoom = {
+    ...room,
+    members: [ME, lead.id, dev.id, ops.id],
+  };
+
+  await using screen = await render(
+    <div className="mx-root" style={{ width: 420 }}>
+      <ChannelSettingsDrawer
+        space={{ ...space, rooms: [fullRoom] }}
+        room={fullRoom}
+        onUpdateMembers={vi.fn()}
+        onClose={vi.fn()}
+      />
+    </div>,
+    { router: false },
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "管理" }));
+
+  const card = document.querySelector(".mx-chset-wall-card");
+  expect(card).not.toBeNull();
+  const cardRect = card!.getBoundingClientRect();
+  const manageBtn = screen.getByRole("button", { name: "完成" }).element();
+  const manageRect = manageBtn.getBoundingClientRect();
+  expect(manageRect.right).toBeLessThanOrEqual(cardRect.right);
+
+  const cells = Array.from(document.querySelectorAll(".mx-chset-wall-cell"));
+  expect(cells).toHaveLength(3);
+
+  for (const cell of cells) {
+    const del = cell.querySelector<HTMLButtonElement>(".mx-chset-wall-del");
+    const av = cell.querySelector<HTMLElement>(".mx-chset-wall-av");
+    const tile = cell.querySelector<HTMLElement>(".mx-chset-wall-tile");
+    expect(del).not.toBeNull();
+    expect(av).not.toBeNull();
+    expect(tile).not.toBeNull();
+
+    expect(getComputedStyle(del!).position).toBe("absolute");
+    const delRect = del!.getBoundingClientRect();
+    const avRect = av!.getBoundingClientRect();
+    const tileRect = tile!.getBoundingClientRect();
+
+    expect(delRect.left).toBeGreaterThanOrEqual(cardRect.left);
+    expect(delRect.right).toBeLessThanOrEqual(cardRect.right);
+    expect(delRect.top).toBeGreaterThanOrEqual(tileRect.top);
+    expect(delRect.top).toBeLessThan(avRect.top + avRect.height / 2);
+    expect(delRect.right).toBeGreaterThan(avRect.left + avRect.width / 2);
+  }
 });

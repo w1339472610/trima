@@ -12,14 +12,17 @@ const repoRoot = NodePath.resolve(scriptDir, "..");
 function printHelp() {
   console.log(`Usage: node scripts/release-trima-mac.mjs [options]
 
-Build a macOS Trima package with GitHub auto-update feed baked in and publish
-its release assets (.zip, .dmg, .blockmap, latest/beta/nightly-mac.yml) to GitHub Releases.
+Build a macOS Trima package with GitHub auto-update feed baked in, build the
+Linux x64 headless CLI runtime archive + SHA256SUMS (via Docker/OrbStack), and
+publish all release assets to GitHub Releases.
 
 Options:
   --repo <owner/repo>     GitHub releases repository (default: $T3CODE_DESKTOP_UPDATE_REPOSITORY or ${DEFAULT_REPO})
   --version <x.y.z>       App version to build/publish (default: apps/desktop/package.json version)
   --arch <arm64|x64>      Target macOS architecture (default: host arch)
-  --output-dir <dir>      Output directory for built artifacts (default: release/trima-mac-<version>-<arch>)
+  --output-dir <dir>      Output directory for built macOS artifacts (default: release/trima-mac-<version>-<arch>)
+  --linux-output-dir <dir> Output directory for Linux CLI artifacts (default: release/trima-linux-<version>-x64)
+  --skip-linux-cli        Skip building and uploading the Linux x64 CLI archive + SHA256SUMS
   --notes <text>          Release notes text
   --notes-file <path>     Path to a markdown file for release notes
   --signed                Pass --signed to build-desktop-artifact.ts
@@ -38,6 +41,8 @@ function parseArgs(argv) {
     // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone Node CLI script has no Effect runtime.
     arch: NodeOS.arch() === "x64" ? "x64" : "arm64",
     outputDir: undefined,
+    linuxOutputDir: undefined,
+    withLinuxCli: true,
     notes: undefined,
     notesFile: undefined,
     signed: false,
@@ -60,6 +65,10 @@ function parseArgs(argv) {
       opts.arch = argv[++i];
     } else if (arg === "--output-dir") {
       opts.outputDir = argv[++i];
+    } else if (arg === "--linux-output-dir") {
+      opts.linuxOutputDir = argv[++i];
+    } else if (arg === "--skip-linux-cli" || arg === "--no-linux-cli") {
+      opts.withLinuxCli = false;
     } else if (arg === "--notes") {
       opts.notes = argv[++i];
     } else if (arg === "--notes-file") {
@@ -102,6 +111,10 @@ function parseArgs(argv) {
     repoRoot,
     opts.outputDir || NodePath.join("release", `trima-mac-${opts.version}-${opts.arch}`),
   );
+  opts.linuxOutputDir = NodePath.resolve(
+    repoRoot,
+    opts.linuxOutputDir || NodePath.join("release", `trima-linux-${opts.version}-x64`),
+  );
 
   return opts;
 }
@@ -133,10 +146,23 @@ function collectReleaseAssets(outputDir) {
   return assetFiles;
 }
 
+function collectLinuxCliAssets(linuxOutputDir, version) {
+  const archivePath = NodePath.join(linuxOutputDir, `t3-${version}-linux-x64.tar.gz`);
+  const checksumsPath = NodePath.join(linuxOutputDir, "SHA256SUMS");
+  if (!NodeFS.existsSync(archivePath) || !NodeFS.existsSync(checksumsPath)) {
+    throw new Error(
+      `Linux CLI release output in ${linuxOutputDir} is missing required assets (need t3-${version}-linux-x64.tar.gz and SHA256SUMS). Pass --skip-linux-cli to publish macOS only.`,
+    );
+  }
+  return [archivePath, checksumsPath];
+}
+
 function contentTypeForAsset(fileName) {
   if (fileName.endsWith(".yml") || fileName.endsWith(".yaml")) return "text/yaml; charset=utf-8";
   if (fileName.endsWith(".zip")) return "application/zip";
   if (fileName.endsWith(".dmg")) return "application/x-apple-diskimage";
+  if (fileName.endsWith(".tar.gz")) return "application/gzip";
+  if (fileName === "SHA256SUMS") return "text/plain; charset=utf-8";
   return "application/octet-stream";
 }
 
@@ -334,14 +360,40 @@ async function main() {
     if (build.status !== 0) {
       process.exit(build.status ?? 1);
     }
+
+    if (opts.withLinuxCli) {
+      console.log(`\nBuilding Trima ${opts.version} Linux x64 CLI runtime archive + SHA256SUMS...`);
+      const linuxBuild = NodeChildProcess.spawnSync(
+        process.execPath,
+        [
+          "scripts/build-trima-linux-cli.mjs",
+          "--version",
+          opts.version,
+          "--arch",
+          "x64",
+          "--output-dir",
+          opts.linuxOutputDir,
+        ],
+        {
+          cwd: repoRoot,
+          stdio: "inherit",
+        },
+      );
+      if (linuxBuild.status !== 0) {
+        process.exit(linuxBuild.status ?? 1);
+      }
+    }
   }
 
-  const assets = collectReleaseAssets(opts.outputDir);
+  const assets = [
+    ...collectReleaseAssets(opts.outputDir),
+    ...(opts.withLinuxCli ? collectLinuxCliAssets(opts.linuxOutputDir, opts.version) : []),
+  ];
   const headCommit = NodeChildProcess.spawnSync("git", ["rev-parse", "HEAD"], {
     cwd: repoRoot,
     encoding: "utf8",
   }).stdout.trim();
-  console.log("\nReady macOS release assets:");
+  console.log("\nReady release assets:");
   for (const file of assets) {
     const sizeMb = (NodeFS.statSync(file).size / (1024 * 1024)).toFixed(1);
     console.log(`  - ${file} (${sizeMb} MB)`);
