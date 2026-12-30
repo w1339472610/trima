@@ -152,4 +152,39 @@ describe("main app return location", () => {
     await settled(router, router.navigate({ href: "/settings/general" }));
     expect(screen.getByTestId("bot-mode").element().textContent).toBe("sessions");
   });
+
+  it("preserves bot or sessions mode on sidebar utility pages (/issues, /pull-requests, /workflows)", async () => {
+    await using screen = await render(<ReturnControls />, { router: "/space?channel=dm-mira" });
+    const router = screen.router!;
+    using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
+
+    expect(screen.getByTestId("bot-mode").element().textContent).toBe("bot");
+
+    await settled(router, router.navigate({ href: "/issues" }));
+    expect(screen.getByTestId("bot-mode").element().textContent).toBe("bot");
+
+    await settled(router, router.navigate({ href: "/pull-requests" }));
+    expect(screen.getByTestId("bot-mode").element().textContent).toBe("bot");
+
+    await settled(router, router.navigate({ href: "/workflows" }));
+    expect(screen.getByTestId("bot-mode").element().textContent).toBe("bot");
+
+    await settled(router, router.navigate({ href: "/issues" }));
+    await settled(router, router.navigate({ href: "/settings/general" }));
+    expect(screen.getByTestId("bot-mode").element().textContent).toBe("bot");
+
+    await userEvent.click(screen.getByRole("button", { name: "Close modal" }));
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe("/issues"));
+    expect(screen.getByTestId("bot-mode").element().textContent).toBe("bot");
+
+    await userEvent.click(screen.getByRole("button", { name: "Back to app" }));
+    await vi.waitFor(() => expect(router.state.location.href).toBe("/space?channel=dm-mira"));
+    expect(screen.getByTestId("bot-mode").element().textContent).toBe("bot");
+
+    await settled(router, router.navigate({ href: THREAD_PATH }));
+    expect(screen.getByTestId("bot-mode").element().textContent).toBe("sessions");
+
+    await settled(router, router.navigate({ href: "/issues" }));
+    expect(screen.getByTestId("bot-mode").element().textContent).toBe("sessions");
+  });
 });

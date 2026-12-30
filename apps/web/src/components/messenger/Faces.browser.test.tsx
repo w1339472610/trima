@@ -1,7 +1,7 @@
 import { expect, it } from "vite-plus/test";
 
 import { render } from "../../../test/render";
-import { RoomFace } from "./Faces";
+import { RoomFace, TopicChannelBadge } from "./Faces";
 import "./messenger.css";
 import { ME, type MxAssistant, type MxRoom } from "./messengerModel";
 
@@ -125,4 +125,99 @@ it("keeps channel glyph tone gradient consistent inside sidebar list rows", asyn
   expect(rowStyle.backgroundImage).toContain("linear-gradient");
   expect(rowStyle.backgroundImage).toBe(standaloneStyle.backgroundImage);
   expect(rowStyle.boxShadow).toBe(standaloneStyle.boxShadow);
+});
+
+it("renders TopicChannelBadge using the real miniature avatar for DM, image, emoji, cluster, and text rooms", async () => {
+  const assistants = makeAssistants(3);
+  const dmRoom: MxRoom = {
+    id: "dm-bot-1",
+    kind: "dm",
+    title: "主管",
+    assistantId: assistants[0]!.id,
+    members: [ME, assistants[0]!.id],
+    lastAt: 0,
+    unread: 0,
+  };
+  const imageRoom: MxRoom = {
+    id: "ch-image",
+    kind: "channel",
+    title: "设计评审",
+    avatar: { kind: "image", image: "data:image/png;base64,AAAA" },
+    members: [ME],
+    lastAt: 0,
+    unread: 0,
+  };
+  const emojiRoom: MxRoom = {
+    id: "ch-emoji",
+    kind: "channel",
+    title: "灵感池",
+    avatar: { kind: "emoji", emoji: "💡" },
+    members: [ME],
+    lastAt: 0,
+    unread: 0,
+  };
+  const clusterRoom = makeClusterRoom(assistants);
+  const textRoom: MxRoom = {
+    id: "ch-text",
+    kind: "channel",
+    title: "经营管理新政策",
+    avatar: { kind: "text", text: "经" },
+    members: [ME],
+    lastAt: 0,
+    unread: 0,
+  };
+
+  await using screen = await render(
+    <div className="mx-v2-row-avatar">
+      <div data-testid="dm">
+        <TopicChannelBadge room={dmRoom} assistants={assistants} />
+      </div>
+      <div data-testid="image">
+        <TopicChannelBadge room={imageRoom} assistants={assistants} />
+      </div>
+      <div data-testid="emoji">
+        <TopicChannelBadge room={emojiRoom} assistants={assistants} />
+      </div>
+      <div data-testid="cluster">
+        <TopicChannelBadge room={clusterRoom} assistants={assistants} />
+      </div>
+      <div data-testid="text">
+        <TopicChannelBadge room={textRoom} assistants={assistants} />
+      </div>
+    </div>,
+    { router: false },
+  );
+
+  const dmBadge = screen.container.querySelector<HTMLElement>(
+    '[data-testid="dm"] .mx-topic-channel-badge',
+  );
+  expect(dmBadge?.getAttribute("data-kind")).toBe("dm");
+  expect(dmBadge?.getAttribute("aria-label")).toBe("来自对话：主管");
+  expect(dmBadge?.querySelector("svg")).not.toBeNull();
+  expect(dmBadge?.textContent?.trim()).toBe("");
+  expect(dmBadge?.querySelector(".mx-channel-glyph")).toBeNull();
+
+  const imageBadge = screen.container.querySelector<HTMLElement>(
+    '[data-testid="image"] .mx-topic-channel-badge',
+  );
+  expect(imageBadge?.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,AAAA");
+  expect(imageBadge?.querySelector(".mx-channel-glyph")).toBeNull();
+
+  const emojiBadge = screen.container.querySelector<HTMLElement>(
+    '[data-testid="emoji"] .mx-topic-channel-badge',
+  );
+  expect(emojiBadge?.textContent).toBe("💡");
+
+  const clusterBadge = screen.container.querySelector<HTMLElement>(
+    '[data-testid="cluster"] .mx-topic-channel-badge',
+  );
+  expect(clusterBadge?.getAttribute("data-kind")).toBe("cluster");
+  expect(clusterBadge?.querySelector(".mx-avatar-cluster")).not.toBeNull();
+  expect(clusterBadge?.querySelectorAll(".mx-avatar-disc")).toHaveLength(3);
+
+  const textBadge = screen.container.querySelector<HTMLElement>(
+    '[data-testid="text"] .mx-topic-channel-badge',
+  );
+  expect(textBadge?.textContent).toBe("经");
+  expect(textBadge?.querySelector(".mx-channel-glyph")).not.toBeNull();
 });

@@ -7089,8 +7089,21 @@ button.mx-brief-fold-title:hover {
 }
 
 .mx-v2-pinned-avatar {
+  position: relative;
   display: inline-grid;
   place-items: center;
+}
+
+.mx-v2-pinned-env-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  border: 2px solid var(--mx-cluster-ring, var(--mx-sidebar));
+  box-sizing: border-box;
+  pointer-events: none;
 }
 
 .mx-v2-pinned-name {
@@ -8636,72 +8649,40 @@ button.mx-brief-fold-title:hover {
   box-sizing: border-box;
   display: inline-grid;
   place-items: center;
-  font-size: 8.5px;
-  font-weight: 700;
-  line-height: 1;
-  letter-spacing: -0.02em;
+  overflow: hidden;
+  background: var(--mx-sidebar);
   pointer-events: none;
   z-index: 1;
   user-select: none;
 }
 
+.mx-topic-channel-badge > .mx-face {
+  width: 100%;
+  height: 100%;
+  box-shadow: none;
+  background: transparent;
+}
+
+.mx-topic-channel-badge > .mx-channel-glyph {
+  border-radius: 50% !important;
+}
+
 .mx-v2-row:hover .mx-topic-channel-badge {
   border-color: var(--mx-row-hover);
+  background: var(--mx-row-hover);
 }
 
 .mx-v2-row[data-on] .mx-topic-channel-badge {
   border-color: var(--mx-row-on);
+  background: var(--mx-row-on);
 }
 
 .mx-topic-channel-badge[data-settled] {
   opacity: 0.78;
 }
 
-.mx-topic-channel-badge[data-kind="two"] {
-  font-size: 6.5px;
-  letter-spacing: -0.04em;
-}
-
-.mx-topic-channel-badge[data-kind="emoji"] {
-  background: #f8faf9;
-  box-shadow: inset 0 0 0 1px rgba(28, 42, 56, 0.14);
-  font-size: 9px;
-}
-
-.dark .mx-topic-channel-badge[data-kind="emoji"] {
-  background: #d7e1ec;
-  box-shadow: none;
-}
-
 .mx-topic-channel-badge[data-kind="cluster"] {
-  background: #2c3e50;
-  display: block;
-}
-
-.mx-topic-channel-badge[data-kind="cluster"] > i {
-  position: absolute;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  border: 1px solid #2c3e50;
-  box-sizing: border-box;
-}
-
-.mx-topic-channel-badge[data-kind="cluster"] > i:nth-child(1) {
-  top: 2px;
-  left: 2px;
-}
-
-.mx-topic-channel-badge[data-kind="cluster"] > i:nth-child(2) {
-  bottom: 2px;
-  right: 2px;
-}
-
-.mx-topic-channel-badge[data-kind="cluster"] > i:nth-child(3) {
-  top: 3px;
-  right: 1.5px;
-  width: 5px;
-  height: 5px;
+  overflow: visible;
 }
 
 .mx-topic-channel-badge ~ .mx-felt-badge {
@@ -17465,58 +17446,6 @@ button.mx-botdesk-row:hover {
   height: 1px;
   background: color-mix(in oklab, var(--mx-fg) 10%, transparent);
   margin: 4px 6px;
-}
-
-/* Quick environment filter pills (Scheme C) */
-.mx-v2-machine-pills {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0 12px 8px;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.mx-v2-machine-pills::-webkit-scrollbar {
-  display: none;
-}
-
-.mx-v2-machine-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 0;
-  background: color-mix(in oklab, var(--mx-fg) 6%, transparent);
-  color: var(--mx-fg-3);
-  font-size: 11px;
-  font-weight: 450;
-  line-height: 1.4;
-  white-space: nowrap;
-  flex: none;
-  cursor: pointer;
-  transition:
-    background 120ms ease,
-    color 120ms ease;
-}
-
-.mx-v2-machine-pill:hover {
-  background: color-mix(in oklab, var(--mx-fg) 10%, transparent);
-  color: var(--mx-fg);
-}
-
-.mx-v2-machine-pill[data-active] {
-  background: var(--mx-fg);
-  color: var(--mx-sidebar);
-  font-weight: 550;
-}
-
-.mx-v2-machine-pill-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 999px;
-  flex: none;
 }
 
 /* Collapsible machine groups (Scheme C) */

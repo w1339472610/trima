@@ -1,5 +1,7 @@
+import { useAtomValue } from "@effect/atom-react";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
+import { localEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { serverEnvironment } from "~/state/server";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
@@ -75,6 +77,7 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
   const isMock = parsed.mock === "1";
 
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
   const { environments } = useEnvironments();
   const requestedEnv =
     parsed.env !== undefined
@@ -120,6 +123,7 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
           environmentId: env.environmentId,
           label: env.label,
           connected: env.connection.phase === "connected",
+          isLocal: env.environmentId === localEnvironmentId,
           space: snap === null ? null : adaptBotSnapshot(snap, now),
         };
       })

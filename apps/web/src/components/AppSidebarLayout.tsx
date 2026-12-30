@@ -468,10 +468,10 @@ export function AppSidebarLayout({
   }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- remembers the last route of each side for the Mira Bot <-> Trima mode toggle
   useEffect(() => {
-    if (isSessionPath(pathname)) {
-      setLastSessionPath(locationHref);
-    } else {
+    if (pathname.startsWith("/space")) {
       setLastSpaceHref(locationHref);
+    } else if (isSessionPath(pathname)) {
+      setLastSessionPath(locationHref);
     }
   }, [pathname, locationHref]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- global Cmd+1 (Mira Bot) / Cmd+2 (Trima) mode switch shortcuts

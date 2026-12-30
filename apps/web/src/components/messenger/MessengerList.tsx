@@ -53,6 +53,8 @@ import {
 } from "./messengerModel";
 import {
   clearMarkUnreadTopic,
+  isRoomPinnedInState,
+  roomPinKey,
   setGroupRailOpen,
   solveRoom,
   toggleCollapsedMachine,
@@ -73,6 +75,7 @@ export interface MessengerMachineSpace {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly connected: boolean;
+  readonly isLocal?: boolean | undefined;
   readonly space: MxSpace | null;
 }
 
@@ -93,6 +96,8 @@ type ContextMenuState =
       readonly x: number;
       readonly y: number;
       readonly room: MxRoom;
+      readonly environmentId?: EnvironmentId | undefined;
+      readonly space?: MxSpace | undefined;
     }
   | {
       readonly kind: "topic";
@@ -100,6 +105,16 @@ type ContextMenuState =
       readonly y: number;
       readonly topic: MxSubscribedTopic;
     };
+
+interface PinnedTileEntry {
+  readonly key: string;
+  readonly room: MxRoom;
+  readonly space: MxSpace;
+  readonly environmentId?: EnvironmentId | undefined;
+  readonly machineLabel?: string | undefined;
+  readonly machineColor?: string | undefined;
+  readonly machineConnected?: boolean | undefined;
+}
 
 const PRIMARY_GROUP_KEYS: ReadonlyArray<BotSidebarTabKey> = ["unread", "waiting", "mention"];
 const CATEGORY_GROUP_KEYS: ReadonlyArray<BotSidebarTabKey> = [
@@ -139,13 +154,6 @@ const MACHINE_ACCENT_COLORS = [
 
 function machineAccentColor(index: number): string {
   return MACHINE_ACCENT_COLORS[index % MACHINE_ACCENT_COLORS.length]!;
-}
-
-function shortMachineLabel(label: string): string {
-  if (label.length > 8 && /^[A-Z0-9_-]+$/i.test(label) && !/[a-z]/.test(label)) {
-    return label.slice(0, 4);
-  }
-  return label;
 }
 
 function GroupRailToggleIcon({ open }: { readonly open: boolean }) {
@@ -284,8 +292,8 @@ export function MessengerList(props: {
     props.onCreateAssistant(envId);
   };
 
-  const workingInRoom = (roomId: string) =>
-    space.messages.some(
+  const workingInRoom = (roomId: string, targetSpace: MxSpace = space) =>
+    targetSpace.messages.some(
       (message) =>
         message.roomId === roomId &&
         message.thread === undefined &&
@@ -299,9 +307,85 @@ export function MessengerList(props: {
   const matches = (haystack: string) => needle === "" || haystack.toLowerCase().includes(needle);
   const latest = (room: MxRoom) => roomMessages(space, room.id).at(-1)?.at ?? room.lastAt;
 
-  const pinnedRooms = ui.pinnedRoomIds
-    .map((id) => space.rooms.find((room) => room.id === id))
-    .filter((room): room is MxRoom => room !== undefined);
+  const hasExplicitLocalMachine = hasMultiMachines && machines.some((m) => m.isLocal === true);
+  const isLegacyPinEnv = (envId: EnvironmentId | undefined): boolean => {
+    if (!hasMultiMachines || envId === undefined) return true;
+    const machine = machines.find((m) => m.environmentId === envId);
+    if (!machine) return false;
+    return hasExplicitLocalMachine
+      ? machine.isLocal === true
+      : machine.environmentId === machines[0]?.environmentId;
+  };
+
+  const pinnedEntries: ReadonlyArray<PinnedTileEntry> = (() => {
+    if (!hasMultiMachines) {
+      return ui.pinnedRoomIds
+        .map((id) => space.rooms.find((room) => room.id === id))
+        .filter((room): room is MxRoom => room !== undefined)
+        .map((room) => ({
+          key: room.id,
+          room,
+          space,
+        }));
+    }
+
+    const entries: PinnedTileEntry[] = [];
+    const seen = new Set<string>();
+    const addEntry = (machine: MessengerMachineSpace, machineIndex: number, room: MxRoom) => {
+      if (!machine.space) return;
+      const key = roomPinKey(machine.environmentId, room.id);
+      if (seen.has(key)) return;
+      seen.add(key);
+      entries.push({
+        key,
+        room,
+        space: machine.space,
+        environmentId: machine.environmentId,
+        machineLabel: machine.label,
+        machineColor: machineAccentColor(machineIndex),
+        machineConnected: machine.connected,
+      });
+    };
+
+    const candidateMachines = showAllMachines
+      ? machines.map((machine, idx) => ({ machine, idx }))
+      : activeMachine !== undefined
+        ? [
+            {
+              machine: activeMachine,
+              idx: Math.max(
+                0,
+                machines.findIndex((m) => m.environmentId === activeMachine.environmentId),
+              ),
+            },
+          ]
+        : [];
+
+    for (const key of ui.pinnedRoomKeys) {
+      for (const { machine, idx } of candidateMachines) {
+        if (!machine.space) continue;
+        const prefix = `${machine.environmentId}::`;
+        if (!key.startsWith(prefix)) continue;
+        const targetRoomId = key.slice(prefix.length);
+        const found = machine.space.rooms.find((room) => room.id === targetRoomId);
+        if (found) {
+          addEntry(machine, idx, found);
+        }
+      }
+    }
+
+    for (const legacyRoomId of ui.pinnedRoomIds) {
+      for (const { machine, idx } of candidateMachines) {
+        if (!machine.space || !isLegacyPinEnv(machine.environmentId)) continue;
+        const found = machine.space.rooms.find((room) => room.id === legacyRoomId);
+        if (found) {
+          addEntry(machine, idx, found);
+        }
+      }
+    }
+
+    return entries;
+  })();
 
   const sortedRooms = [...space.rooms].toSorted((left, right) => latest(right) - latest(left));
 
@@ -420,12 +504,26 @@ export function MessengerList(props: {
     })),
   ].toSorted((left, right) => right.at - left.at);
 
-  const openRoomContextMenu = (event: ReactMouseEvent, room: MxRoom) => {
+  const openRoomContextMenu = (
+    event: ReactMouseEvent,
+    room: MxRoom,
+    options?: {
+      readonly environmentId?: EnvironmentId | undefined;
+      readonly space?: MxSpace | undefined;
+    },
+  ) => {
     event.preventDefault();
     event.stopPropagation();
     const x = Math.min(event.clientX, window.innerWidth - 196);
     const y = Math.min(event.clientY, window.innerHeight - 250);
-    setContextMenu({ kind: "room", x, y, room });
+    setContextMenu({
+      kind: "room",
+      x,
+      y,
+      room,
+      environmentId: options?.environmentId,
+      space: options?.space,
+    });
   };
 
   const openTopicContextMenu = (event: ReactMouseEvent, topic: MxSubscribedTopic) => {
@@ -531,7 +629,13 @@ export function MessengerList(props: {
         data-mention-me={hasUnreadMentionMe || undefined}
         data-muted={isMuted || undefined}
         onClick={openThisRoom}
-        onContextMenu={(event) => openRoomContextMenu(event, room)}
+        onContextMenu={(event) =>
+          openRoomContextMenu(event, room, {
+            environmentId:
+              targetEnvId ?? (hasMultiMachines ? (activeEnvironmentId ?? undefined) : undefined),
+            space: targetSpace,
+          })
+        }
         role="button"
         tabIndex={0}
         onKeyDown={(event) => {
@@ -758,6 +862,11 @@ export function MessengerList(props: {
             <TopicChannelBadge
               room={originRoom}
               assistants={targetSpace.assistants}
+              assistant={
+                originRoom.kind === "dm"
+                  ? anyAssistantOf(targetSpace, originRoom.assistantId)
+                  : undefined
+              }
               settled={isSettled}
             />
           )}
@@ -1156,7 +1265,7 @@ export function MessengerList(props: {
                   </span>
                 )}
                 <span className="mx-v2-machine-group-role">
-                  {!machine.connected ? "离线" : idx === 0 ? "本机" : "远端"}
+                  {!machine.connected ? "离线" : machine.isLocal ? "本机" : "远端"}
                 </span>
               </button>
               {!isCollapsed && (
@@ -1580,51 +1689,6 @@ export function MessengerList(props: {
             </div>
           </div>
 
-          {hasMultiMachines && activeMachine !== undefined && (
-            <div className="mx-v2-machine-pills" role="tablist" aria-label="环境筛选">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={showAllMachines}
-                className="mx-v2-machine-pill"
-                data-active={showAllMachines || undefined}
-                onClick={() => setShowAllMachines(true)}
-              >
-                全部
-              </button>
-              {machines.map((machine, idx) => {
-                const isActive =
-                  !showAllMachines && machine.environmentId === activeMachine.environmentId;
-                const color = machineAccentColor(idx);
-                return (
-                  <button
-                    key={machine.environmentId}
-                    type="button"
-                    role="tab"
-                    aria-selected={isActive}
-                    className="mx-v2-machine-pill"
-                    data-active={isActive || undefined}
-                    onClick={() => {
-                      setShowAllMachines(false);
-                      props.onSwitchMachine?.(machine.environmentId);
-                    }}
-                  >
-                    <span
-                      className="mx-v2-machine-pill-dot"
-                      style={{
-                        background: machine.connected
-                          ? color
-                          : "color-mix(in oklab, var(--mx-fg) 26%, transparent)",
-                      }}
-                      aria-hidden="true"
-                    />
-                    <span>{shortMachineLabel(machine.label)}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
           {searchVisible && (
             <div className="mx-v2-search-row">
               <SidebarSearchField>
@@ -1676,38 +1740,77 @@ export function MessengerList(props: {
             }}
           />
 
-          {pinnedRooms.length > 0 && effectiveScope === "all" && (
+          {pinnedEntries.length > 0 && effectiveScope === "all" && (
             <section className="mx-v2-pinned" aria-label="置顶">
               <div className="mx-v2-pinned-label">置顶</div>
               <div className="mx-v2-pinned-grid">
-                {pinnedRooms.map((room) => {
+                {pinnedEntries.map((entry) => {
+                  const { room, space: targetSpace, environmentId: targetEnvId } = entry;
                   const assistant =
-                    room.kind === "dm" ? anyAssistantOf(space, room.assistantId) : undefined;
-                  const isSelected = room.id === props.roomId;
+                    room.kind === "dm" ? anyAssistantOf(targetSpace, room.assistantId) : undefined;
+                  const isSameEnv =
+                    !hasMultiMachines ||
+                    targetEnvId === undefined ||
+                    targetEnvId === activeEnvironmentId;
+                  const isSelected = isSameEnv && room.id === props.roomId;
+                  const showEnvBadge =
+                    hasMultiMachines && showAllMachines && entry.machineColor !== undefined;
+                  const tileLabel =
+                    showEnvBadge && entry.machineLabel !== undefined
+                      ? `${room.title} · ${entry.machineLabel}`
+                      : room.title;
                   return (
-                    <button
-                      key={room.id}
-                      type="button"
-                      className="mx-v2-pinned-tile"
-                      data-on={isSelected || undefined}
-                      onClick={() => props.onOpenRoom(room.id)}
-                      onContextMenu={(event) => openRoomContextMenu(event, room)}
-                      aria-label={room.title}
-                    >
-                      <span className="mx-v2-pinned-avatar">
-                        {room.kind === "dm" ? (
-                          <AssistantFace
-                            assistant={assistant}
-                            size={30}
-                            working={workingInRoom(room.id)}
-                            animate
-                          />
-                        ) : (
-                          <RoomFace size={30} room={room} assistants={space.assistants} />
-                        )}
-                      </span>
-                      <span className="mx-v2-pinned-name">{room.title}</span>
-                    </button>
+                    <SharedTooltipTrigger
+                      key={entry.key}
+                      side="bottom"
+                      label={tileLabel}
+                      render={
+                        <button
+                          type="button"
+                          className="mx-v2-pinned-tile"
+                          data-on={isSelected || undefined}
+                          data-env-id={targetEnvId}
+                          onClick={() =>
+                            targetEnvId !== undefined
+                              ? props.onOpenRoom(room.id, targetEnvId)
+                              : props.onOpenRoom(room.id)
+                          }
+                          onContextMenu={(event) =>
+                            openRoomContextMenu(event, room, {
+                              environmentId: targetEnvId,
+                              space: targetSpace,
+                            })
+                          }
+                          aria-label={tileLabel}
+                        >
+                          <span className="mx-v2-pinned-avatar">
+                            {room.kind === "dm" ? (
+                              <AssistantFace
+                                assistant={assistant}
+                                size={30}
+                                working={workingInRoom(room.id, targetSpace)}
+                                animate
+                              />
+                            ) : (
+                              <RoomFace size={30} room={room} assistants={targetSpace.assistants} />
+                            )}
+                            {showEnvBadge && (
+                              <span
+                                className="mx-v2-pinned-env-dot"
+                                data-status={entry.machineConnected ? "connected" : "offline"}
+                                style={{
+                                  background: entry.machineConnected
+                                    ? entry.machineColor
+                                    : "color-mix(in oklab, var(--mx-fg) 26%, transparent)",
+                                }}
+                                aria-hidden="true"
+                              />
+                            )}
+                          </span>
+                          <span className="mx-v2-pinned-name">{room.title}</span>
+                        </button>
+                      }
+                    />
                   );
                 })}
               </div>
@@ -1839,7 +1942,12 @@ export function MessengerList(props: {
             {contextMenu.kind === "room"
               ? (() => {
                   const r = contextMenu.room;
-                  const isPinned = ui.pinnedRoomIds.includes(r.id);
+                  const ctxEnvId = contextMenu.environmentId;
+                  const ctxSpace = contextMenu.space ?? space;
+                  const useLegacyFallback = isLegacyPinEnv(ctxEnvId);
+                  const isPinned = isRoomPinnedInState(ui, r.id, ctxEnvId, {
+                    legacyFallback: useLegacyFallback,
+                  });
                   const isSolved = ui.solvedRoomIds.includes(r.id);
                   const isFlagged = ui.flaggedRoomIds.includes(r.id);
                   const isMuted = ui.mutedRoomIds.includes(r.id);
@@ -1850,7 +1958,9 @@ export function MessengerList(props: {
                         type="button"
                         className="mx-v2-ctx-item"
                         onClick={() => {
-                          togglePinRoom(r.id);
+                          togglePinRoom(r.id, ctxEnvId, {
+                            legacyFallback: useLegacyFallback,
+                          });
                           setContextMenu(null);
                         }}
                       >
@@ -1916,7 +2026,7 @@ export function MessengerList(props: {
                         <BellOffIcon className="size-3.5" />
                         <span>{isMuted ? "取消免打扰" : "免打扰"}</span>
                       </button>
-                      {!(r.kind === "dm" && isDepartedAssistant(space, r.assistantId)) && (
+                      {!(r.kind === "dm" && isDepartedAssistant(ctxSpace, r.assistantId)) && (
                         <>
                           <div className="mx-v2-ctx-sep" />
                           <button
@@ -1932,7 +2042,7 @@ export function MessengerList(props: {
                           </button>
                         </>
                       )}
-                      {((r.kind === "dm" && !isDepartedAssistant(space, r.assistantId)) ||
+                      {((r.kind === "dm" && !isDepartedAssistant(ctxSpace, r.assistantId)) ||
                         (r.kind === "channel" && !isLobbyRoom(r))) && (
                         <button
                           type="button"

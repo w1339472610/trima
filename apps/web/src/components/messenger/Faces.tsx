@@ -749,105 +749,39 @@ export function TopicFace(props: {
   );
 }
 
-/** Circular mini channel badge overlaid on the bottom-right corner of a topic avatar. */
+/** Circular mini source avatar badge overlaid on the bottom-right corner of a topic avatar. */
 export function TopicChannelBadge(props: {
   readonly room: MxRoom;
   readonly assistants?: ReadonlyArray<MxAssistant> | undefined;
+  readonly assistant?: MxAssistant | undefined;
   readonly settled?: boolean | undefined;
 }) {
-  const { room, assistants, settled } = props;
-  const avatar = room.avatar;
-  const ariaLabel = `来自频道：${room.title}`;
-
-  if (avatar?.kind === "emoji" && avatar.emoji && avatar.emoji.trim() !== "") {
-    return (
-      <span
-        className="mx-topic-channel-badge"
-        data-kind="emoji"
-        data-settled={settled || undefined}
-        aria-label={ariaLabel}
-      >
-        {avatar.emoji.trim()}
-      </span>
-    );
-  }
-
+  const { room, assistants, assistant, settled } = props;
+  const isDm = room.kind === "dm";
+  const ariaLabel = isDm ? `来自对话：${room.title}` : `来自频道：${room.title}`;
+  const resolvedAssistant = isDm
+    ? (assistant ?? assistants?.find((a) => a.id === room.assistantId))
+    : undefined;
   const isCluster =
-    (avatar?.kind === "cluster" || isLobbyRoom(room)) &&
+    !isDm &&
+    (room.avatar?.kind === "cluster" || isLobbyRoom(room)) &&
     assistants !== undefined &&
     assistants.length > 0;
-  if (isCluster) {
-    const memberAssistants = room.members
-      .filter((id) => id !== "me")
-      .map((id) => assistants.find((a) => a.id === id))
-      .filter((a): a is MxAssistant => a !== undefined);
-    const pool = (memberAssistants.length > 0 ? memberAssistants : assistants).slice(0, 3);
-    if (pool.length > 0) {
-      return (
-        <span
-          className="mx-topic-channel-badge"
-          data-kind="cluster"
-          data-settled={settled || undefined}
-          aria-label={ariaLabel}
-        >
-          {pool.map((a) => (
-            <i key={a.id} style={{ background: botLook(a.id, a.ink, a.shape).ink }} />
-          ))}
-        </span>
-      );
-    }
-  }
-
-  if (avatar?.kind === "text") {
-    const rawLabel = avatar.text?.trim() ?? "";
-    const fallbackChar = [...room.title.trim()][0]?.toUpperCase() ?? "#";
-    const label = rawLabel !== "" ? [...rawLabel].slice(0, 2).join("") : fallbackChar;
-    const isMultiChar = [...label].length > 1;
-    const customInk = avatar.ink?.trim();
-    const tone = CHANNEL_TONES[hashSeed(room.id || room.title) % CHANNEL_TONES.length]!;
-    return (
-      <span
-        className="mx-topic-channel-badge mx-channel-glyph"
-        data-kind={isMultiChar ? "two" : undefined}
-        data-tone={customInk ? undefined : tone}
-        data-settled={settled || undefined}
-        aria-label={ariaLabel}
-        style={
-          customInk
-            ? {
-                background: `linear-gradient(145deg, color-mix(in srgb, ${customInk} 90%, #ffffff), color-mix(in srgb, ${customInk} 72%, #000000))`,
-              }
-            : undefined
-        }
-      >
-        {label}
-      </span>
-    );
-  }
-
-  if (room.title.trim() !== "") {
-    const firstChar = [...room.title.trim()][0]?.toUpperCase() ?? "#";
-    const tone = CHANNEL_TONES[hashSeed(room.id || room.title) % CHANNEL_TONES.length]!;
-    return (
-      <span
-        className="mx-topic-channel-badge mx-channel-glyph"
-        data-tone={tone}
-        data-settled={settled || undefined}
-        aria-label={ariaLabel}
-      >
-        {firstChar}
-      </span>
-    );
-  }
+  const dataKind = isDm ? "dm" : isCluster ? "cluster" : room.avatar?.kind;
+  const innerSize = 16;
 
   return (
     <span
-      className="mx-topic-channel-badge mx-channel-glyph"
-      data-tone="indigo"
+      className="mx-topic-channel-badge"
+      data-kind={dataKind}
       data-settled={settled || undefined}
       aria-label={ariaLabel}
     >
-      #
+      {isDm ? (
+        <AssistantFace assistant={resolvedAssistant} size={innerSize} />
+      ) : (
+        <RoomFace size={innerSize} room={room} assistants={assistants} />
+      )}
     </span>
   );
 }

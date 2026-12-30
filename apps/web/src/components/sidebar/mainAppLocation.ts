@@ -113,18 +113,29 @@ export function getAppModalReturnSearchStr(): string {
   return queryIndex === -1 ? "" : withoutHash.slice(queryIndex);
 }
 
-/** Whether the active workspace behind any open app modal is Mira Bot (`/space`). */
+/** The pathname of the last main-app view (without query or hash). */
+function getMainAppPathname(): string | null {
+  if (mainAppHref === null) return null;
+  return mainAppHref.split(/[?#]/, 1)[0] ?? null;
+}
+
+/** Whether the active workspace behind any open app modal or sidebar utility page is Mira Bot (`/space`). */
 export function useIsBotMode(): boolean {
   const pathname = useLocation({ select: (location) => location.pathname });
-  const modalOpen = isAppModalPage(pathname);
+  const preservesMode = isAppModalPage(pathname) || isSidebarUtilityPage(pathname);
   const routeBotMode = pathname.startsWith("/space");
-  const [backgroundBotMode, setBackgroundBotMode] = useState(() =>
-    modalOpen ? (getAppModalReturnPathname()?.startsWith("/space") ?? false) : routeBotMode,
-  );
-  if (!modalOpen && backgroundBotMode !== routeBotMode) {
+  const [backgroundBotMode, setBackgroundBotMode] = useState(() => {
+    if (!preservesMode) return routeBotMode;
+    const returnPathname = getAppModalReturnPathname();
+    if (returnPathname !== null && !isSidebarUtilityPage(returnPathname)) {
+      return returnPathname.startsWith("/space");
+    }
+    return getMainAppPathname()?.startsWith("/space") ?? false;
+  });
+  if (!preservesMode && backgroundBotMode !== routeBotMode) {
     setBackgroundBotMode(routeBotMode);
   }
-  return modalOpen ? backgroundBotMode : routeBotMode;
+  return preservesMode ? backgroundBotMode : routeBotMode;
 }
 
 /** The thread Settings or Usage opened over, for views mounted while the modal is open. */

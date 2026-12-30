@@ -40,6 +40,8 @@ export interface UndoToastState {
 
 export interface MessengerUiPersisted {
   readonly pinnedRoomIds: ReadonlyArray<string>;
+  /** Multi-environment pin keys formatted as `${environmentId}::${roomId}`. */
+  readonly pinnedRoomKeys: ReadonlyArray<string>;
   readonly solvedRoomIds: ReadonlyArray<string>;
   readonly mutedRoomIds: ReadonlyArray<string>;
   readonly markedUnreadRoomIds: ReadonlyArray<string>;
@@ -87,6 +89,7 @@ function defaultPersisted(): MessengerUiPersisted {
   }
   return {
     pinnedRoomIds: [],
+    pinnedRoomKeys: [],
     solvedRoomIds: [],
     mutedRoomIds: [],
     markedUnreadRoomIds: [],
@@ -106,6 +109,9 @@ function defaultPersisted(): MessengerUiPersisted {
 
 const NON_SESSION_ROUTE_PREFIXES = [
   "/space",
+  "/issues",
+  "/pull-requests",
+  "/workflows",
   "/settings",
   "/usage",
   "/library",
@@ -131,6 +137,9 @@ function readPersisted(): MessengerUiPersisted {
     const parsed = JSON.parse(raw) as Partial<MessengerUiPersisted>;
     return {
       pinnedRoomIds: Array.isArray(parsed.pinnedRoomIds) ? parsed.pinnedRoomIds : [],
+      pinnedRoomKeys: Array.isArray(parsed.pinnedRoomKeys)
+        ? parsed.pinnedRoomKeys.filter((k): k is string => typeof k === "string")
+        : [],
       solvedRoomIds: Array.isArray(parsed.solvedRoomIds) ? parsed.solvedRoomIds : [],
       mutedRoomIds: Array.isArray(parsed.mutedRoomIds) ? parsed.mutedRoomIds : [],
       markedUnreadRoomIds: Array.isArray(parsed.markedUnreadRoomIds)
@@ -324,7 +333,49 @@ export function dismissUndoToast(): void {
   emit();
 }
 
-export function togglePinRoom(roomId: string): boolean {
+export function roomPinKey(environmentId: string, roomId: string): string {
+  return `${environmentId}::${roomId}`;
+}
+
+export function isRoomPinnedInState(
+  state: Pick<MessengerUiState, "pinnedRoomIds" | "pinnedRoomKeys">,
+  roomId: string,
+  environmentId?: string | null,
+  options?: { readonly legacyFallback?: boolean },
+): boolean {
+  if (environmentId) {
+    if (state.pinnedRoomKeys.includes(roomPinKey(environmentId, roomId))) return true;
+    return options?.legacyFallback === true && state.pinnedRoomIds.includes(roomId);
+  }
+  return state.pinnedRoomIds.includes(roomId);
+}
+
+export function togglePinRoom(
+  roomId: string,
+  environmentId?: string | null,
+  options?: { readonly legacyFallback?: boolean },
+): boolean {
+  if (environmentId) {
+    const key = roomPinKey(environmentId, roomId);
+    const hasScoped = currentState.pinnedRoomKeys.includes(key);
+    const hasLegacy =
+      options?.legacyFallback === true && currentState.pinnedRoomIds.includes(roomId);
+    if (hasScoped || hasLegacy) {
+      updatePersisted((prev) => ({
+        ...prev,
+        pinnedRoomKeys: prev.pinnedRoomKeys.filter((k) => k !== key),
+        pinnedRoomIds: hasLegacy
+          ? prev.pinnedRoomIds.filter((id) => id !== roomId)
+          : prev.pinnedRoomIds,
+      }));
+      return false;
+    }
+    updatePersisted((prev) => ({
+      ...prev,
+      pinnedRoomKeys: [...prev.pinnedRoomKeys, key],
+    }));
+    return true;
+  }
   const exists = currentState.pinnedRoomIds.includes(roomId);
   updatePersisted((prev) => ({
     ...prev,

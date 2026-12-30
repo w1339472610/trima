@@ -63,7 +63,12 @@ import {
   type MxSession,
   type MxSpace,
 } from "./messengerModel";
-import { toggleFocusRailOpen, togglePinRoom, useMessengerUiState } from "./messengerUiStore";
+import {
+  isRoomPinnedInState,
+  toggleFocusRailOpen,
+  togglePinRoom,
+  useMessengerUiState,
+} from "./messengerUiStore";
 import { THREAD_DETAILS_CARD_GAP } from "../chat/threadDetailsCardLayout";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Toggle } from "../ui/toggle";
@@ -156,7 +161,7 @@ export function MessengerConversation(props: {
   });
   const ui = useMessengerUiState();
   const isMobileView = props.onBackToList !== undefined;
-  const isRoomPinned = ui.pinnedRoomIds.includes(room.id);
+  const isRoomPinned = isRoomPinnedInState(ui, room.id, props.environmentId);
   const [roomSheetOpen, setRoomSheetOpen] = useState(false);
   const [focusSheetOpen, setFocusSheetOpen] = useState(false);
   const [focusPopoverOpen, setFocusPopoverOpen] = useState(false);
@@ -1037,7 +1042,7 @@ export function MessengerConversation(props: {
               }
               label={isRoomPinned ? <T>Unpin conversation</T> : <T>Pin conversation</T>}
               onClick={() => {
-                togglePinRoom(room.id);
+                togglePinRoom(room.id, props.environmentId);
                 setRoomSheetOpen(false);
               }}
             />

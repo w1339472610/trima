@@ -10,6 +10,7 @@ import {
   clearMarkUnreadTopic,
   dismissUndoToast,
   getMessengerUiState,
+  roomPinKey,
   setGroupRailOpen,
   solveRoom,
   toggleFlagRoom,
@@ -967,7 +968,7 @@ it("supports right-click context menu on topics for unread, flag, mute, and sett
   expect(onArchiveTopic).toHaveBeenCalledWith(room.id, 10, false);
 });
 
-it("groups all machines by default with quick filter pills and dropdown switching", async () => {
+it("groups all machines by default and switches environments via the header dropdown", async () => {
   const onSwitchMachine = vi.fn();
   const onOpenRoom = vi.fn();
   const localEnvId = "env-local" as EnvironmentId;
@@ -1006,8 +1007,9 @@ it("groups all machines by default with quick filter pills and dropdown switchin
     { router: false },
   );
 
-  // Scheme C: grouped list is shown by default with both machines visible.
+  // Scheme C: grouped list is shown by default without the redundant pill strip.
   expect(document.querySelector(".mx-v2-machine-groups")).not.toBeNull();
+  expect(document.querySelector(".mx-v2-machine-pills")).toBeNull();
   await expect.element(screen.getByText("远端大厅")).toBeVisible();
 
   // Clicking a room inside a remote machine group forwards its environmentId.
@@ -1016,17 +1018,7 @@ it("groups all machines by default with quick filter pills and dropdown switchin
   remoteRow!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
   expect(onOpenRoom).toHaveBeenCalledWith("remote-lobby", serverEnvId);
 
-  // Quick filter pills exist and filter to a single machine.
-  const pills = screen.getByRole("tablist", { name: "环境筛选" });
-  await expect
-    .element(pills.getByRole("tab", { name: "全部" }))
-    .toHaveAttribute("aria-selected", "true");
-  await userEvent.click(pills.getByRole("tab", { name: "服务器" }));
-  expect(onSwitchMachine).toHaveBeenCalledWith(serverEnvId);
-  expect(document.querySelector(".mx-v2-machine-groups")).toBeNull();
-
   // Opening dropdown lists 全部环境 + both machines with unread count.
-  await userEvent.click(pills.getByRole("tab", { name: "全部" }));
   const switcher = screen.getByRole("button", { name: "切换机器空间" });
   await expect.element(switcher).toBeVisible();
   await expect.element(switcher).toHaveTextContent("全部环境");
@@ -1043,6 +1035,53 @@ it("groups all machines by default with quick filter pills and dropdown switchin
   await userEvent.click(serverItem);
 
   expect(onSwitchMachine).toHaveBeenLastCalledWith(serverEnvId);
+  expect(document.querySelector(".mx-v2-machine-groups")).toBeNull();
+
+  // Switching back to 全部环境 restores grouped view.
+  await userEvent.click(switcher);
+  await userEvent.click(
+    page
+      .getByRole("menu", { name: "切换机器空间" })
+      .getByRole("menuitemradio", { name: /全部环境/ }),
+  );
+  expect(document.querySelector(".mx-v2-machine-groups")).not.toBeNull();
+});
+
+it("labels the local machine using isLocal instead of array index", async () => {
+  const personalEnvId = "env-personal" as EnvironmentId;
+  const devboxEnvId = "env-devbox" as EnvironmentId;
+  const localEnvId = "env-local" as EnvironmentId;
+
+  await using screen = await render(
+    <MessengerList
+      space={space}
+      now={200}
+      roomId={room.id}
+      machines={[
+        { environmentId: personalEnvId, label: "personal", connected: true, isLocal: false, space },
+        { environmentId: devboxEnvId, label: "devbox", connected: true, isLocal: false, space },
+        { environmentId: localEnvId, label: "G6D0X2QYLJ", connected: true, isLocal: true, space },
+      ]}
+      activeEnvironmentId={localEnvId}
+      onSwitchMachine={vi.fn()}
+      onOpenRoom={vi.fn()}
+      onOpenThread={vi.fn()}
+      onOpenSettings={vi.fn()}
+      onCreateChannel={vi.fn()}
+      onCreateAssistant={vi.fn()}
+      onDeleteRoom={vi.fn()}
+    />,
+    { router: false },
+  );
+
+  const roleOf = (envId: string) =>
+    screen.container
+      .querySelector(`.mx-v2-machine-group[data-env-id="${envId}"] .mx-v2-machine-group-role`)
+      ?.textContent?.trim();
+
+  expect(roleOf(personalEnvId)).toBe("远端");
+  expect(roleOf(devboxEnvId)).toBe("远端");
+  expect(roleOf(localEnvId)).toBe("本机");
 });
 
 it("truncates long machine names without overlapping the group toggle or header actions", async () => {
@@ -1167,4 +1206,132 @@ it("immediately hides an archived standalone topic from Messages while keeping o
 
   // Once archived, it disappears immediately even though activeThreadKey still points to it.
   expect(screen.getByText("独立话题待收尾").query()).toBeNull();
+});
+
+it("keeps pinned tiles fixed across environments with env dots and scoped active highlight", async () => {
+  const onOpenRoom = vi.fn();
+  const envA = "env-devbox" as EnvironmentId;
+  const envB = "env-g6d" as EnvironmentId;
+  const leadA: MxRoom = { ...room, id: "dm-lead", title: "主管A", unread: 0 };
+  const leadB: MxRoom = { ...room, id: "dm-lead", title: "主管B", unread: 0 };
+  const opsB: MxRoom = { ...room, id: "ch-ops", title: "经营管理", unread: 0 };
+  const spaceA: MxSpace = { assistants: [assistant], rooms: [leadA], messages: [], now: 200 };
+  const spaceB: MxSpace = {
+    assistants: [assistant],
+    rooms: [leadB, opsB],
+    messages: [],
+    now: 200,
+  };
+
+  if (!getMessengerUiState().pinnedRoomKeys.includes(roomPinKey(envA, "dm-lead"))) {
+    togglePinRoom("dm-lead", envA);
+  }
+  if (!getMessengerUiState().pinnedRoomKeys.includes(roomPinKey(envB, "ch-ops"))) {
+    togglePinRoom("ch-ops", envB);
+  }
+
+  try {
+    await using screen = await render(
+      <MessengerList
+        space={spaceB}
+        now={200}
+        roomId="dm-lead"
+        machines={[
+          { environmentId: envA, label: "devbox", connected: true, isLocal: false, space: spaceA },
+          {
+            environmentId: envB,
+            label: "G6D0X2QYLJ",
+            connected: true,
+            isLocal: true,
+            space: spaceB,
+          },
+        ]}
+        activeEnvironmentId={envB}
+        onSwitchMachine={vi.fn()}
+        onOpenRoom={onOpenRoom}
+        onOpenThread={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onCreateChannel={vi.fn()}
+        onCreateAssistant={vi.fn()}
+        onDeleteRoom={vi.fn()}
+      />,
+      { router: false },
+    );
+
+    const pinnedTiles = () =>
+      Array.from(screen.container.querySelectorAll<HTMLButtonElement>(".mx-v2-pinned-tile"));
+
+    // Both machines' pins stay visible in 全部环境 even when activeEnvironmentId is envB.
+    expect(pinnedTiles()).toHaveLength(2);
+    const tileA = pinnedTiles().find((el) => el.dataset.envId === envA);
+    const tileB = pinnedTiles().find((el) => el.dataset.envId === envB);
+    expect(tileA).toBeInstanceOf(HTMLButtonElement);
+    expect(tileB).toBeInstanceOf(HTMLButtonElement);
+
+    // Same roomId ("dm-lead") on envA MUST NOT be highlighted when envB's dm-lead is active.
+    expect(tileA?.getAttribute("data-on")).toBeNull();
+    expect(tileB?.getAttribute("data-on")).toBeNull();
+
+    // Environment badge dots and "title · machine" labels are shown in 全部环境.
+    expect(tileA?.querySelector(".mx-v2-pinned-env-dot")).not.toBeNull();
+    expect(tileA?.getAttribute("aria-label")).toBe("主管A · devbox");
+    expect(tileB?.getAttribute("aria-label")).toBe("经营管理 · G6D0X2QYLJ");
+
+    // Clicking a pinned tile forwards its exact environmentId.
+    tileA!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(onOpenRoom).toHaveBeenCalledWith("dm-lead", envA);
+
+    // Switching activeEnvironmentId to envA highlights tileA and keeps both tiles mounted.
+    await screen.rerender(
+      <MessengerList
+        space={spaceA}
+        now={200}
+        roomId="dm-lead"
+        machines={[
+          { environmentId: envA, label: "devbox", connected: true, isLocal: false, space: spaceA },
+          {
+            environmentId: envB,
+            label: "G6D0X2QYLJ",
+            connected: true,
+            isLocal: true,
+            space: spaceB,
+          },
+        ]}
+        activeEnvironmentId={envA}
+        onSwitchMachine={vi.fn()}
+        onOpenRoom={onOpenRoom}
+        onOpenThread={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onCreateChannel={vi.fn()}
+        onCreateAssistant={vi.fn()}
+        onDeleteRoom={vi.fn()}
+      />,
+    );
+
+    expect(pinnedTiles()).toHaveLength(2);
+    expect(
+      pinnedTiles()
+        .find((el) => el.dataset.envId === envA)
+        ?.getAttribute("data-on"),
+    ).toBe("true");
+
+    // Switching the dropdown to a single machine shows only that machine's pins without env dots.
+    await userEvent.click(screen.getByRole("button", { name: "切换机器空间" }));
+    await userEvent.click(
+      page
+        .getByRole("menu", { name: "切换机器空间" })
+        .getByRole("menuitemradio", { name: /devbox/ }),
+    );
+    expect(pinnedTiles()).toHaveLength(1);
+    expect(pinnedTiles()[0]?.dataset.envId).toBe(envA);
+    expect(pinnedTiles()[0]?.querySelector(".mx-v2-pinned-env-dot")).toBeNull();
+    expect(pinnedTiles()[0]?.getAttribute("aria-label")).toBe("主管A");
+  } finally {
+    if (getMessengerUiState().pinnedRoomKeys.includes(roomPinKey(envA, "dm-lead"))) {
+      togglePinRoom("dm-lead", envA);
+    }
+    if (getMessengerUiState().pinnedRoomKeys.includes(roomPinKey(envB, "ch-ops"))) {
+      togglePinRoom("ch-ops", envB);
+    }
+  }
 });
