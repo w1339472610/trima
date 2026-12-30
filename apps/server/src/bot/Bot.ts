@@ -7044,15 +7044,13 @@ ${unseenTopicHistory}
     threadId: string,
     input: BotUpdateChannelNoticeInput,
   ) {
-    if (isBotTaskThread(threadId)) {
-      return "任务会话里不能直接改群公告，请回到群里修改。";
-    }
     const state = yield* Ref.get(stateRef);
     const context = speakerOfThread(state, threadId);
     if (context === undefined) {
       return "这个会话不在空间里，不能修改群公告。";
     }
     const speaker = context.assistant;
+    const isTaskThread = isBotTaskThread(threadId);
     const targetRef = input.channel?.trim() || context.channelId;
     const targetChannel = (() => {
       if (input.channel?.trim()) {
@@ -7065,6 +7063,11 @@ ${unseenTopicHistory}
       return found;
     })();
     if (typeof targetChannel === "string") return targetChannel;
+    if (isTaskThread && targetChannel.id !== context.channelId) {
+      const owningChannel = state.channels.find((candidate) => candidate.id === context.channelId);
+      const owningLabel = owningChannel ? `「${owningChannel.name}」` : context.channelId;
+      return `任务会话里只能修改所属频道${owningLabel}的群公告，不能跨频道修改「${targetChannel.name}」。`;
+    }
     if (
       !speaker.canDispatch &&
       targetChannel.memberIds !== undefined &&

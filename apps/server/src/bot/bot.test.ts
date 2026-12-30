@@ -6576,13 +6576,36 @@ it.effect(
         "## Channel Notice",
       );
 
-      // A non-dispatching channel member (`dev`) can also update the channel notice from the channel,
-      // while a task thread cannot.
-      const taskAttempt = yield* bot.updateChannelNoticeFromThread(task.threadId!, {
+      // A task thread can update its owning public channel's notice,
+      // while cross-channel updates from a task thread are rejected.
+      const otherCreated = yield* bot.command({
+        type: "createChannel",
+        name: "另一个频道",
+        memberIds: ["lead", "dev"],
+      });
+      const otherChannel = otherCreated.channels.find(
+        (candidate) => candidate.name === "另一个频道",
+      )!;
+      const taskCrossChannelAttempt = yield* bot.updateChannelNoticeFromThread(task.threadId!, {
+        channel: otherChannel.id,
         notice: "不应生效",
       });
-      expect(taskAttempt).toContain("任务会话里不能直接改群公告");
+      expect(taskCrossChannelAttempt).toContain("只能修改所属频道");
+      const afterCrossAttempt = yield* bot.snapshot;
+      expect(
+        afterCrossAttempt.channels.find((candidate) => candidate.id === otherChannel.id)?.notice,
+      ).toBeUndefined();
 
+      const taskOwnAttempt = yield* bot.updateChannelNoticeFromThread(task.threadId!, {
+        notice: "## 任务补充\n- 样式已修复",
+      });
+      expect(taskOwnAttempt).toContain("已更新频道「客户端研发群」的群公告");
+      const afterTaskOwn = yield* bot.snapshot;
+      expect(
+        afterTaskOwn.channels.find((candidate) => candidate.id === channel.id)?.noticeUpdatedBy,
+      ).toBe("dev");
+
+      // A non-dispatching channel member (`dev`) can also update the channel notice from the channel.
       yield* bot.command({
         type: "postMessage",
         channelId: channel.id,
