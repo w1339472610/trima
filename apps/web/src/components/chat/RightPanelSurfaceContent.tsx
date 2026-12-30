@@ -340,6 +340,7 @@ export function RightPanelSurfaceContent(props: {
         files.onChangeRoot?.(workspace);
       };
       if (surface.kind === "files" && !workspaceRoot) {
+        if (!files.onChangeRoot) return null;
         return (
           <FileRootEmptyState environmentId={props.environmentId} onChangeRoot={handleChangeRoot} />
         );
@@ -397,7 +398,7 @@ export function RightPanelSurfaceContent(props: {
                 .getState()
                 .navigateFolder(threadRef, surface.id, relativePath, folderTrail, keepSource)
             }
-            onChangeRoot={handleChangeRoot}
+            onChangeRoot={files.onChangeRoot ? handleChangeRoot : undefined}
             folderTrail={surface.folderTrail}
             onPendingChange={files.onPendingChange}
             selectedFilePending={surface.kind === "file" && files.pendingSurfaceIds.has(surface.id)}

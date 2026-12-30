@@ -105,7 +105,9 @@ export function GlobalRightPanelHost(props: {
   const threadBridge = useGlobalRightPanelBridge((state) => state.activeThread);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const activeEnvironmentId = threadBridge?.environmentId ?? primaryEnvironmentId;
-  const panelRef = activeEnvironmentId ? globalRightPanelRef(activeEnvironmentId) : null;
+  const panelRef =
+    threadBridge?.threadRef ??
+    (activeEnvironmentId ? globalRightPanelRef(activeEnvironmentId) : null);
   const panelKey = panelRef ? scopedThreadKey(panelRef) : "";
 
   const projects = useProjects();
@@ -677,7 +679,7 @@ export function GlobalRightPanelHost(props: {
           availableEditors,
           pendingSurfaceIds: threadBridge?.pendingFileSurfaceIds ?? fallbackPendingFileIds,
           onOpenFile: threadBridge?.onOpenFile ?? openFallbackFileStable,
-          onChangeRoot: handleChangeFilesRootStable,
+          onChangeRoot: threadBridge !== null ? undefined : handleChangeFilesRootStable,
           onAttachFile: threadBridge?.onAttachFile,
           onPendingChange:
             threadBridge?.onFilePendingChange ?? handleFallbackFilePendingChangeStable,

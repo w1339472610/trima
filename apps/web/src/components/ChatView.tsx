@@ -199,8 +199,6 @@ import { FileMetadataThreadProvider } from "../hooks/FileMetadataThreadProvider"
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../rightPanelLayout";
 import { PopoverCreateHandle } from "./ui/popover";
 import {
-  globalRightPanelRef,
-  hostRightPanel,
   selectActiveRightPanel,
   selectActiveRightPanelSurface,
   selectThreadPanelOpen,
@@ -1264,10 +1262,7 @@ export default function ChatView(props: ChatViewProps) {
   }
   const hasGlobalRightPanelHost = use(GlobalRightPanelHostContext);
   const usesGlobalRightPanel = hasGlobalRightPanelHost && !embedded;
-  const rightPanelRef =
-    usesGlobalRightPanel && activeThreadRef
-      ? globalRightPanelRef(activeThreadRef.environmentId)
-      : activeThreadRef;
+  const rightPanelRef = activeThreadRef;
 
   const activeRightPanelKind = useRightPanelStore((state) =>
     selectActiveRightPanel(state.byThreadKey, rightPanelRef),
@@ -2043,27 +2038,6 @@ export default function ChatView(props: ChatViewProps) {
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const activeThreadWorktreePath = activeThread?.worktreePath ?? null;
   const activeWorkspaceRoot = activeThreadWorktreePath ?? activeProjectCwd ?? undefined;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- routes this thread's right-panel actions into the global right panel host with its workspace root
-  useLayoutEffect(() => {
-    if (!usesGlobalRightPanel || !activeThreadRef || !rightPanelRef) return;
-    const workspace = activeWorkspaceRoot
-      ? {
-          workspaceRoot: activeWorkspaceRoot,
-          ...(activeProject?.title ? { projectName: activeProject.title } : {}),
-          ...(activeProject?.id ? { projectId: activeProject.id } : {}),
-          threadRef: activeThreadRef,
-        }
-      : undefined;
-    useRightPanelStore.getState().absorbThreadIntoHost(activeThreadRef, rightPanelRef, workspace);
-    return hostRightPanel(activeThreadRef, rightPanelRef, workspace);
-  }, [
-    usesGlobalRightPanel,
-    activeThreadRef,
-    rightPanelRef,
-    activeWorkspaceRoot,
-    activeProject?.title,
-    activeProject?.id,
-  ]);
   const activeTerminalLaunchContext =
     terminalUiLaunchContext?.threadId === activeThreadId ? terminalUiLaunchContext : null;
   const liveIsGitRepo = gitStatusQuery.data?.isRepo;

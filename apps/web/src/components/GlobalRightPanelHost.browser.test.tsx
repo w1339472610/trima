@@ -64,7 +64,7 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
-it("shares one global right panel across Mira Bot (/space) and session views", async () => {
+it("isolates right panels between Mira Bot (/space) and each session view and hides the folder switcher on sessions", async () => {
   await page.viewport(1440, 900);
   const thread = threadWithHistory("thread-global-panel", 1);
   using _environment = installFakeEnvironment([thread]);
@@ -72,8 +72,10 @@ it("shares one global right panel across Mira Bot (/space) and session views", a
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
-  const panelRef = globalRightPanelRef(ENVIRONMENT_ID);
-  useRightPanelStore.getState().removeThread(panelRef);
+  const globalPanelRef = globalRightPanelRef(ENVIRONMENT_ID);
+  const sessionRef = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make(thread.id));
+  useRightPanelStore.getState().removeThread(globalPanelRef);
+  useRightPanelStore.getState().removeThread(sessionRef);
 
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
@@ -83,39 +85,48 @@ it("shares one global right panel across Mira Bot (/space) and session views", a
     router: false,
   });
 
-  // Open a global file surface and a session-only Diff surface on the session page.
+  // Open a file, Diff, and Files on the session's own panel, and a different file on Mira Bot's global panel.
   await expect
     .poll(() => document.querySelector("[data-chat-column]"), { timeout: 10000 })
     .not.toBeNull();
   act(() => {
     const store = useRightPanelStore.getState();
-    store.openFile(panelRef, "README.md");
-    store.open(panelRef, "diff");
+    store.openFile(globalPanelRef, "notes.md");
+    store.openFile(sessionRef, "README.md");
+    store.open(sessionRef, "diff");
+    store.open(sessionRef, "files");
   });
   await expect.element(page.getByRole("button", { name: "README.md", exact: true })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Diff", exact: true })).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "notes.md", exact: true }))
+    .not.toBeInTheDocument();
+  expect(document.querySelector("[data-file-root-header]")).toBeNull();
 
-  // Navigate to Mira Bot (/space) — README.md stays open in the same global panel while Diff hides.
+  // Navigate to Mira Bot (/space) — shows its own global panel without the session's tabs.
   await act(async () => {
     await router.navigate({ to: "/space", search: { mock: "1" } });
   });
   await expect
     .poll(() => document.querySelector('[data-preview-panel-mode="inline"]'))
     .not.toBeNull();
-  await expect.element(page.getByRole("button", { name: "README.md", exact: true })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "notes.md", exact: true })).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "README.md", exact: true }))
+    .not.toBeInTheDocument();
   await expect
     .element(page.getByRole("button", { name: "Diff", exact: true }))
     .not.toBeInTheDocument();
 
-  // Close the global right panel from its toggle, then reopen it from Mira Bot's header button.
+  // Close the Bot right panel from its toggle, then reopen it from Mira Bot's header button.
   await userEvent.click(page.getByRole("button", { name: "Toggle right panel" }));
   await expect.poll(() => document.querySelector('[data-preview-panel-mode="inline"]')).toBeNull();
   const botToggle = page.getByRole("button", { name: "展开 / 收起右侧面板" });
   await expect.element(botToggle).toBeVisible();
   await userEvent.click(botToggle);
-  await expect.element(page.getByRole("button", { name: "README.md", exact: true })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "notes.md", exact: true })).toBeVisible();
 
-  // Return to the session page — both README.md and Diff are visible in the same global panel.
+  // Return to the session page — restores the session's own tabs without notes.md.
   await act(async () => {
     await router.navigate({
       to: "/$environmentId/$threadId",
@@ -124,6 +135,9 @@ it("shares one global right panel across Mira Bot (/space) and session views", a
   });
   await expect.element(page.getByRole("button", { name: "README.md", exact: true })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Diff", exact: true })).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "notes.md", exact: true }))
+    .not.toBeInTheDocument();
 });
 
 it("drags the visible topic divider in a narrow window and retains the chosen width", async () => {
@@ -325,7 +339,7 @@ it("previews a file tab saved without a thread with a thread of its project", as
   ]);
 });
 
-it("previews a file of the session page in the global right panel with that session's thread", async () => {
+it("previews a file of the session page in that session's right panel with that session's thread", async () => {
   await page.viewport(1440, 900);
   const thread = threadWithHistory("thread-page-preview", 1);
   using _environment = installFakeEnvironment([thread]);
@@ -334,8 +348,9 @@ it("previews a file of the session page in the global right panel with that sess
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
-  const panelRef = globalRightPanelRef(ENVIRONMENT_ID);
-  useRightPanelStore.getState().removeThread(panelRef);
+  const sessionRef = scopeThreadRef(ENVIRONMENT_ID, ThreadId.make(thread.id));
+  useRightPanelStore.getState().removeThread(globalRightPanelRef(ENVIRONMENT_ID));
+  useRightPanelStore.getState().removeThread(sessionRef);
 
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
@@ -346,7 +361,7 @@ it("previews a file of the session page in the global right panel with that sess
     .poll(() => document.querySelector("[data-chat-column]"), { timeout: 10000 })
     .not.toBeNull();
   act(() => {
-    useRightPanelStore.getState().openFile(panelRef, "index.html");
+    useRightPanelStore.getState().openFile(sessionRef, "index.html");
   });
 
   await expect
