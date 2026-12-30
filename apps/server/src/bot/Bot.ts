@@ -10991,7 +10991,7 @@ ${unseenTopicHistory}
     ),
     Effect.forkDetach,
   );
-  /** Mirrors direct user turns started inside a topic or DM assistant's native session back into the space. */
+  /** Mirrors direct user turns started inside an assistant's native session back into the space. */
   const mirrorNativeSessionRun = Effect.fn("Bot.mirrorNativeSessionRun")(function* (
     run: OrchestrationV2Run,
   ) {
@@ -11023,8 +11023,6 @@ ${unseenTopicHistory}
     } else {
       const channel = state.channels.find((candidate) => candidate.id === ctx.channelId);
       if (channel === undefined || ctx.speaker === undefined) return;
-      // Only mirror topic sessions and DM sessions; skip public lobby main-timeline sessions to avoid flooding.
-      if (channel.kind === "channel" && ctx.thread === undefined) return;
       channelId = ctx.channelId;
       topicThread = ctx.thread;
       speakerId = ctx.speaker.id;

@@ -2632,3 +2632,93 @@ it("docks the topic entry seamlessly inside the same card shell as a forwarded b
   expect(Math.abs(cardRect.width - dockedRect.width)).toBeLessThanOrEqual(1);
   expect(Math.abs(dockedRect.top - cardRect.bottom)).toBeLessThanOrEqual(1);
 });
+
+it("shows transient startup notes before progress arrives and hides them once steps or process items exist", async () => {
+  const startingReply: MxMessage = {
+    ...message,
+    seq: 80,
+    state: "working",
+    text: "",
+    notes: ["重新开始执行"],
+    trail: [],
+    process: [],
+  };
+  await using startingScreen = await render(
+    <div className="mx-root" style={{ width: 680 }}>
+      <style>{appStyles}</style>
+      <div className="mx-scroll-inner">
+        <MessageItem
+          space={{ ...space, messages: [startingReply] }}
+          message={startingReply}
+          now={2_000}
+          userName="你"
+          actions={makeActions()}
+          onOpenThread={() => {}}
+        />
+      </div>
+    </div>,
+    { router: false },
+  );
+  await expect.element(startingScreen.getByText("重新开始执行")).toBeVisible();
+
+  const runningReply: MxMessage = {
+    ...message,
+    seq: 81,
+    state: "working",
+    text: "",
+    notes: ["重新开始执行", "前置任务已完成，排队启动中", "检测到中断，后台已自动续跑一次"],
+    trail: [{ k: "shell", target: "python3 run.py", at: 2_000 }],
+    process: [],
+  };
+  await using runningScreen = await render(
+    <div className="mx-root" style={{ width: 680 }}>
+      <style>{appStyles}</style>
+      <div className="mx-scroll-inner">
+        <MessageItem
+          space={{ ...space, messages: [runningReply] }}
+          message={runningReply}
+          now={3_000}
+          userName="你"
+          actions={makeActions()}
+          onOpenThread={() => {}}
+        />
+      </div>
+    </div>,
+    { router: false },
+  );
+  await expect.element(runningScreen.getByText("重新开始执行")).not.toBeInTheDocument();
+  await expect
+    .element(runningScreen.getByText("前置任务已完成，排队启动中"))
+    .not.toBeInTheDocument();
+  await expect.element(runningScreen.getByText("检测到中断，后台已自动续跑一次")).toBeVisible();
+
+  const doneReply: MxMessage = {
+    ...message,
+    seq: 82,
+    state: "done",
+    text: "完成",
+    tookMs: 5_000,
+    notes: ["重新开始执行", "检测到中断，后台已自动续跑一次"],
+    trail: [{ k: "shell", target: "python3 run.py", at: 2_000 }],
+    process: [],
+  };
+  await using doneScreen = await render(
+    <div className="mx-root" style={{ width: 680 }}>
+      <style>{appStyles}</style>
+      <div className="mx-scroll-inner">
+        <MessageItem
+          space={{ ...space, messages: [doneReply] }}
+          message={doneReply}
+          now={8_000}
+          userName="你"
+          actions={makeActions()}
+          onOpenThread={() => {}}
+        />
+      </div>
+    </div>,
+    { router: false },
+  );
+  await userEvent.click(doneScreen.container.querySelector(".mx-work-head") as HTMLElement);
+  await expect.element(doneScreen.getByText("重新开始执行")).not.toBeInTheDocument();
+  await expect.element(doneScreen.getByText("检测到中断，后台已自动续跑一次")).toBeVisible();
+});

@@ -8365,6 +8365,188 @@ it.effect(
     }),
 );
 
+it.effect("mirrors direct native-session turns back into a public channel main timeline", () =>
+  Effect.gen(function* () {
+    const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
+    const domainEvents = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+    const turnItemsByThread = new Map<string, Array<OrchestrationV2TurnItem>>();
+    const layer = makeBotTestLayer(events, {
+      domainEvents,
+      getThreadRecords: (threadId) =>
+        Effect.succeed({
+          turnItems: turnItemsByThread.get(String(threadId)) ?? [],
+          runs: [],
+        } as unknown as OrchestrationV2ThreadProjection),
+    });
+
+    yield* Effect.gen(function* () {
+      const bot = yield* Bot;
+      const waitFor = (
+        predicate: (snapshot: Effect.Success<Bot["Service"]["snapshot"]>) => boolean,
+      ) =>
+        Effect.gen(function* () {
+          const initial = yield* bot.snapshot;
+          if (predicate(initial)) return initial;
+          return yield* bot.streamChanges.pipe(
+            Stream.filter(predicate),
+            Stream.take(1),
+            Stream.runHead,
+            Effect.flatMap(Option.match({ onNone: () => bot.snapshot, onSome: Effect.succeed })),
+          );
+        });
+
+      const base = yield* bot.snapshot;
+      const lead = base.assistants[0]!;
+      const dev = base.assistants.find((a) => a.id !== lead.id) ?? lead;
+      const created = yield* bot.command({
+        type: "createChannel",
+        name: "简历投递",
+        memberIds: [lead.id, dev.id],
+      });
+      const channel = created.channels.find((c) => c.kind === "channel" && c.name === "简历投递")!;
+
+      // Open lead's public channel main-timeline session and settle the initial bot-driven turn.
+      const posted = yield* bot.command({
+        type: "postMessage",
+        channelId: channel.id,
+        text: `@${lead.name} 准备一下`,
+      });
+      const leadBinding = posted.bindings.find(
+        (b) => b.channelId === channel.id && b.assistantId === lead.id && b.thread === undefined,
+      )!;
+      const leadThreadId = ThreadId.make(leadBinding.threadId);
+      const leadCard = posted.messages.find(
+        (m) => m.channelId === channel.id && m.by === lead.id && m.card?.kind === "answer",
+      )!;
+      yield* Queue.offer(events.get(leadThreadId)!, {
+        sequence: 1,
+        event: {
+          id: EventId.make("end:lobby-init"),
+          occurredAt: at,
+          threadId: leadThreadId,
+          type: "run.updated",
+          payload: makeBotRun(leadThreadId, MessageId.make("bot:first:lobby"), "completed"),
+        },
+      } as unknown as OrchestrationV2StoredEvent);
+      yield* waitFor((snap) =>
+        snap.messages.some(
+          (m) =>
+            m.channelId === channel.id && m.seq === leadCard.seq && m.card?.state !== "working",
+        ),
+      );
+      // Round-trip a command and yield so finish()'s Effect.ensuring clears the settled turn.
+      yield* bot.command({ type: "setSessionSync", enabled: true });
+      yield* Effect.yieldNow;
+
+      // User chats directly inside the public channel lead's native session.
+      const nativeMsgId = MessageId.make("user-lobby-native-1");
+      const nativeRunId = RunId.make("run:lobby-native-1");
+      const nativeRun = {
+        ...makeBotRun(leadThreadId, nativeMsgId, "running"),
+        id: nativeRunId,
+      };
+      turnItemsByThread.set(leadBinding.threadId, [
+        {
+          id: "item-lobby-u1",
+          type: "user_message",
+          ordinal: 1,
+          runId: nativeRunId,
+          messageId: nativeMsgId,
+          text: "可以",
+          attachments: [],
+        } as unknown as OrchestrationV2TurnItem,
+      ]);
+      yield* Queue.offer(domainEvents, {
+        type: "run.created",
+        payload: nativeRun,
+      } as unknown as OrchestrationV2DomainEvent);
+
+      const duringSync = yield* waitFor((snap) =>
+        snap.messages.some(
+          (m) =>
+            m.channelId === channel.id &&
+            m.thread === undefined &&
+            m.by === "user" &&
+            m.fromSession === leadBinding.threadId &&
+            m.text === "可以",
+        ),
+      );
+      expect(
+        duringSync.messages.some(
+          (m) =>
+            m.channelId === channel.id &&
+            m.thread === undefined &&
+            m.by === lead.id &&
+            m.fromSession === leadBinding.threadId &&
+            m.card?.state === "working",
+        ),
+      ).toBe(true);
+
+      // Complete the native session run.
+      turnItemsByThread.set(leadBinding.threadId, [
+        ...(turnItemsByThread.get(leadBinding.threadId) ?? []),
+        {
+          id: "item-lobby-a1",
+          type: "assistant_message",
+          ordinal: 2,
+          runId: nativeRunId,
+          text: "好的，这就处理。",
+          streaming: false,
+        } as unknown as OrchestrationV2TurnItem,
+      ]);
+      yield* Queue.offer(events.get(leadThreadId)!, {
+        sequence: 2,
+        event: {
+          id: EventId.make("end:lobby-native-1"),
+          occurredAt: at,
+          threadId: leadThreadId,
+          type: "run.updated",
+          payload: { ...nativeRun, status: "completed" },
+        },
+      } as unknown as OrchestrationV2StoredEvent);
+
+      const afterSync = yield* waitFor((snap) =>
+        snap.messages.some(
+          (m) =>
+            m.channelId === channel.id &&
+            m.thread === undefined &&
+            m.by === lead.id &&
+            m.fromSession === leadBinding.threadId &&
+            m.card?.state === "done" &&
+            m.text.includes("好的，这就处理。"),
+        ),
+      );
+
+      // Same assistant skips its own mirrored messages, while other channel members still see them.
+      const lobbyMsgs = afterSync.messages.filter(
+        (m) => m.channelId === channel.id && m.thread === undefined,
+      );
+      expect(
+        unseenRoomMessages({
+          messages: lobbyMsgs,
+          assistantId: lead.id,
+          channelKind: "channel",
+          isTopic: false,
+          isFirstTurn: false,
+          lastSeenSeq: leadCard.seq,
+          sessionThreadId: leadBinding.threadId,
+        }).some((m) => m.fromSession === leadBinding.threadId),
+      ).toBe(false);
+      expect(
+        unseenRoomMessages({
+          messages: lobbyMsgs,
+          assistantId: dev.id,
+          channelKind: "channel",
+          isTopic: false,
+          isFirstTurn: false,
+          lastSeenSeq: leadCard.seq,
+          sessionThreadId: "other-session",
+        }).some((m) => m.fromSession === leadBinding.threadId),
+      ).toBe(true);
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
 it.effect(
   "reflects active session subagents in live message status and holds completion until wake run finishes",
   () =>
