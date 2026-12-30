@@ -11,6 +11,7 @@ import {
   Maximize2Icon,
   Minimize2Icon,
   MoreHorizontalIcon,
+  PanelRightIcon,
   PencilIcon,
   RefreshCwIcon,
   RotateCcwIcon,
@@ -30,6 +31,7 @@ import {
   MenuSubTrigger,
   MenuTrigger,
 } from "~/components/ui/menu";
+import { Toggle } from "~/components/ui/toggle";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 
 import { isElectron } from "~/env";
@@ -74,6 +76,10 @@ export function ThreadPanel(props: {
   readonly standalone?: boolean;
   readonly onToggleExpand?: () => void;
   readonly onOpenStandalone?: () => void;
+  readonly rightPanelOpen?: boolean;
+  readonly showRightPanelToggle?: boolean;
+  readonly rightPanelShortcutLabel?: string | null | undefined;
+  readonly onToggleRightPanel?: () => void;
   readonly onRestoreDraftRef?: ((restore: (text: string) => boolean) => void) | undefined;
   /** The page runs on made-up content; nothing is uploaded. */
   readonly demo?: boolean;
@@ -536,6 +542,24 @@ export function ThreadPanel(props: {
               )}
             </MenuPopup>
           </Menu>
+          {props.showRightPanelToggle && props.onToggleRightPanel !== undefined && (
+            <Toggle
+              size="sm"
+              pressed={props.rightPanelOpen === true}
+              onPressedChange={props.onToggleRightPanel}
+              aria-label="展开 / 收起右侧面板"
+              data-right-panel-toggle=""
+              data-tip={
+                props.rightPanelShortcutLabel
+                  ? `展开 / 收起右侧面板 (${props.rightPanelShortcutLabel})`
+                  : "展开 / 收起右侧面板"
+              }
+              data-tip-pos="below"
+              data-tip-align="end"
+            >
+              <PanelRightIcon className="size-4" />
+            </Toggle>
+          )}
           {!standalone && (
             <button
               type="button"

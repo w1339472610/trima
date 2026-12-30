@@ -17,6 +17,7 @@ import {
   resolveTopicState,
   roomLatestSeq,
   roomMessage,
+  spaceAllTopics,
   spaceMessageTopics,
   spaceSettledTopics,
   spaceSubscribedTopics,
@@ -829,6 +830,34 @@ describe("isTopicSubscribed / spaceSubscribedTopics", () => {
     expect(spaceMessageTopics(space).map((topic) => topic.key)).toEqual(["ch-lobby:20"]);
     expect(spaceSubscribedTopics(space).map((topic) => topic.key)).toEqual(["ch-lobby:20"]);
     expect(spaceSettledTopics(space).map((topic) => topic.key)).toEqual(["ch-lobby:10"]);
+  });
+
+  it("ignores orphaned topicSubscriptions and archivedTopics with no messages or tasks", () => {
+    const space = baseSpace({
+      topicSubscriptions: {
+        "dm-xiaohei:1": true,
+        "deleted-channel:99": true,
+        "ch-lobby:999": true,
+      },
+      archivedTopics: {
+        "deleted-channel:100": true,
+        "ch-lobby:998": true,
+      },
+    });
+
+    expect(spaceAllTopics(space).map((topic) => topic.key)).toEqual([
+      "ch-lobby:10",
+      "dm-xiaohei:1",
+    ]);
+    expect(spaceMessageTopics(space).map((topic) => topic.key)).toEqual([
+      "ch-lobby:10",
+      "dm-xiaohei:1",
+    ]);
+    expect(spaceSubscribedTopics(space).map((topic) => topic.key)).toEqual([
+      "ch-lobby:10",
+      "dm-xiaohei:1",
+    ]);
+    expect(spaceSettledTopics(space)).toEqual([]);
   });
 });
 

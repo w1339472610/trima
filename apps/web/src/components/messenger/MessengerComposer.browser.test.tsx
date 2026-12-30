@@ -4,6 +4,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import "./messenger.css";
 import { MessengerComposer } from "./MessengerComposer";
+import { resetMessengerComposerDrafts } from "./messengerDraftStore";
 import {
   ME,
   type MxActions,
@@ -86,6 +87,15 @@ const actions = (send: MxActions["send"]): MxActions => ({
   openSession: vi.fn(),
 });
 
+function useCleanDrafts() {
+  resetMessengerComposerDrafts();
+  return {
+    [Symbol.dispose]() {
+      resetMessengerComposerDrafts();
+    },
+  };
+}
+
 async function mount(
   room: MxRoom,
   send: MxActions["send"] = vi.fn(),
@@ -93,6 +103,7 @@ async function mount(
   onAssistantMentionRef?: (mention: (assistantId: string) => boolean) => void,
   onRestoreDraftRef?: (restore: (text: string) => boolean) => void,
 ) {
+  resetMessengerComposerDrafts();
   const screen = await render(
     <div className="mx-root">
       <MessengerComposer
@@ -466,4 +477,95 @@ it("steers by default on Enter and queues on Mod+Enter when sessionBusy is true"
     await userEvent.keyboard("{Meta>}{Enter}{/Meta}");
   }
   expect(send).toHaveBeenLastCalledWith(channel.id, "排队发一条", 8, undefined, "queue");
+});
+
+it("preserves separate drafts when switching rooms on the same mounted composer", async () => {
+  using _drafts = useCleanDrafts();
+  const send = vi.fn().mockResolvedValue(null);
+  const view = (room: MxRoom) => (
+    <div className="mx-root">
+      <MessengerComposer space={space} room={room} actions={actions(send)} userName="你" />
+    </div>
+  );
+  await using screen = await render(view(channel), { router: "/" });
+
+  const input = screen.getByRole("combobox");
+  await userEvent.click(input);
+  await userEvent.keyboard("频道里的草稿");
+  await expect.element(input).toHaveTextContent("频道里的草稿");
+
+  await screen.rerender(view(dm));
+  await expect.element(input).toHaveTextContent("");
+  await userEvent.click(input);
+  await userEvent.keyboard("私聊里的草稿");
+  await expect.element(input).toHaveTextContent("私聊里的草稿");
+
+  await screen.rerender(view(channel));
+  await expect.element(input).toHaveTextContent("频道里的草稿");
+
+  await screen.rerender(view(dm));
+  await expect.element(input).toHaveTextContent("私聊里的草稿");
+
+  await userEvent.click(input);
+  await userEvent.keyboard("{Enter}");
+  expect(send).toHaveBeenCalledWith(dm.id, "私聊里的草稿", undefined, undefined);
+  await expect.element(input).toHaveTextContent("");
+
+  await screen.rerender(view(channel));
+  await expect.element(input).toHaveTextContent("频道里的草稿");
+});
+
+it("preserves separate drafts when switching topics and remounting composers", async () => {
+  using _drafts = useCleanDrafts();
+  const send = vi.fn().mockResolvedValue(null);
+  await using topicOne = await render(
+    <div className="mx-root">
+      <MessengerComposer
+        key={`composer-${channel.id}-1`}
+        space={space}
+        room={channel}
+        thread={1}
+        actions={actions(send)}
+        userName="你"
+      />
+    </div>,
+    { router: "/" },
+  );
+  await userEvent.click(topicOne.getByRole("combobox"));
+  await userEvent.keyboard("话题1草稿");
+  await expect.element(topicOne.getByRole("combobox")).toHaveTextContent("话题1草稿");
+  await topicOne.unmount();
+
+  await using topicTwo = await render(
+    <div className="mx-root">
+      <MessengerComposer
+        key={`composer-${channel.id}-2`}
+        space={space}
+        room={channel}
+        thread={2}
+        actions={actions(send)}
+        userName="你"
+      />
+    </div>,
+    { router: "/" },
+  );
+  await expect.element(topicTwo.getByRole("combobox")).toHaveTextContent("");
+  await userEvent.click(topicTwo.getByRole("combobox"));
+  await userEvent.keyboard("话题2草稿");
+  await topicTwo.unmount();
+
+  await using topicOneAgain = await render(
+    <div className="mx-root">
+      <MessengerComposer
+        key={`composer-${channel.id}-1`}
+        space={space}
+        room={channel}
+        thread={1}
+        actions={actions(send)}
+        userName="你"
+      />
+    </div>,
+    { router: "/" },
+  );
+  await expect.element(topicOneAgain.getByRole("combobox")).toHaveTextContent("话题1草稿");
 });

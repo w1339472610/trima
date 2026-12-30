@@ -784,6 +784,23 @@ function removeArchivedTopicKeys(
   return changed ? next : archivedTopics;
 }
 
+function omitRecordKeys<T>(
+  record: Readonly<Record<string, T>> | undefined,
+  shouldOmit: (key: string) => boolean,
+): Readonly<Record<string, T>> | undefined {
+  if (record === undefined) return undefined;
+  let changed = false;
+  const next: Record<string, T> = {};
+  for (const [key, value] of Object.entries(record)) {
+    if (shouldOmit(key)) {
+      changed = true;
+      continue;
+    }
+    next[key] = value;
+  }
+  return changed ? next : record;
+}
+
 function reopenArchivedTopicTasks(
   state: BotStoredState,
   channelId: string,
@@ -9013,6 +9030,7 @@ ${unseenTopicHistory}
         if (hasLiveTurn || hasActiveTask) {
           return yield* fail("请先停止当前任务");
         }
+        const topicPrefix = `${channel.id}:`;
         yield* mutate((latest) => {
           const nextRoutines = latest.routines?.map((routine) => {
             if (routine.delivery !== "channel" || routine.deliveryChannelId !== channel.id) {
@@ -9031,6 +9049,15 @@ ${unseenTopicHistory}
               const { originChannelId: _, ...rest } = task;
               return rest;
             });
+          const nextTopicSubscriptions = omitRecordKeys(latest.topicSubscriptions, (key) =>
+            key.startsWith(topicPrefix),
+          );
+          const nextArchivedTopics = omitRecordKeys(latest.archivedTopics, (key) =>
+            key.startsWith(topicPrefix),
+          );
+          const nextTopicTitles = omitRecordKeys(latest.topicTitles, (key) =>
+            key.startsWith(topicPrefix),
+          );
           return [
             undefined,
             {
@@ -9045,6 +9072,11 @@ ${unseenTopicHistory}
               tasks: nextTasks,
               inbox: latest.inbox.filter((item) => item.channelId !== channel.id),
               ...(nextRoutines !== undefined ? { routines: nextRoutines } : {}),
+              ...(nextTopicSubscriptions !== undefined
+                ? { topicSubscriptions: nextTopicSubscriptions }
+                : {}),
+              ...(nextArchivedTopics !== undefined ? { archivedTopics: nextArchivedTopics } : {}),
+              ...(nextTopicTitles !== undefined ? { topicTitles: nextTopicTitles } : {}),
             },
           ] as const;
         });
@@ -9087,22 +9119,15 @@ ${unseenTopicHistory}
               const { originChannelId: _, ...rest } = task;
               return rest;
             });
-          const nextTopicSubscriptions =
-            latest.topicSubscriptions === undefined
-              ? undefined
-              : Object.fromEntries(
-                  Object.entries(latest.topicSubscriptions).filter(
-                    ([key]) => !key.startsWith(topicPrefix),
-                  ),
-                );
-          const nextArchivedTopics =
-            latest.archivedTopics === undefined
-              ? undefined
-              : Object.fromEntries(
-                  Object.entries(latest.archivedTopics).filter(
-                    ([key]) => !key.startsWith(topicPrefix),
-                  ),
-                );
+          const nextTopicSubscriptions = omitRecordKeys(latest.topicSubscriptions, (key) =>
+            key.startsWith(topicPrefix),
+          );
+          const nextArchivedTopics = omitRecordKeys(latest.archivedTopics, (key) =>
+            key.startsWith(topicPrefix),
+          );
+          const nextTopicTitles = omitRecordKeys(latest.topicTitles, (key) =>
+            key.startsWith(topicPrefix),
+          );
           return [
             undefined,
             {
@@ -9120,6 +9145,7 @@ ${unseenTopicHistory}
                 ? { topicSubscriptions: nextTopicSubscriptions }
                 : {}),
               ...(nextArchivedTopics !== undefined ? { archivedTopics: nextArchivedTopics } : {}),
+              ...(nextTopicTitles !== undefined ? { topicTitles: nextTopicTitles } : {}),
             },
           ] as const;
         });
@@ -9642,22 +9668,36 @@ ${unseenTopicHistory}
         const state = yield* Ref.get(stateRef);
         const existing = findMessage(state, input.channelId, input.seq);
         if (existing === undefined) return yield* fail("找不到这条消息。");
-        yield* mutate(
-          (latest) =>
-            [
-              undefined,
-              {
-                ...latest,
-                messages: latest.messages.filter(
-                  (message) =>
-                    !(
-                      message.channelId === input.channelId &&
-                      (message.seq === input.seq || message.thread === input.seq)
-                    ),
-                ),
-              },
-            ] as const,
-        );
+        const topicKey = `${input.channelId}:${input.seq}`;
+        yield* mutate((latest) => {
+          const nextTopicSubscriptions = omitRecordKeys(
+            latest.topicSubscriptions,
+            (key) => key === topicKey,
+          );
+          const nextArchivedTopics = omitRecordKeys(
+            latest.archivedTopics,
+            (key) => key === topicKey,
+          );
+          const nextTopicTitles = omitRecordKeys(latest.topicTitles, (key) => key === topicKey);
+          return [
+            undefined,
+            {
+              ...latest,
+              messages: latest.messages.filter(
+                (message) =>
+                  !(
+                    message.channelId === input.channelId &&
+                    (message.seq === input.seq || message.thread === input.seq)
+                  ),
+              ),
+              ...(nextTopicSubscriptions !== undefined
+                ? { topicSubscriptions: nextTopicSubscriptions }
+                : {}),
+              ...(nextArchivedTopics !== undefined ? { archivedTopics: nextArchivedTopics } : {}),
+              ...(nextTopicTitles !== undefined ? { topicTitles: nextTopicTitles } : {}),
+            },
+          ] as const;
+        });
         return yield* current;
       }
       case "answerCard": {

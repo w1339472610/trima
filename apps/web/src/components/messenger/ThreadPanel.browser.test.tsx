@@ -1030,3 +1030,55 @@ it("displays the topic title inline, renames plain topics via header click, and 
   await userEvent.click(standaloneButton);
   expect(onOpenStandalone).toHaveBeenCalledOnce();
 });
+
+it("shows the right panel toggle when standalone or expanded", async () => {
+  const actions = makeActions();
+  const onToggleRightPanel = vi.fn();
+  const root: MxMessage = {
+    seq: 88,
+    roomId: ROOM.id,
+    by: "lead",
+    at: 1_000,
+    text: "独立打开的话题",
+    kind: "answer",
+  };
+  const space: MxSpace = {
+    now: 2_000,
+    assistants: [LEAD, CODER],
+    rooms: [ROOM],
+    messages: [root],
+  };
+
+  await using screen = await render(
+    <div className="mx-root" style={{ width: 640, height: 600 }}>
+      <ThreadPanel
+        space={space}
+        room={ROOM}
+        sessions={[]}
+        root={root}
+        now={2_000}
+        userName="你"
+        actions={actions}
+        standalone
+        expanded
+        rightPanelOpen={false}
+        showRightPanelToggle
+        rightPanelShortcutLabel="⌘\\"
+        onToggleRightPanel={onToggleRightPanel}
+      />
+    </div>,
+    { router: false },
+  );
+
+  const toggle = screen.getByRole("button", { name: "展开 / 收起右侧面板" });
+  const moreButton = screen.getByRole("button", { name: "更多" }).first();
+  await expect.element(toggle).toBeVisible();
+  expect(
+    Boolean(
+      moreButton.element().compareDocumentPosition(toggle.element()) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    ),
+  ).toBe(true);
+  await userEvent.click(toggle);
+  expect(onToggleRightPanel).toHaveBeenCalledOnce();
+});

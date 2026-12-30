@@ -922,6 +922,11 @@ function spaceTopicViews(space: MxSpace): Array<MxSubscribedTopic> {
     });
     const effectiveStatus = topicState.status ?? entry.task?.status;
     const primaryTask = entry.task ?? topicState.primaryTask;
+    // Skip orphaned/unloaded topic metadata entries that have no root message,
+    // no replies, and no task (otherwise they render as "话题" at 1970-01-01).
+    if (root === undefined && topicState.replies.length === 0 && primaryTask === undefined) {
+      continue;
+    }
     const title = resolveTopicTitle(space, entry.roomId, entry.recordSeq, {
       root,
       task: primaryTask,

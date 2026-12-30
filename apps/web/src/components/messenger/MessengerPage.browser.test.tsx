@@ -334,24 +334,99 @@ it("opens assistant settings when clicking an assistant avatar in a channel with
       .not.toBeInTheDocument();
   }
 
-  // 2. Clicking an assistant avatar inside a topic thread drawer
+  // 2. Clicking an assistant avatar inside a topic thread drawer keeps the topic split on the left
   {
-    const { screen } = await renderStatefulMessengerPage({ channel: "general", thread: 2 });
+    const { screen, onSearchSpy } = await renderStatefulMessengerPage({
+      channel: "general",
+      thread: 2,
+    });
     await using _screen = screen;
 
     const threadDrawer = document.querySelector<HTMLElement>('.mx-drawer[data-kind="thread"]');
+    const convMain = document.querySelector<HTMLElement>(".mx-conv-main");
     expect(threadDrawer).not.toBeNull();
+    expect(convMain).not.toBeNull();
+
     const avatarButton = threadDrawer!.querySelector<HTMLButtonElement>(
       '[data-chat-msg="3"] button.mx-avatar-btn',
     );
     expect(avatarButton).not.toBeNull();
     await userEvent.click(avatarButton!);
 
-    await expect.element(screen.getByRole("complementary", { name: "助手设置" })).toBeVisible();
+    const settingsDrawer = screen.getByRole("complementary", { name: "助手设置" });
+    await expect.element(settingsDrawer).toBeVisible();
     await expect
       .element(screen.getByRole("complementary", { name: "频道设置" }))
       .not.toBeInTheDocument();
+    expect(window.getComputedStyle(convMain!).display).toBe("none");
+    expect(window.getComputedStyle(threadDrawer!).display).not.toBe("none");
+    expect(onSearchSpy).toHaveBeenLastCalledWith({
+      channel: "general",
+      thread: 2,
+      settings: "1",
+      assistant: "lead",
+    });
+
+    await userEvent.click(settingsDrawer.getByRole("button", { name: "关闭面板" }));
+    await expect.element(settingsDrawer).not.toBeInTheDocument();
+    expect(onSearchSpy).toHaveBeenLastCalledWith({
+      channel: "general",
+      thread: 2,
+    });
   }
+});
+
+it("opens assistant settings in the right sidebar beside a standalone topic and stays in the topic on close", async () => {
+  const { screen, onSearchSpy } = await renderStatefulMessengerPage({
+    channel: "general",
+    thread: 2,
+    solo: "1",
+  });
+  await using _screen = screen;
+
+  const threadDrawer = document.querySelector<HTMLElement>('.mx-drawer[data-kind="thread"]');
+  const convMain = document.querySelector<HTMLElement>(".mx-conv-main");
+  expect(threadDrawer).not.toBeNull();
+  expect(convMain).not.toBeNull();
+  expect(window.getComputedStyle(convMain!).display).toBe("none");
+
+  const avatarButton = threadDrawer!.querySelector<HTMLButtonElement>(
+    '[data-chat-msg="3"] button.mx-avatar-btn',
+  );
+  expect(avatarButton).not.toBeNull();
+  await userEvent.click(avatarButton!);
+
+  const settingsDrawerLocator = screen.getByRole("complementary", { name: "助手设置" });
+  await expect.element(settingsDrawerLocator).toBeVisible();
+  expect(onSearchSpy).toHaveBeenLastCalledWith({
+    channel: "general",
+    thread: 2,
+    solo: "1",
+    settings: "1",
+    assistant: "lead",
+  });
+
+  const settingsDrawer = document.querySelector<HTMLElement>('.mx-drawer[data-kind="tasks"]');
+  expect(settingsDrawer).not.toBeNull();
+  expect(window.getComputedStyle(convMain!).display).toBe("none");
+  expect(window.getComputedStyle(threadDrawer!).display).not.toBe("none");
+
+  const threadRect = threadDrawer!.getBoundingClientRect();
+  const settingsRect = settingsDrawer!.getBoundingClientRect();
+  expect(threadRect.width).toBeGreaterThan(300);
+  expect(settingsRect.width).toBeGreaterThanOrEqual(300);
+  expect(settingsRect.left).toBeGreaterThanOrEqual(threadRect.right - 2);
+
+  await userEvent.click(settingsDrawerLocator.getByRole("button", { name: "关闭面板" }));
+
+  await expect.element(settingsDrawerLocator).not.toBeInTheDocument();
+  expect(window.getComputedStyle(convMain!).display).toBe("none");
+  expect(window.getComputedStyle(threadDrawer!).display).not.toBe("none");
+  expect(onSearchSpy).toHaveBeenLastCalledWith({
+    channel: "general",
+    thread: 2,
+    solo: "1",
+  });
 });
 
 it("opens assistant settings when clicking an assistant inside channel settings drawer", async () => {

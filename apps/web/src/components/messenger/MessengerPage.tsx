@@ -406,19 +406,29 @@ export function MessengerPage(props: {
   }, [reportSessionPresent, sessionPresent]);
   const hasThread = panel === "thread" && root !== undefined;
   const standaloneTopic = hasThread && search.solo === "1";
-  const showingTopic = (panel === "thread" || panel === "chain") && !showingSession;
+  const showingTopicSettings =
+    !showingSession &&
+    hasThread &&
+    search.settings === "1" &&
+    (settingsAssistantId !== null || search.create === "assistant" || room?.kind === "dm");
+  const showingRightDrawer = showingSession || showingTopicSettings;
+  const showingTopic = (panel === "thread" || panel === "chain") && !showingRightDrawer;
   const availableWidth = deskWidth ?? Infinity;
   const topicFillsConversation =
     showingTopic && availableWidth < DRAWER_WIDTH_MIN + MAIN_CONVERSATION_MIN_WIDTH;
-  const sessionFillsTopic =
+  const rightDrawerFillsTopic =
     !sidebarIsMobile &&
     hasThread &&
-    showingSession &&
+    showingRightDrawer &&
     availableWidth < DRAWER_WIDTH_MIN + MAIN_CONVERSATION_MIN_WIDTH;
-  const topicSessionSplit = hasThread && showingSession && !sidebarIsMobile && !sessionFillsTopic;
+  const topicSplit = hasThread && showingRightDrawer && !sidebarIsMobile && !rightDrawerFillsTopic;
   const drawerFraction =
-    !showingSession && panel === "settings" ? 0.38 : narrowDrawerLayout ? 0.44 : 0.46;
-  const splitDrawer = showingTopic || topicSessionSplit;
+    !showingSession && (panel === "settings" || showingTopicSettings)
+      ? 0.38
+      : narrowDrawerLayout
+        ? 0.44
+        : 0.46;
+  const splitDrawer = showingTopic || topicSplit;
   const proportionalWidth = Math.floor(availableWidth * drawerFraction);
   const defaultWidth = Math.min(narrowDrawerLayout ? 420 : DRAWER_WIDTH_DEFAULT, proportionalWidth);
   const minWidth = splitDrawer ? DRAWER_WIDTH_MIN : Math.min(DRAWER_WIDTH_MIN, defaultWidth);
@@ -554,7 +564,15 @@ export function MessengerPage(props: {
       go(
         room === undefined
           ? { settings: "1", assistant: assistantId }
-          : { channel: room.id, settings: "1", assistant: assistantId },
+          : hasThread
+            ? {
+                channel: room.id,
+                thread: root.seq,
+                ...(standaloneTopic ? { solo: "1" } : {}),
+                settings: "1",
+                assistant: assistantId,
+              }
+            : { channel: room.id, settings: "1", assistant: assistantId },
         sidebarIsMobile ? { replace: false } : undefined,
       );
     },
@@ -1619,12 +1637,12 @@ export function MessengerPage(props: {
 
   const hasDrawer = showingSession || panel !== "none";
   const resizableDrawer =
-    !sidebarIsMobile && (!showingSession || topicSessionSplit) && hasDrawer && deskWidth !== null;
+    !sidebarIsMobile && (!showingSession || topicSplit) && hasDrawer && deskWidth !== null;
   const expandedDrawer =
     hasDrawer &&
     (sidebarIsMobile ||
-      sessionFillsTopic ||
-      (!showingSession && (drawerExpanded || topicFillsConversation || standaloneTopic)));
+      rightDrawerFillsTopic ||
+      (!showingRightDrawer && (drawerExpanded || topicFillsConversation || standaloneTopic)));
 
   return (
     <FlashContext.Provider value={flash}>
@@ -1644,7 +1662,7 @@ export function MessengerPage(props: {
               data-with-drawer={hasDrawer || undefined}
               data-drawer-resizable={resizableDrawer || undefined}
               data-drawer-expanded={expandedDrawer ? "true" : undefined}
-              data-topic-session={topicSessionSplit ? "true" : undefined}
+              data-topic-session={topicSplit ? "true" : undefined}
               style={{ [RESIZABLE_WIDTH_PROPERTY]: `${drawerWidth}px` } as CSSProperties}
             >
               <MessengerConversation
@@ -1656,7 +1674,7 @@ export function MessengerPage(props: {
                 userName="你"
                 actions={actions}
                 replyTo={replyTo}
-                settingsOpen={panel === "settings"}
+                settingsOpen={panel === "settings" || showingTopicSettings}
                 mediaOpen={panel === "media"}
                 noticeOpen={panel === "notice"}
                 searchOpen={panel === "search"}
@@ -1732,7 +1750,7 @@ export function MessengerPage(props: {
                 }}
                 demo={isMock}
               />
-              {hasThread && !sessionFillsTopic && (
+              {hasThread && !rightDrawerFillsTopic && (
                 <ThreadPanel
                   key={`${room.id}:${root.seq}`}
                   space={space}
@@ -1744,12 +1762,25 @@ export function MessengerPage(props: {
                   now={now}
                   userName="你"
                   actions={actions}
-                  expanded={expandedDrawer || topicSessionSplit}
+                  expanded={expandedDrawer || topicSplit}
                   standalone={standaloneTopic}
+                  rightPanelOpen={globalRightPanelOpen}
+                  showRightPanelToggle={
+                    expandedDrawer &&
+                    !sidebarIsMobile &&
+                    !inlineRightPanelOpen &&
+                    globalPanelRef !== null
+                  }
+                  rightPanelShortcutLabel={rightPanelShortcutLabel}
+                  onToggleRightPanel={() => {
+                    if (globalPanelRef) {
+                      useRightPanelStore.getState().toggleVisibility(globalPanelRef);
+                    }
+                  }}
                   onRestoreDraftRef={(restore) => {
                     threadRestoreDraftRef.current = restore;
                   }}
-                  {...(sidebarIsMobile || standaloneTopic || showingSession
+                  {...(sidebarIsMobile || standaloneTopic || showingRightDrawer
                     ? {}
                     : {
                         onOpenStandalone: () => {
@@ -1778,7 +1809,7 @@ export function MessengerPage(props: {
                   threadId={activeSessionThreadId}
                   title={sessionTarget?.kind === "thread" ? sessionTarget.title : undefined}
                   subtitle={sessionTarget?.kind === "thread" ? sessionTarget.subtitle : undefined}
-                  canBack={hasThread && !topicSessionSplit}
+                  canBack={hasThread && !topicSplit}
                   syncEnabled={space.syncSessionMessages !== false}
                   onToggleSync={(enabled) => {
                     actions.setSessionSync?.(enabled);
@@ -1878,8 +1909,9 @@ export function MessengerPage(props: {
                 />
               )}
               {!showingSession &&
-                panel === "settings" &&
-                (room.kind === "channel" &&
+                (panel === "settings" || showingTopicSettings) &&
+                (!showingTopicSettings &&
+                room.kind === "channel" &&
                 search.channel !== undefined &&
                 search.create !== "assistant" &&
                 settingsAssistantId === null ? (
@@ -1911,9 +1943,16 @@ export function MessengerPage(props: {
                     createAssistant={search.create === "assistant"}
                     onLeaveCreate={() =>
                       go(
-                        search.channel !== undefined
-                          ? { channel: room.id, settings: "1" }
-                          : { settings: "1" },
+                        hasThread
+                          ? {
+                              channel: room.id,
+                              thread: root.seq,
+                              ...(standaloneTopic ? { solo: "1" } : {}),
+                              settings: "1",
+                            }
+                          : search.channel !== undefined
+                            ? { channel: room.id, settings: "1" }
+                            : { settings: "1" },
                       )
                     }
                     onCreatedAssistant={(assistantId) => {
@@ -1923,6 +1962,14 @@ export function MessengerPage(props: {
                     onClearHistory={(roomId) => actions.clearChannelHistory?.(roomId)}
                     onClose={() => {
                       setSettingsInitialRoutineId(null);
+                      if (showingTopicSettings && hasThread) {
+                        go({
+                          channel: room.id,
+                          thread: root.seq,
+                          ...(standaloneTopic ? { solo: "1" } : {}),
+                        });
+                        return;
+                      }
                       actions.closePanel();
                     }}
                   />

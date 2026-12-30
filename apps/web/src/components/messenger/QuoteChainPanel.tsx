@@ -167,6 +167,7 @@ export function QuoteChainPanel(props: {
       </div>
       <MessengerComposer
         key={`chain-composer-${props.room.id}-${root.seq}`}
+        draftKey={`bot:${props.room.id}:chain:${root.seq}`}
         space={space}
         room={props.room}
         environmentId={props.environmentId}

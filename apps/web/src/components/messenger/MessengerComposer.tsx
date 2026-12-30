@@ -50,6 +50,12 @@ import {
   type ActiveEditorMention,
   type MessengerPromptEditorHandle,
 } from "./MessengerPromptEditor";
+import {
+  composerDraftKey,
+  getMessengerComposerDraft,
+  patchMessengerComposerDraft,
+  type MessengerComposerFileRef,
+} from "./messengerDraftStore";
 import { useFlash } from "./messengerContext";
 import {
   ME,
@@ -125,6 +131,8 @@ export function MessengerComposer(props: {
   readonly onCancelReply?: () => void;
   /** Writes into a topic. */
   readonly thread?: number;
+  /** Overrides the default per-room/per-topic draft persistence key. */
+  readonly draftKey?: string;
   /** Quotes someone's highlighted text into this input. */
   readonly onQuoteRef?: (quote: (text: string) => boolean) => void;
   /** Registers the channel composer's assistant-mention callback. */
@@ -142,17 +150,54 @@ export function MessengerComposer(props: {
   const pickerId = useId();
   const { resolvedTheme } = useTheme();
   const stageBackdropVariant = useSidebarStageBackdropVariant(useEnvironmentIdentificationMode());
-  const [text, setText] = useState("");
+  const draftKey = props.draftKey ?? composerDraftKey(room.id, props.thread);
+  const activeDraftKeyRef = useRef(draftKey);
+  const [initialDraft] = useState(() => getMessengerComposerDraft(draftKey));
+  const [text, setText] = useState(initialDraft.text);
   const [picker, setPicker] = useState<MentionPickerState>(EMPTY_MENTION_PICKER);
-  const [images, setImages] = useState<ComposerImageAttachment[]>([]);
-  const [files, setFiles] = useState<ComposerFileAttachment[]>([]);
+  const [images, setImages] = useState<ComposerImageAttachment[]>(() => [...initialDraft.images]);
+  const [files, setFiles] = useState<ComposerFileAttachment[]>(() => [...initialDraft.files]);
   const [sending, setSending] = useState(false);
-  const [fileRefs, setFileRefs] = useState<ReadonlyArray<{ path: string; name: string }>>([]);
+  const [fileRefs, setFileRefs] = useState<ReadonlyArray<MessengerComposerFileRef>>(
+    () => initialDraft.fileRefs,
+  );
   const trayRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<MessengerPromptEditorHandle>(null);
   const draftRevision = useRef(0);
   const editorWrapRef = useRef<HTMLDivElement>(null);
   const attachInputRef = useRef<HTMLInputElement>(null);
+  const updateDraftImages = (
+    targetKey: string,
+    updater: (current: ReadonlyArray<ComposerImageAttachment>) => ComposerImageAttachment[],
+  ) => {
+    const next = updater(getMessengerComposerDraft(targetKey).images);
+    patchMessengerComposerDraft(targetKey, { images: next });
+    if (activeDraftKeyRef.current === targetKey) {
+      setImages(next);
+    }
+  };
+  const updateDraftFiles = (
+    targetKey: string,
+    updater: (current: ReadonlyArray<ComposerFileAttachment>) => ComposerFileAttachment[],
+  ) => {
+    const next = updater(getMessengerComposerDraft(targetKey).files);
+    patchMessengerComposerDraft(targetKey, { files: next });
+    if (activeDraftKeyRef.current === targetKey) {
+      setFiles(next);
+    }
+  };
+  const updateDraftFileRefs = (
+    targetKey: string,
+    updater: (
+      current: ReadonlyArray<MessengerComposerFileRef>,
+    ) => ReadonlyArray<MessengerComposerFileRef>,
+  ) => {
+    const next = updater(getMessengerComposerDraft(targetKey).fileRefs);
+    patchMessengerComposerDraft(targetKey, { fileRefs: next });
+    if (activeDraftKeyRef.current === targetKey) {
+      setFileRefs(next);
+    }
+  };
   const knownAssistants = new Set(space.assistants.map((assistant) => assistant.name));
   const composerHandleRef = useComposerHandleContext();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
@@ -261,13 +306,28 @@ export function MessengerComposer(props: {
 
   const handleTextChange = (value: string, next: ActiveEditorMention | null) => {
     draftRevision.current += 1;
+    patchMessengerComposerDraft(activeDraftKeyRef.current, { text: value });
     setText(value);
     syncMention(next, true);
   };
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- swaps the active composer draft when a mounted composer switches channels or topics
+  useEffect(() => {
+    if (activeDraftKeyRef.current === draftKey) return;
+    activeDraftKeyRef.current = draftKey;
+    draftRevision.current += 1;
+    const next = getMessengerComposerDraft(draftKey);
+    setPicker(EMPTY_MENTION_PICKER);
+    setText(next.text);
+    setImages([...next.images]);
+    setFiles([...next.files]);
+    setFileRefs(next.fileRefs);
+    editorRef.current?.setText(next.text);
+  }, [draftKey]);
+
   const speech = useEnvironmentSpeechInput({
     environmentId,
-    ownerKey: `bot:${room.id}:${props.thread ?? "main"}`,
+    ownerKey: draftKey,
     label: room.title,
     disabled: sending,
     readDraft: () => {
@@ -282,6 +342,8 @@ export function MessengerComposer(props: {
     },
     commitDraft: (nextText, selection) => {
       clearMention();
+      draftRevision.current += 1;
+      patchMessengerComposerDraft(activeDraftKeyRef.current, { text: nextText });
       setText(nextText);
       editorRef.current?.setText(nextText, selection);
       requestAnimationFrame(() => {
@@ -300,14 +362,16 @@ export function MessengerComposer(props: {
 
   const takeFiles = async (pickedFiles: ReadonlyArray<File>) => {
     if (pickedFiles.length === 0) return;
+    const targetKey = activeDraftKeyRef.current;
+    const currentDraft = getMessengerComposerDraft(targetKey);
     const sorted = sortAttachmentFiles(pickedFiles, {
-      taken: staged.length,
+      taken: currentDraft.images.length + currentDraft.files.length,
       fileStagingLimit: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
     });
     if (sorted.problem !== null) flash(sorted.problem);
     if (sorted.files.length > 0) {
       const stagedFiles = sorted.files.map(toFileAttachment);
-      setFiles((current) => [...current, ...stagedFiles]);
+      updateDraftFiles(targetKey, (current) => [...current, ...stagedFiles]);
       if (environmentId !== null) {
         for (const file of stagedFiles) {
           startAttachmentUpload({ environmentId, image: file });
@@ -318,7 +382,7 @@ export function MessengerComposer(props: {
       const prepared = await prepareImages(sorted.images);
       if (prepared.problem !== null) flash(prepared.problem);
       if (prepared.images.length > 0) {
-        setImages((current) => [...current, ...prepared.images]);
+        updateDraftImages(targetKey, (current) => [...current, ...prepared.images]);
         if (environmentId !== null) {
           for (const image of prepared.images) {
             startAttachmentUpload({ environmentId, image });
@@ -329,11 +393,12 @@ export function MessengerComposer(props: {
   };
 
   const removeStaged = (item: ComposerImageAttachment | ComposerFileAttachment) => {
+    const targetKey = activeDraftKeyRef.current;
     if (item.type === "image") {
-      setImages((current) => current.filter((image) => image.id !== item.id));
+      updateDraftImages(targetKey, (current) => current.filter((image) => image.id !== item.id));
       URL.revokeObjectURL(item.previewUrl);
     } else {
-      setFiles((current) => current.filter((file) => file.id !== item.id));
+      updateDraftFiles(targetKey, (current) => current.filter((file) => file.id !== item.id));
     }
     releaseDraftAttachment(item);
   };
@@ -345,7 +410,7 @@ export function MessengerComposer(props: {
       if (fileMatch?.[1]) {
         const path = fileMatch[1].trim();
         if (path.length === 0) return false;
-        setFileRefs((current) =>
+        updateDraftFileRefs(activeDraftKeyRef.current, (current) =>
           current.some((entry) => entry.path === path)
             ? current
             : [...current, { path, name: fileRefName(path) }],
@@ -376,6 +441,7 @@ export function MessengerComposer(props: {
     const nextText = currentDraft.trim() === "" ? draftText : `${currentDraft}\n\n${draftText}`;
     clearMention();
     draftRevision.current += 1;
+    patchMessengerComposerDraft(activeDraftKeyRef.current, { text: nextText });
     setText(nextText);
     editorRef.current?.setText(nextText, { start: nextText.length, end: nextText.length });
     requestAnimationFrame(() => {
@@ -408,9 +474,7 @@ export function MessengerComposer(props: {
     editorRef.current?.focusAt(cursor);
   });
 
-  const getAttachmentTargetKeyStable = useStableCallback(
-    () => `bot:${room.id}:${props.thread ?? "main"}`,
-  );
+  const getAttachmentTargetKeyStable = useStableCallback(() => activeDraftKeyRef.current);
 
   const readSnapshotStable = useStableCallback(() => {
     const snapshot = editorRef.current?.readSelection();
@@ -546,7 +610,11 @@ export function MessengerComposer(props: {
         ...(item.type === "image" ? { previewUrl: item.previewUrl } : {}),
       }));
     }
+    const sentDraftKey = activeDraftKeyRef.current;
     const sentRevision = draftRevision.current;
+    const sentImages = images;
+    const sentFiles = files;
+    const sentFileRefs = fileRefs;
     setSending(true);
     const failure =
       (await Promise.resolve(
@@ -565,13 +633,25 @@ export function MessengerComposer(props: {
       flash(failure);
       return;
     }
-    if (draftRevision.current === sentRevision) {
-      setText("");
-      editorRef.current?.setText("");
+    const stillOnSentDraft = activeDraftKeyRef.current === sentDraftKey;
+    if (stillOnSentDraft) {
+      if (draftRevision.current === sentRevision) {
+        patchMessengerComposerDraft(sentDraftKey, { text: "" });
+        setText("");
+        editorRef.current?.setText("");
+      }
+    } else if (getMessengerComposerDraft(sentDraftKey).text === draft) {
+      patchMessengerComposerDraft(sentDraftKey, { text: "" });
     }
-    setImages((current) => current.filter((image) => !images.includes(image)));
-    setFiles((current) => current.filter((file) => !files.includes(file)));
-    setFileRefs((current) => current.filter((reference) => !fileRefs.includes(reference)));
+    updateDraftImages(sentDraftKey, (current) =>
+      current.filter((image) => !sentImages.includes(image)),
+    );
+    updateDraftFiles(sentDraftKey, (current) =>
+      current.filter((file) => !sentFiles.includes(file)),
+    );
+    updateDraftFileRefs(sentDraftKey, (current) =>
+      current.filter((reference) => !sentFileRefs.includes(reference)),
+    );
   };
 
   const onKeyDown = (event: KeyboardEvent, active: ActiveEditorMention | null): boolean => {
@@ -724,7 +804,9 @@ export function MessengerComposer(props: {
                       className="mx-file-ref-remove"
                       aria-label={`移除引用 ${ref.name}`}
                       onClick={() =>
-                        setFileRefs((current) => current.filter((entry) => entry.path !== ref.path))
+                        updateDraftFileRefs(activeDraftKeyRef.current, (current) =>
+                          current.filter((entry) => entry.path !== ref.path),
+                        )
                       }
                     >
                       <XIcon />
@@ -820,7 +902,7 @@ export function MessengerComposer(props: {
             <div ref={editorWrapRef}>
               <MessengerPromptEditor
                 ref={editorRef}
-                initialText=""
+                initialText={initialDraft.text}
                 knownAssistants={knownAssistants}
                 placeholder={placeholder}
                 isEmpty={text.length === 0}

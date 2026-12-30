@@ -1257,28 +1257,20 @@
 }
 
 .mx-day {
-  position: sticky;
-  top: calc(var(--mx-head-h) + 8px);
-  z-index: 20;
   display: flex;
   justify-content: center;
   margin: 12px 0;
-  pointer-events: none;
 }
 
 .mx-day span {
   padding: 0 9px;
   border-radius: 999px;
-  border: 1px solid var(--mx-edge-faint);
-  background: color-mix(in oklab, var(--mx-bg, var(--background)) 82%, var(--mx-hover));
-  backdrop-filter: blur(8px);
-  box-shadow: 0 1px 4px color-mix(in oklab, var(--mx-fg-1) 8%, transparent);
+  background: var(--mx-hover);
   color: var(--mx-fg-4);
   font-family: var(--mx-mono);
   font-size: 11px;
   line-height: 19px;
   letter-spacing: 0.06em;
-  pointer-events: auto;
 }
 
 .mx-new {
