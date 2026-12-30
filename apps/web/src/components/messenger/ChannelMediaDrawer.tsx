@@ -1,8 +1,8 @@
 import type { ChatFileAttachment, EnvironmentId } from "@t3tools/contracts";
 import {
+  ArrowUpRightIcon,
   ChevronLeftIcon,
   CopyIcon,
-  ExternalLinkIcon,
   FileTextIcon,
   GlobeIcon,
   ImageIcon,
@@ -225,7 +225,7 @@ function LinkRow(props: {
           aria-label="打开链接"
           data-tip="打开链接"
         >
-          <ExternalLinkIcon className="size-3.5" />
+          <ArrowUpRightIcon className="size-3.5" />
         </a>
         <button
           type="button"

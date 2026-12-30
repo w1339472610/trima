@@ -523,12 +523,12 @@
 }
 
 .mx-icon-btn {
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   display: grid;
   place-items: center;
-  border-radius: 9px;
-  color: var(--mx-fg-3);
+  border-radius: 7px;
+  color: var(--mx-fg-5);
   transition:
     background var(--mx-dur-2) var(--mx-ease),
     color var(--mx-dur-2) var(--mx-ease);
@@ -539,9 +539,9 @@
   color: var(--mx-fg);
 }
 
-.mx-icon-btn svg {
-  width: 18px;
-  height: 18px;
+.mx-icon-btn svg:not([class*="size-"]) {
+  width: 16px;
+  height: 16px;
 }
 
 .mx-icon-btn[data-sm] {
@@ -549,7 +549,7 @@
   height: 28px;
 }
 
-.mx-icon-btn[data-sm] svg {
+.mx-icon-btn[data-sm] svg:not([class*="size-"]) {
   width: 16px;
   height: 16px;
 }
@@ -900,9 +900,9 @@
   color: var(--mx-fg);
 }
 
-.mx-head-btn svg {
-  width: 18px;
-  height: 18px;
+.mx-head-btn svg:not([class*="size-"]) {
+  width: 16px;
+  height: 16px;
 }
 
 .mx-scroll-wrap {
@@ -3724,7 +3724,7 @@
   border: 0;
   border-radius: 5px;
   background: transparent;
-  color: var(--mx-fg-3);
+  color: var(--mx-fg-5);
   cursor: pointer;
 }
 
@@ -5379,7 +5379,7 @@ button.mx-brief-fold-title:hover {
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
 }
 
 .mx-drawer-head .mx-thread-sub-btn[data-on] {

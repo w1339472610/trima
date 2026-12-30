@@ -6,9 +6,9 @@ import type {
   BotSnapshot,
 } from "@t3tools/contracts";
 import {
+  ArrowUpRightIcon,
   CheckIcon,
   CopyIcon,
-  ExternalLinkIcon,
   QrCodeIcon,
   RefreshCwIcon,
   SaveIcon,
@@ -202,9 +202,9 @@ export function FeishuBotPanel(props: {
               onClick={() => void handleCopyCode()}
             >
               {copiedCode === userCode ? (
-                <CheckIcon style={{ width: 14, height: 14 }} />
+                <CheckIcon className="size-3.5" />
               ) : (
-                <CopyIcon style={{ width: 14, height: 14 }} />
+                <CopyIcon className="size-3.5" />
               )}
             </button>
           </div>
@@ -215,7 +215,7 @@ export function FeishuBotPanel(props: {
             target="_blank"
             rel="noopener noreferrer"
           >
-            <ExternalLinkIcon style={{ width: 13, height: 13 }} />
+            <ArrowUpRightIcon className="size-3.5" />
             打开{SERVICE_LABEL[registration.service]}授权页
           </a>
           <div className="text-muted-foreground">

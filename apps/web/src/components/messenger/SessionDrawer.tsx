@@ -52,7 +52,7 @@ export function SessionDrawer(props: {
             data-tip-pos="below"
             onClick={props.onBack}
           >
-            <ChevronLeftIcon />
+            <ChevronLeftIcon className="size-4" />
           </button>
         ) : (
           <button
@@ -61,7 +61,7 @@ export function SessionDrawer(props: {
             aria-label="返回"
             onClick={props.onClose}
           >
-            <ChevronLeftIcon />
+            <ChevronLeftIcon className="size-4" />
           </button>
         )}
         <div className="mx-session-head-main">
@@ -103,7 +103,7 @@ export function SessionDrawer(props: {
           data-tip-pos="below"
           onClick={props.onPopOut}
         >
-          <ArrowUpRightIcon />
+          <ArrowUpRightIcon className="size-4" />
         </button>
         <button
           type="button"
@@ -113,7 +113,7 @@ export function SessionDrawer(props: {
           data-tip-pos="below"
           onClick={props.onClose}
         >
-          <XIcon />
+          <XIcon className="size-4" />
         </button>
       </div>
       <div className="mx-session-body">

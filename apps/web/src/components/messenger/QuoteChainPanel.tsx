@@ -91,7 +91,7 @@ export function QuoteChainPanel(props: {
           aria-label="返回"
           onClick={actions.closePanel}
         >
-          <ChevronLeftIcon />
+          <ChevronLeftIcon className="size-4" />
         </button>
         <div className="mx-thread-head-main">
           <h2 className="mx-thread-heading">引用链</h2>
@@ -111,7 +111,11 @@ export function QuoteChainPanel(props: {
               data-on={expanded || undefined}
               onClick={props.onToggleExpand}
             >
-              {expanded ? <Minimize2Icon /> : <Maximize2Icon />}
+              {expanded ? (
+                <Minimize2Icon className="size-4" />
+              ) : (
+                <Maximize2Icon className="size-4" />
+              )}
             </button>
           )}
           <button
@@ -122,7 +126,7 @@ export function QuoteChainPanel(props: {
             data-tip-pos="below"
             onClick={actions.closePanel}
           >
-            <XIcon />
+            <XIcon className="size-4" />
           </button>
         </div>
       </div>

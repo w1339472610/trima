@@ -2,15 +2,15 @@ import type { EnvironmentId, ServerProvider } from "@t3tools/contracts";
 import { splitBotMentions } from "@t3tools/shared/botMentions";
 import {
   ArrowDownIcon,
+  ArrowUpRightIcon,
   ChevronLeftIcon,
   CircleCheckIcon,
-  ExternalLinkIcon,
   Maximize2Icon,
   Minimize2Icon,
   PanelRightIcon,
   PencilIcon,
   RotateCcwIcon,
-  Share2Icon,
+  ShareIcon,
   XIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -574,7 +574,7 @@ export function ThreadPanel(props: {
                 />
               }
             >
-              <Share2Icon />
+              <ShareIcon className="size-4" />
             </MenuTrigger>
             <MenuPopup align="end">
               {space.rooms.map((target) => (
@@ -596,7 +596,7 @@ export function ThreadPanel(props: {
               data-tip-align="end"
               onClick={props.onOpenStandalone}
             >
-              <ExternalLinkIcon />
+              <ArrowUpRightIcon className="size-4" />
             </button>
           ) : (
             props.onToggleExpand !== undefined && (
@@ -610,7 +610,11 @@ export function ThreadPanel(props: {
                 data-on={expanded || undefined}
                 onClick={props.onToggleExpand}
               >
-                {expanded ? <Minimize2Icon /> : <Maximize2Icon />}
+                {expanded ? (
+                  <Minimize2Icon className="size-4" />
+                ) : (
+                  <Maximize2Icon className="size-4" />
+                )}
               </button>
             )
           )}
@@ -641,7 +645,7 @@ export function ThreadPanel(props: {
               data-tip-pos="below"
               onClick={actions.closePanel}
             >
-              <XIcon />
+              <XIcon className="size-4" />
             </button>
           )}
         </div>

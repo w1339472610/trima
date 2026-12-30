@@ -1,9 +1,9 @@
 import type { ServerProvider } from "@t3tools/contracts";
 import {
+  ArrowUpRightIcon,
   CheckCircle2Icon,
   ChevronLeftIcon,
   ClockIcon,
-  ExternalLinkIcon,
   InboxIcon,
   MessageSquareIcon,
   RotateCcwIcon,
@@ -620,7 +620,7 @@ export function TasksDrawer(props: {
                 onClick={() => actions.openThread(selectedMatter.roomId, selectedMatter.recordSeq)}
               >
                 <span>原话题对话 · 1 条（与上方结果一致）</span>
-                <ExternalLinkIcon className="size-3.5" />
+                <ArrowUpRightIcon className="size-3.5" />
               </button>
             ) : recentReplies.length > 0 ? (
               <div className="mx-inbox-orig-list">

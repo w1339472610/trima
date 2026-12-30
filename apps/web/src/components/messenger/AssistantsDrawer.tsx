@@ -23,7 +23,6 @@ import {
   SaveIcon,
   SettingsIcon,
   Trash2Icon,
-  TrashIcon,
   XIcon,
 } from "lucide-react";
 import { type CSSProperties, useEffect, useEffectEvent, useId, useRef, useState } from "react";
@@ -1214,7 +1213,7 @@ function AssistantEditor(props: {
                   setDeletion("confirm");
                 }}
               >
-                <TrashIcon style={{ width: 13, height: 13 }} />
+                <Trash2Icon className="size-3.5" />
                 删除
               </button>
             )}

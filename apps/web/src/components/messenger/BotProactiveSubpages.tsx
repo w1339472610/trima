@@ -12,7 +12,7 @@ import {
   type BotRoutineScheduleKind,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { PencilIcon, PlayIcon, PlusIcon, SaveIcon, TrashIcon } from "lucide-react";
+import { PencilIcon, PlayIcon, PlusIcon, SaveIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
 
 import { useFlash } from "./messengerContext";
@@ -780,14 +780,14 @@ export function BotRoutinesTab(props: {
                   className="mx-botset-mini-btn"
                   onClick={() => props.onEdit(routine)}
                 >
-                  <PencilIcon style={{ width: 11, height: 11 }} />
+                  <PencilIcon className="size-3" />
                 </button>
                 <button
                   type="button"
                   className="mx-botset-mini-btn"
                   onClick={() => void remove(routine)}
                 >
-                  <TrashIcon style={{ width: 11, height: 11 }} />
+                  <Trash2Icon className="size-3" />
                 </button>
               </div>
             </div>
