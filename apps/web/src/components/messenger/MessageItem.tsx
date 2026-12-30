@@ -27,6 +27,7 @@ import {
   CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  ChevronsUpDownIcon,
   ClockIcon,
   CopyIcon,
   CornerDownRightIcon,
@@ -46,7 +47,6 @@ import {
   TerminalIcon,
   Trash2Icon,
   Undo2Icon,
-  XIcon,
 } from "lucide-react";
 import { useLayoutEffect, useState, type CSSProperties, type ReactNode } from "react";
 
@@ -56,6 +56,10 @@ import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
 import type { ExpandedImagePreview } from "~/components/chat/ExpandedImagePreview";
 import { HtmlRenderFrame } from "~/components/chat/HtmlRenderFrame";
 import { ProviderInstanceIcon } from "~/components/chat/ProviderInstanceIcon";
+import {
+  ToolActivityIconView,
+  type WorkEntryIconName,
+} from "~/components/chat/TimelineToolActivityIcon";
 import {
   Menu,
   MenuItem,
@@ -195,6 +199,37 @@ function SubagentProviderIcon(props: {
   );
 }
 
+function stepIconName(k: string): WorkEntryIconName {
+  switch (k) {
+    case "think":
+      return "brain";
+    case "read":
+    case "shot":
+      return "eye";
+    case "find":
+      return "search";
+    case "edit":
+      return "square-pen";
+    case "shell":
+    case "test":
+      return "terminal";
+    case "check":
+      return "check";
+    case "web":
+      return "globe";
+    case "git":
+    case "commit":
+      return "code";
+    case "write":
+      return "message-circle";
+    case "subagent":
+      return "bot";
+    case "tool":
+    default:
+      return "wrench";
+  }
+}
+
 function StepList(props: {
   readonly trail: ReadonlyArray<{
     readonly k: string;
@@ -214,7 +249,10 @@ function StepList(props: {
       {hidden > 0 && (
         <li>
           <button type="button" className="mx-steps-earlier" onClick={() => setEarlier(true)}>
-            更早的 {hidden} 步
+            <span className="mx-step-icon" aria-hidden>
+              <ChevronsUpDownIcon className="block size-3.5 shrink-0 stroke-2 opacity-70" />
+            </span>
+            <span className="mx-step-text">更早的 {hidden} 步</span>
           </button>
         </li>
       )}
@@ -225,31 +263,41 @@ function StepList(props: {
         return (
           <li key={line.key} data-failed={step.failed || undefined}>
             {step.failed ? (
-              <span className="mx-check">
-                <XIcon />
+              <span className="mx-step-icon" aria-hidden>
+                <ToolActivityIconView
+                  icon={undefined}
+                  fallbackName="x"
+                  className="block size-3.5 shrink-0 stroke-2"
+                  muted={false}
+                />
               </span>
-            ) : step.k === "think" ? (
-              <Star still />
             ) : step.k === "subagent" ? (
-              <span className="mx-check mx-subagent-icon" data-provider-driver={step.driver}>
+              <span className="mx-step-icon mx-subagent-icon" data-provider-driver={step.driver}>
                 <SubagentProviderIcon
                   driver={step.driver}
                   providerInstanceId={step.providerInstanceId}
                 />
               </span>
             ) : (
-              <span className="mx-check">
-                <CheckIcon />
+              <span className="mx-step-icon" aria-hidden>
+                <ToolActivityIconView
+                  icon={undefined}
+                  fallbackName={stepIconName(step.k)}
+                  className="block size-3.5 shrink-0 stroke-2"
+                  muted
+                />
               </span>
             )}
-            {code ? (
-              <>
-                {line.value.slice(0, line.value.length - (step.target?.length ?? 0))}
-                <code>{step.target}</code>
-              </>
-            ) : (
-              line.value
-            )}
+            <span className="mx-step-text">
+              {code ? (
+                <>
+                  {line.value.slice(0, line.value.length - (step.target?.length ?? 0))}
+                  <code>{step.target}</code>
+                </>
+              ) : (
+                line.value
+              )}
+            </span>
           </li>
         );
       })}
@@ -422,6 +470,7 @@ function ProcessStepGroupRow(props: {
   const [open, setOpen] = useState(false);
   if (entry.steps.length === 1) {
     const step = entry.steps[0]!;
+    const label = stepDid(step);
     return (
       <div className="mx-proc-step-single" data-failed={step.failed || undefined}>
         {step.k === "subagent" ? (
@@ -436,9 +485,16 @@ function ProcessStepGroupRow(props: {
             />
           </span>
         ) : (
-          <span className="mx-proc-step-dot" aria-hidden />
+          <span className="mx-step-icon" aria-hidden>
+            <ToolActivityIconView
+              icon={undefined}
+              fallbackName={step.failed ? "x" : stepIconName(step.k)}
+              className="block size-3.5 shrink-0 stroke-2"
+              muted={!step.failed}
+            />
+          </span>
         )}
-        <span>{stepDid(step)}</span>
+        <span className="mx-step-text">{label}</span>
       </div>
     );
   }

@@ -1021,3 +1021,56 @@ it("replaces the 消息 heading with a minimal machine switcher dropdown when mu
 
   expect(onSwitchMachine).toHaveBeenCalledExactlyOnceWith(serverEnvId);
 });
+
+it("truncates long machine names without overlapping the group toggle or header actions", async () => {
+  const localEnvId = "env-local" as EnvironmentId;
+  const serverEnvId = "env-server" as EnvironmentId;
+  const longLabel = "dev-yenpdkhybk4c5qxtd1234567890-extra-long-host";
+
+  await using screen = await render(
+    <div style={{ width: 240 }}>
+      <MessengerList
+        space={space}
+        now={200}
+        roomId={room.id}
+        machines={[
+          { environmentId: localEnvId, label: longLabel, connected: true, space },
+          { environmentId: serverEnvId, label: "服务器", connected: true, space },
+        ]}
+        activeEnvironmentId={localEnvId}
+        onSwitchMachine={vi.fn()}
+        onOpenRoom={vi.fn()}
+        onOpenThread={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onCreateChannel={vi.fn()}
+        onCreateAssistant={vi.fn()}
+        onDeleteRoom={vi.fn()}
+      />
+    </div>,
+    { router: false },
+  );
+
+  const toggle = screen.container.querySelector(".mx-v2-head-left > .mx-v2-group-toggle");
+  const switcher = screen.container.querySelector(".mx-v2-head-left .mx-v2-machine-title-switch");
+  const labelEl = screen.container.querySelector(".mx-v2-machine-title-text");
+  const actions = screen.container.querySelector(".mx-v2-head-actions");
+
+  expect(toggle).not.toBeNull();
+  expect(switcher).not.toBeNull();
+  expect(labelEl).not.toBeNull();
+  expect(actions).not.toBeNull();
+
+  const toggleRect = toggle!.getBoundingClientRect();
+  const switcherRect = switcher!.getBoundingClientRect();
+  const actionsRect = actions!.getBoundingClientRect();
+
+  expect(toggleRect.width).toBeGreaterThanOrEqual(20);
+  expect(toggleRect.right).toBeLessThanOrEqual(switcherRect.left + 0.5);
+  expect(switcherRect.right).toBeLessThanOrEqual(actionsRect.left + 0.5);
+  expect(labelEl!.scrollWidth).toBeGreaterThan(labelEl!.clientWidth);
+
+  await userEvent.click(switcher!);
+  const dropdown = screen.container.querySelector(".mx-v2-machine-dropdown");
+  expect(dropdown).not.toBeNull();
+  expect(dropdown!.getBoundingClientRect().width).toBeLessThanOrEqual(260);
+});

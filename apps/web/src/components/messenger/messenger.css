@@ -2421,42 +2421,94 @@
   height: 11px;
 }
 
+.mx-bubble[data-kind="live"] > .mx-work-body {
+  margin: 6px 0 0;
+  padding: 6px 0 0;
+  border-top: 1px solid var(--mx-edge-faint);
+  border-bottom: 0;
+}
+
 .mx-steps {
-  margin: 4px 0 0;
+  margin: 2px 0 0;
   padding: 0;
   list-style: none;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 1px;
 }
 
 .mx-steps li {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  min-height: 24px;
+  padding: 0 4px;
+  margin-left: -4px;
+  border-radius: 6px;
   color: var(--mx-fg-3);
-  font-size: 12px;
-  line-height: 16px;
+  font-size: 12.5px;
+  line-height: 18px;
+}
+
+.mx-step-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  color: var(--mx-fg-4);
+}
+
+.mx-step-text {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .mx-steps li code {
   color: var(--mx-fg-4);
   font-family: var(--mx-mono);
-  font-size: 11px;
+  font-size: 11.5px;
 }
 
 .mx-steps li[data-failed] {
   color: var(--mx-err);
 }
 
-.mx-steps-earlier {
+.mx-steps li[data-failed] .mx-step-icon,
+.mx-proc-step-single[data-failed] .mx-step-icon {
+  color: var(--mx-err);
+}
+
+.mx-steps li:has(> .mx-steps-earlier) {
   padding: 0;
+}
+
+.mx-steps-earlier {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  width: 100%;
+  min-height: 24px;
+  padding: 0 4px;
+  border-radius: 6px;
   color: var(--mx-fg-4);
-  font-size: 12px;
+  font-size: 12.5px;
+  line-height: 18px;
+  text-align: left;
+  transition:
+    background var(--mx-dur-1) var(--mx-ease-out),
+    color var(--mx-dur-1) var(--mx-ease-out);
 }
 
 .mx-steps-earlier:hover {
-  color: var(--mx-fg);
+  background: var(--mx-hover);
+  color: var(--mx-fg-2);
 }
 
 .mx-sess {
@@ -6705,6 +6757,7 @@ button.mx-brief-fold-title:hover {
 .mx-v2-head-left {
   display: flex;
   align-items: center;
+  flex: 1 1 auto;
   gap: 6px;
   min-width: 0;
 }
@@ -6729,6 +6782,7 @@ button.mx-brief-fold-title:hover {
 .mx-v2-group-toggle {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 6px;
   min-width: 0;
   height: 28px;
@@ -6770,6 +6824,7 @@ button.mx-brief-fold-title:hover {
 .mx-v2-group-reset {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 2px;
   height: 20px;
   padding: 0 6px;
@@ -8525,25 +8580,43 @@ button.mx-brief-fold-title:hover {
 }
 
 .mx-topic-face svg {
-  stroke-width: 1.75;
+  stroke-width: 1.9;
 }
 
 .mx-topic-face-neutral {
-  background: color-mix(in oklab, var(--mx-fg) 9%, var(--mx-sidebar));
-  border: 1px solid color-mix(in oklab, var(--mx-fg) 15%, transparent);
-  color: color-mix(in oklab, var(--mx-fg) 82%, var(--mx-sidebar));
+  background: #2e3c4b;
+  border: 1px solid rgba(15, 23, 42, 0.2);
+  color: #f8fafc;
 }
 
 .mx-v2-row[data-on] .mx-topic-face-neutral:not([data-settled]) {
-  background: color-mix(in oklab, var(--mx-fg) 12%, var(--mx-row-on));
-  border-color: color-mix(in oklab, var(--mx-fg) 22%, transparent);
-  color: var(--mx-fg);
+  background: #1b2836;
+  border-color: rgba(15, 23, 42, 0.28);
+  color: #ffffff;
 }
 
 .mx-topic-face[data-settled] {
-  background: color-mix(in oklab, var(--mx-fg) 5%, var(--mx-sidebar));
-  border-color: color-mix(in oklab, var(--mx-fg) 12%, transparent);
-  color: color-mix(in oklab, var(--mx-fg) 52%, var(--mx-sidebar));
+  background: #cbd5e1;
+  border-color: transparent;
+  color: #334155;
+}
+
+.dark .mx-topic-face-neutral {
+  background: #d7e1ec;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  color: #1c2a38;
+}
+
+.dark .mx-v2-row[data-on] .mx-topic-face-neutral:not([data-settled]) {
+  background: #eef4fa;
+  border-color: rgba(255, 255, 255, 0.5);
+  color: #12202e;
+}
+
+.dark .mx-topic-face[data-settled] {
+  background: #8d9fb0;
+  border-color: transparent;
+  color: #1c2a38;
 }
 
 /* OpenBot Cutout-Ring Status Badges (Working / Waiting / Unread) */
@@ -17131,18 +17204,20 @@ button.mx-botdesk-row:hover {
 
 /* Minimal multi-machine title switcher (replaces "消息" heading when >=2 machines) */
 .mx-v2-machine-anchor {
+  flex: 0 1 auto;
   min-width: 0;
+  max-width: 100%;
 }
 
 .mx-v2-machine-title-switch {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  min-width: 0;
   max-width: 100%;
   border: 0;
   background: transparent;
   padding: 3px 6px;
-  margin-left: -6px;
   border-radius: 7px;
   color: var(--mx-fg);
   font-size: 13.5px;
@@ -17151,6 +17226,10 @@ button.mx-botdesk-row:hover {
   line-height: 1.25;
   cursor: pointer;
   transition: background 110ms ease;
+}
+
+.mx-v2-head-left > .mx-v2-machine-anchor:first-child .mx-v2-machine-title-switch {
+  margin-left: -6px;
 }
 
 .mx-v2-machine-title-switch:hover {
@@ -17185,13 +17264,19 @@ button.mx-botdesk-row:hover {
 }
 
 .mx-v2-machine-dropdown {
-  left: -6px;
+  box-sizing: border-box;
+  left: 0;
   right: auto;
   min-width: 188px;
+  max-width: min(260px, calc(100vw - 24px));
   padding: 4px;
   display: flex;
   flex-direction: column;
   gap: 1px;
+}
+
+.mx-v2-head-left > .mx-v2-machine-anchor:first-child .mx-v2-machine-dropdown {
+  left: -6px;
 }
 
 .mx-v2-machine-option {
