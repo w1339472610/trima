@@ -610,7 +610,9 @@ it("hides the reopen/archive action while an assistant is actively replying in a
     { router: false },
   );
 
-  await expect.element(screen.getByRole("img", { name: "进行中" })).toBeVisible();
+  const livePill = screen.getByRole("status");
+  await expect.element(livePill).toBeVisible();
+  await expect.element(livePill).toHaveTextContent("进行中");
   expect(screen.getByRole("button", { name: "重新打开" }).query()).toBeNull();
   expect(screen.getByRole("button", { name: "收尾" }).query()).toBeNull();
 });

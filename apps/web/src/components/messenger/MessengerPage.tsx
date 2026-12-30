@@ -280,7 +280,11 @@ export function MessengerPage(props: {
     setDrawerExpanded(false);
     if (next.channel) setLastRoomId(next.channel);
     props.onSearch(
-      { ...(search.mock !== undefined ? { mock: search.mock } : {}), ...next },
+      {
+        ...(search.mock !== undefined ? { mock: search.mock } : {}),
+        ...(search.env !== undefined ? { env: search.env } : {}),
+        ...next,
+      },
       options,
     );
   };

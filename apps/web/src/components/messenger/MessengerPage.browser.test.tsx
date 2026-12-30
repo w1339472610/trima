@@ -443,3 +443,33 @@ it("opens assistant settings when clicking an assistant inside channel settings 
     .element(screen.getByRole("complementary", { name: "频道设置" }))
     .not.toBeInTheDocument();
 });
+
+it("preserves env param when opening and closing assistant settings on another machine", async () => {
+  const { screen, onSearchSpy } = await renderStatefulMessengerPage({
+    env: "remote-env-1",
+    channel: "general",
+    settings: "1",
+  });
+  await using _screen = screen;
+
+  const channelDrawer = screen.getByRole("complementary", { name: "频道设置" });
+  await expect.element(channelDrawer).toBeVisible();
+
+  await userEvent.click(channelDrawer.getByRole("button", { name: "开发助手" }));
+
+  const settingsDrawer = screen.getByRole("complementary", { name: "助手设置" });
+  await expect.element(settingsDrawer).toBeVisible();
+  expect(onSearchSpy).toHaveBeenLastCalledWith({
+    env: "remote-env-1",
+    channel: "general",
+    settings: "1",
+    assistant: "dev",
+  });
+
+  await userEvent.click(settingsDrawer.getByRole("button", { name: "关闭面板" }));
+  await expect.element(settingsDrawer).not.toBeInTheDocument();
+  expect(onSearchSpy).toHaveBeenLastCalledWith({
+    env: "remote-env-1",
+    channel: "general",
+  });
+});

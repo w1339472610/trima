@@ -5016,14 +5016,58 @@ button.mx-brief-fold-title:hover {
   outline: none;
 }
 
-.mx-thread-title-row .mx-thread-live {
-  width: 18px;
-  height: 18px;
+.mx-thread-title-row .mx-thread-live-pill {
+  height: 20px;
+  padding: 0 8px 0 7px;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--mx-brand-ink);
+  background: color-mix(in oklab, var(--mx-brand-ink) 14%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--mx-brand-ink) 28%, transparent);
+  white-space: nowrap;
 }
 
-.mx-thread-title-row .mx-thread-live .mx-star i {
-  width: 12px;
-  height: 12px;
+.mx-live-dot {
+  position: relative;
+  width: 8px;
+  height: 8px;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.mx-live-dot-core {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.mx-live-dot-halo {
+  position: absolute;
+  inset: -2px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.35;
+  animation: mx-live-dot-halo 1.6s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+
+@keyframes mx-live-dot-halo {
+  0% {
+    transform: scale(0.55);
+    opacity: 0.65;
+  }
+  100% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mx-live-dot-halo {
+    animation: none;
+    opacity: 0.25;
+  }
 }
 
 .mx-thread-origin {
@@ -5166,6 +5210,14 @@ button.mx-brief-fold-title:hover {
 @container chat (max-width: 260px) {
   .mx-thread-origin-prefix {
     display: none;
+  }
+
+  .mx-thread-live-label {
+    display: none;
+  }
+
+  .mx-thread-title-row .mx-thread-live-pill {
+    padding: 0 6px;
   }
 }
 
@@ -17077,66 +17129,101 @@ button.mx-botdesk-row:hover {
   overflow-y: auto;
 }
 
-/* Multi-machine grouped sidebar (Option B) */
-.mx-v2-machine-groups {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding-top: 2px;
-}
-
-.mx-v2-machine-section {
-  display: flex;
-  flex-direction: column;
-}
-
-.mx-v2-machine-head {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px 6px 2px 4px;
-  border-radius: 7px;
-  min-height: 26px;
-}
-
-.mx-v2-machine-head:hover {
-  background: color-mix(in oklab, var(--mx-fg) 4%, transparent);
-}
-
-.mx-v2-machine-toggle {
-  flex: 1;
+/* Minimal multi-machine title switcher (replaces "消息" heading when >=2 machines) */
+.mx-v2-machine-anchor {
   min-width: 0;
+}
+
+.mx-v2-machine-title-switch {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  max-width: 100%;
   border: 0;
   background: transparent;
-  padding: 2px 2px;
-  color: var(--mx-fg-4);
-  font-size: 11.5px;
+  padding: 3px 6px;
+  margin-left: -6px;
+  border-radius: 7px;
+  color: var(--mx-fg);
+  font-size: 13.5px;
   font-weight: 600;
-  letter-spacing: 0.01em;
-  text-align: left;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
   cursor: pointer;
+  transition: background 110ms ease;
 }
 
-.mx-v2-machine-section[data-active] .mx-v2-machine-toggle {
-  color: var(--mx-fg-2);
+.mx-v2-machine-title-switch:hover {
+  background: color-mix(in oklab, var(--mx-fg) 6%, transparent);
 }
 
-.mx-v2-machine-chevron {
-  width: 12px;
-  height: 12px;
+.mx-v2-machine-title-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mx-v2-machine-unread-dot {
+  width: 5.5px;
+  height: 5.5px;
+  border-radius: 999px;
+  background: #3b82f6;
   flex: none;
-  opacity: 0.7;
+}
+
+.mx-v2-machine-title-chev {
+  width: 13px;
+  height: 13px;
+  color: var(--mx-fg-4);
+  flex: none;
   transition: transform 140ms ease;
 }
 
-.mx-v2-machine-chevron[data-open] {
-  transform: rotate(90deg);
+.mx-v2-machine-title-chev[data-open] {
+  transform: rotate(180deg);
 }
 
-.mx-v2-machine-dot {
+.mx-v2-machine-dropdown {
+  left: -6px;
+  right: auto;
+  min-width: 188px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.mx-v2-machine-option {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--mx-fg-3);
+  border-radius: 6px;
+  padding: 6px 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 450;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background 100ms ease,
+    color 100ms ease;
+}
+
+.mx-v2-machine-option:hover {
+  background: color-mix(in oklab, var(--mx-fg) 6%, transparent);
+  color: var(--mx-fg);
+}
+
+.mx-v2-machine-option[data-active] {
+  color: var(--mx-fg);
+  font-weight: 550;
+}
+
+.mx-v2-machine-option-dot {
   width: 6px;
   height: 6px;
   border-radius: 999px;
@@ -17144,86 +17231,34 @@ button.mx-botdesk-row:hover {
   background: color-mix(in oklab, var(--mx-fg) 26%, transparent);
 }
 
-.mx-v2-machine-dot[data-status="connected"] {
+.mx-v2-machine-option-dot[data-status="connected"] {
   background: #22c55e;
 }
 
-.mx-v2-machine-dot[data-status="offline"] {
+.mx-v2-machine-option-dot[data-status="offline"] {
   background: color-mix(in oklab, var(--mx-fg) 26%, transparent);
 }
 
-.mx-v2-machine-label {
+.mx-v2-machine-option-name {
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.mx-v2-machine-badge {
-  margin-left: auto;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 5px;
-  border-radius: 999px;
-  background: var(--color-primary, #111827);
-  color: var(--color-primary-foreground, #ffffff);
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 16px;
-  text-align: center;
+.mx-v2-machine-option-unread {
+  font-size: 11px;
+  color: var(--mx-fg-4);
+  font-variant-numeric: tabular-nums;
   flex: none;
 }
 
-.mx-v2-machine-add {
-  width: 22px;
-  height: 22px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--mx-fg-4);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  opacity: 0;
-  transition:
-    opacity 120ms ease,
-    background 120ms ease,
-    color 120ms ease;
-}
-
-.mx-v2-machine-head:hover .mx-v2-machine-add,
-.mx-v2-machine-add:focus-visible {
-  opacity: 1;
-}
-
-.mx-v2-machine-add:hover {
-  background: color-mix(in oklab, var(--mx-fg) 8%, transparent);
-  color: var(--mx-fg-1);
-}
-
-.mx-v2-machine-menu {
-  right: 0;
-  left: auto;
-}
-
-.mx-v2-machine-body {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.mx-v2-machine-row {
-  width: 100%;
-  border: 0;
-  background: transparent;
-  text-align: left;
-}
-
-.mx-v2-machine-empty {
-  padding: 6px 12px 6px 26px;
-  font-size: 11.5px;
-  color: var(--mx-fg-5);
+.mx-v2-machine-option-check {
+  width: 13px;
+  height: 13px;
+  color: var(--mx-fg);
+  flex: none;
 }
 
 /* Machine picker inside CreateChannelDialog */

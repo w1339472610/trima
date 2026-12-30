@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -956,4 +957,67 @@ it("supports right-click context menu on topics for unread, flag, mute, and sett
   await expect.element(menu.getByRole("button", { name: "重新打开" })).toBeVisible();
   await userEvent.click(menu.getByRole("button", { name: "重新打开" }));
   expect(onArchiveTopic).toHaveBeenCalledWith(room.id, 10, false);
+});
+
+it("replaces the 消息 heading with a minimal machine switcher dropdown when multiple machines exist", async () => {
+  const onSwitchMachine = vi.fn();
+  const localEnvId = "env-local" as EnvironmentId;
+  const serverEnvId = "env-server" as EnvironmentId;
+  const remoteRoom: MxRoom = {
+    ...room,
+    id: "remote-lobby",
+    title: "远端大厅",
+    unread: 3,
+  };
+  const remoteSpace: MxSpace = {
+    assistants: [assistant],
+    rooms: [remoteRoom],
+    messages: [],
+    now: 200,
+  };
+
+  await using screen = await render(
+    <MessengerList
+      space={space}
+      now={200}
+      roomId={room.id}
+      machines={[
+        { environmentId: localEnvId, label: "G6D0X2QYLJ", connected: true, space },
+        { environmentId: serverEnvId, label: "服务器", connected: true, space: remoteSpace },
+      ]}
+      activeEnvironmentId={localEnvId}
+      onSwitchMachine={onSwitchMachine}
+      onOpenRoom={vi.fn()}
+      onOpenThread={vi.fn()}
+      onOpenSettings={vi.fn()}
+      onCreateChannel={vi.fn()}
+      onCreateAssistant={vi.fn()}
+      onDeleteRoom={vi.fn()}
+    />,
+    { router: false },
+  );
+
+  // Old grouped list is gone; only current machine rooms are rendered.
+  expect(document.querySelector(".mx-v2-machine-groups")).toBeNull();
+  expect(screen.getByText("远端大厅").query()).toBeNull();
+
+  // Title switcher shows active machine name and unread dot for other machines.
+  const switcher = screen.getByRole("button", { name: "切换机器空间" });
+  await expect.element(switcher).toBeVisible();
+  await expect.element(switcher).toHaveTextContent("G6D0X2QYLJ");
+  expect(switcher.element().querySelector(".mx-v2-machine-unread-dot")).not.toBeNull();
+
+  // Opening dropdown lists both machines and switching invokes onSwitchMachine.
+  await userEvent.click(switcher);
+  const menu = page.getByRole("menu", { name: "切换机器空间" });
+  await expect.element(menu).toBeVisible();
+  await expect
+    .element(menu.getByRole("menuitemradio", { name: /G6D0X2QYLJ/ }))
+    .toHaveAttribute("aria-checked", "true");
+  const serverItem = menu.getByRole("menuitemradio", { name: /服务器/ });
+  await expect.element(serverItem).toBeVisible();
+  expect(serverItem.element().querySelector(".mx-v2-machine-option-unread")?.textContent).toBe("3");
+  await userEvent.click(serverItem);
+
+  expect(onSwitchMachine).toHaveBeenCalledExactlyOnceWith(serverEnvId);
 });

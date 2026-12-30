@@ -23,7 +23,7 @@ import { isElectron } from "~/env";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { LoadEarlierMessages } from "./LoadEarlierMessages";
 import { ForwardMessagesDialog, MultiSelectActionBar } from "./ForwardedBundleCard";
-import { MessageItem, Star, TASK_WORDS } from "./MessageItem";
+import { MessageItem, TASK_WORDS } from "./MessageItem";
 import { MessengerComposer } from "./MessengerComposer";
 import { useAutoScroll, useVisibleMessages } from "./messengerHooks";
 import { useFlash } from "./messengerContext";
@@ -293,13 +293,14 @@ export function ThreadPanel(props: {
 
   let status: ReactNode = null;
   if (live && topicStatus !== "waiting") {
+    const label = topicStatus !== undefined ? TASK_WORDS[topicStatus] : "进行中";
     status = (
-      <span
-        className="mx-thread-live"
-        role="img"
-        aria-label={topicStatus !== undefined ? TASK_WORDS[topicStatus] : "进行中"}
-      >
-        <Star />
+      <span className="mx-state-pill mx-thread-live-pill" data-s="live" role="status">
+        <span className="mx-live-dot" aria-hidden="true">
+          <span className="mx-live-dot-halo" />
+          <span className="mx-live-dot-core" />
+        </span>
+        <span className="mx-thread-live-label">{label}</span>
       </span>
     );
   } else if (showArchiveButton) {

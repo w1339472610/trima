@@ -211,6 +211,11 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
     });
   };
 
+  const handleSwitchMachine = (envId: EnvironmentId) => {
+    if (envId === activeEnvironmentId) return;
+    navigateSpace({ env: envId });
+  };
+
   const handleOpenRoom = (roomId: string, envId?: EnvironmentId) => {
     const targetEnv = envId ?? activeEnvironmentId;
     const isOtherEnv = targetEnv !== null && targetEnv !== activeEnvironmentId;
@@ -467,8 +472,19 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
   return (
     <div className="mx-bot-sidebar flex min-h-0 flex-1 flex-col">
       {space === null ? (
-        <div className="flex flex-1 items-center justify-center px-4 text-xs text-muted-foreground">
-          {botSpace.error !== null ? `连接失败：${botSpace.error}` : "正在连接空间…"}
+        <div className="flex flex-1 flex-col items-center justify-center gap-2 px-4 text-xs text-muted-foreground">
+          <span>{botSpace.error !== null ? `连接失败：${botSpace.error}` : "正在连接空间…"}</span>
+          {hasMultiMachines &&
+            primaryEnvironmentId !== null &&
+            activeEnvironmentId !== primaryEnvironmentId && (
+              <button
+                type="button"
+                className="rounded-md px-2.5 py-1 text-xs text-foreground/80 hover:bg-accent hover:text-foreground"
+                onClick={() => handleSwitchMachine(primaryEnvironmentId)}
+              >
+                返回默认机器
+              </button>
+            )}
         </div>
       ) : (
         <MessengerList
@@ -483,6 +499,7 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
           standaloneTopic={standaloneTopic}
           machines={machineSpaces}
           activeEnvironmentId={activeEnvironmentId}
+          onSwitchMachine={handleSwitchMachine}
           onOpenRoom={handleOpenRoom}
           onOpenThread={handleOpenThread}
           onOpenSettings={handleOpenSettingsForRoom}

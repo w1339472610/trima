@@ -489,18 +489,6 @@ export function toggleFocusRailOpen(): boolean {
   return next;
 }
 
-export function toggleMachineCollapsed(environmentId: string): void {
-  updatePersisted((prev) => {
-    const exists = prev.collapsedMachineIds.includes(environmentId);
-    return {
-      ...prev,
-      collapsedMachineIds: exists
-        ? prev.collapsedMachineIds.filter((id) => id !== environmentId)
-        : [...prev.collapsedMachineIds, environmentId],
-    };
-  });
-}
-
 export function computeSnoozePresets(now: number): ReadonlyArray<{
   readonly id: string;
   readonly label: string;
