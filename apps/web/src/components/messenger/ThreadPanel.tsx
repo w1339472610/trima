@@ -2,35 +2,20 @@ import type { EnvironmentId, ServerProvider } from "@t3tools/contracts";
 import { splitBotMentions } from "@t3tools/shared/botMentions";
 import {
   ArrowDownIcon,
-  BookmarkCheckIcon,
-  BookmarkPlusIcon,
   ChevronLeftIcon,
   CircleCheckIcon,
   ExternalLinkIcon,
-  ListChecksIcon,
   Maximize2Icon,
   Minimize2Icon,
-  MoreHorizontalIcon,
   PanelRightIcon,
   PencilIcon,
-  RefreshCwIcon,
   RotateCcwIcon,
   Share2Icon,
-  SquarePenIcon,
   XIcon,
 } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 
-import {
-  Menu,
-  MenuItem,
-  MenuItemLabel,
-  MenuPopup,
-  MenuSub,
-  MenuSubPopup,
-  MenuSubTrigger,
-  MenuTrigger,
-} from "~/components/ui/menu";
+import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import { Toggle } from "~/components/ui/toggle";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 
@@ -47,7 +32,6 @@ import { BotSelectionToolbar } from "./BotSelectionToolbar";
 import {
   ME,
   assistantOf,
-  isTopicSubscribed,
   oneLine,
   resolveTopicState,
   resolveTopicTitle,
@@ -200,25 +184,16 @@ export function ThreadPanel(props: {
     actions.renameTopic !== undefined || (task !== undefined && actions.renameTask !== undefined);
   const showArchiveButton =
     !inProgress && (actions.archiveTopic !== undefined || allTopicTasks.length > 0);
-  const archiveLabel = archived ? "重新打开" : "收尾";
   const expanded = props.expanded === true;
   const standalone = props.standalone === true;
   const isMobile = useMediaQuery("max-md");
   const expandLabel = expanded ? "还原宽度" : "展开面板";
-  const subscribed = isTopicSubscribed(space, props.room.id, root.seq, { root, replies });
-  const subscribeLabel = subscribed ? "取消订阅话题" : "订阅话题";
   const dmAssistant =
     props.room.kind === "dm" ? assistantOf(space, props.room.assistantId) : undefined;
   const originLabel =
     props.room.kind === "channel"
       ? `# ${props.room.title}`
       : `${dmAssistant?.name ?? props.room.title}和${props.userName || "你"}的会话`;
-  const toggleSubscribe = () => {
-    if (actions.setTopicSubscription === undefined) return;
-    const nextSubscribed = !subscribed;
-    actions.setTopicSubscription(props.room.id, root.seq, nextSubscribed);
-    flash(nextSubscribed ? "已订阅话题" : "已取消订阅");
-  };
   const toggleArchive = () => {
     if (inProgress) return;
     const nextArchived = !archived;
@@ -327,6 +302,77 @@ export function ThreadPanel(props: {
         <Star />
       </span>
     );
+  } else if (showArchiveButton) {
+    if (topicStatus === "waiting") {
+      status = (
+        <button
+          type="button"
+          className="mx-state-pill mx-state-pill-btn"
+          data-s="waiting"
+          aria-label="收尾"
+          data-tip="点击收尾"
+          data-tip-pos="below"
+          onClick={toggleArchive}
+        >
+          <span className="mx-pill-default">{TASK_WORDS.waiting}</span>
+          <span className="mx-pill-hover">
+            <CircleCheckIcon aria-hidden="true" />
+            <span>收尾</span>
+          </span>
+        </button>
+      );
+    } else if (archived) {
+      status = (
+        <button
+          type="button"
+          className="mx-state-pill mx-state-pill-btn"
+          data-s="archived"
+          aria-label="重新打开"
+          data-tip="点击重新打开"
+          data-tip-pos="below"
+          onClick={toggleArchive}
+        >
+          <span className="mx-pill-default">已收尾</span>
+          <span className="mx-pill-hover">
+            <RotateCcwIcon aria-hidden="true" />
+            <span>重新打开</span>
+          </span>
+        </button>
+      );
+    } else if (task !== undefined && topicStatus !== undefined) {
+      status = (
+        <button
+          type="button"
+          className="mx-state-pill mx-state-pill-btn"
+          data-s={topicStatus}
+          aria-label={`${TASK_WORDS[topicStatus]}，点击收尾`}
+          data-tip="点击收尾"
+          data-tip-pos="below"
+          onClick={toggleArchive}
+        >
+          <span className="mx-pill-default">{TASK_WORDS[topicStatus]}</span>
+          <span className="mx-pill-hover">
+            <CircleCheckIcon aria-hidden="true" />
+            <span>收尾</span>
+          </span>
+        </button>
+      );
+    } else {
+      status = (
+        <button
+          type="button"
+          className="mx-state-pill mx-state-pill-btn"
+          data-s="plain"
+          aria-label="收尾"
+          data-tip="点击收尾"
+          data-tip-pos="below"
+          onClick={toggleArchive}
+        >
+          <CircleCheckIcon aria-hidden="true" />
+          <span>收尾</span>
+        </button>
+      );
+    }
   } else if (topicStatus === "waiting") {
     status = (
       <span className="mx-state-pill" data-s="waiting">
@@ -414,52 +460,30 @@ export function ThreadPanel(props: {
           </div>
         </div>
         <div className="mx-thread-head-acts">
-          {canMultiSelect && (
-            <button
-              type="button"
-              className="mx-icon-btn"
-              aria-label={selecting ? "退出多选" : "多选消息"}
-              aria-pressed={selecting}
-              data-tip={selecting ? "退出多选" : "多选消息"}
-              data-tip-pos="below"
-              data-on={selecting || undefined}
-              onClick={() => {
-                if (selecting) exitSelect();
-                else {
-                  setSelectingTopicKey(currentTopicKey);
-                  setSelectedSeqs([]);
-                }
-              }}
+          <Menu>
+            <MenuTrigger
+              render={
+                <button
+                  type="button"
+                  className="mx-icon-btn"
+                  aria-label="分享到聊天"
+                  data-tip="分享到聊天"
+                  data-tip-pos="below"
+                />
+              }
             >
-              <ListChecksIcon />
-            </button>
-          )}
-          {actions.setTopicSubscription !== undefined && (
-            <button
-              type="button"
-              className="mx-icon-btn mx-thread-sub-btn"
-              aria-label={subscribeLabel}
-              aria-pressed={subscribed}
-              data-tip={subscribeLabel}
-              data-tip-pos="below"
-              data-on={subscribed || undefined}
-              onClick={toggleSubscribe}
-            >
-              {subscribed ? <BookmarkCheckIcon /> : <BookmarkPlusIcon />}
-            </button>
-          )}
-          {showArchiveButton && (
-            <button
-              type="button"
-              className="mx-icon-btn"
-              aria-label={archiveLabel}
-              data-tip={archiveLabel}
-              data-tip-pos="below"
-              onClick={toggleArchive}
-            >
-              {archived ? <RotateCcwIcon /> : <CircleCheckIcon />}
-            </button>
-          )}
+              <Share2Icon />
+            </MenuTrigger>
+            <MenuPopup align="end">
+              {space.rooms.map((target) => (
+                <MenuItem key={target.id} onClick={() => shareToRoom(target)}>
+                  <MenuItemLabel>
+                    {target.kind === "channel" ? `# ${target.title}` : target.title}
+                  </MenuItemLabel>
+                </MenuItem>
+              ))}
+            </MenuPopup>
+          </Menu>
           {props.onOpenStandalone !== undefined && !standalone ? (
             <button
               type="button"
@@ -488,60 +512,6 @@ export function ThreadPanel(props: {
               </button>
             )
           )}
-          <Menu>
-            <MenuTrigger
-              render={
-                <button
-                  type="button"
-                  className="mx-icon-btn"
-                  aria-label="更多"
-                  data-tip="更多"
-                  data-tip-pos="below"
-                />
-              }
-            >
-              <MoreHorizontalIcon />
-            </MenuTrigger>
-            <MenuPopup align="end">
-              <MenuSub>
-                <MenuSubTrigger>
-                  <Share2Icon className="size-4" />
-                  <span>分享到聊天…</span>
-                </MenuSubTrigger>
-                <MenuSubPopup>
-                  {space.rooms.map((target) => (
-                    <MenuItem key={target.id} onClick={() => shareToRoom(target)}>
-                      <MenuItemLabel>
-                        {target.kind === "channel" ? `# ${target.title}` : target.title}
-                      </MenuItemLabel>
-                    </MenuItem>
-                  ))}
-                </MenuSubPopup>
-              </MenuSub>
-              {canRename && (
-                <MenuItem onClick={startRename}>
-                  <SquarePenIcon className="size-4" />
-                  <MenuItemLabel>重命名</MenuItemLabel>
-                </MenuItem>
-              )}
-              {actions.setSessionSync !== undefined && (
-                <MenuItem
-                  onClick={() => {
-                    const next = space.syncSessionMessages === false;
-                    actions.setSessionSync?.(next);
-                    flash(next ? "已开启会话消息同步" : "已关闭会话消息同步");
-                  }}
-                >
-                  <RefreshCwIcon className="size-4" />
-                  <MenuItemLabel>
-                    {space.syncSessionMessages !== false
-                      ? "同步会话消息：已开启"
-                      : "同步会话消息：已关闭"}
-                  </MenuItemLabel>
-                </MenuItem>
-              )}
-            </MenuPopup>
-          </Menu>
           {props.showRightPanelToggle && props.onToggleRightPanel !== undefined && (
             <Toggle
               size="sm"

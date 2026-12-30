@@ -129,8 +129,9 @@ it("attaches an inline avatar-relay pill below the dispatch message and supports
   await expect.element(screen.getByText("主管的说明：")).toBeVisible();
   await expect.element(screen.getByText(/使用 GLM-5\.4 做一个简单的单页网页 demo。/)).toBeVisible();
 
-  await userEvent.click(screen.getByRole("button", { name: "更多" }).first());
-  await userEvent.click(page.getByRole("menuitem", { name: "重命名" }));
+  await userEvent.click(
+    screen.getByRole("button", { name: "修改话题标题：GLM-5.4 简单网页 demo" }),
+  );
   const input = screen.getByRole("textbox", { name: "重命名话题" });
   await expect.element(input).toHaveValue("GLM-5.4 简单网页 demo");
   await userEvent.clear(input);
@@ -217,9 +218,8 @@ it("attaches separate relay pills for handoff and collaborate dispatches in the 
   // The user's main-timeline message stays as an inline quote on root, not pulled in as a standalone topic message.
   expect(document.querySelector('[data-chat-msg="1"]')).toBeNull();
   expect(document.querySelectorAll('.mx-msg[data-own="true"]')).toHaveLength(0);
-  await expect
-    .element(screen.getByRole("button", { name: "订阅话题" }))
-    .toHaveAttribute("aria-pressed", "false");
+  await expect.element(screen.getByRole("button", { name: "分享到聊天" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "订阅话题" })).not.toBeInTheDocument();
   await expect.element(screen.getByText("派活写个小游戏网页").first()).toBeVisible();
   await expect
     .element(screen.getByRole("button", { name: /转交给开发助手.*制作小游戏网页/ }))
@@ -665,10 +665,10 @@ it("renders Feishu-aligned origin subtitle and subscribe toggle", async () => {
   await userEvent.click(originBtn);
   expect(actions.openRoom).toHaveBeenCalledWith(dmRoom.id);
 
-  const subBtn = screen.getByRole("button", { name: "订阅话题" });
-  await expect.element(subBtn).toHaveAttribute("aria-pressed", "false");
-  await userEvent.click(subBtn);
-  expect(setTopicSubscription).toHaveBeenCalledWith(dmRoom.id, root.seq, true);
+  const shareBtn = screen.getByRole("button", { name: "分享到聊天" });
+  await expect.element(shareBtn).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "订阅话题" })).not.toBeInTheDocument();
+  expect(document.querySelector('.mx-drawer-head button[aria-label="更多"]')).toBeNull();
 });
 
 it("hides the close button in standalone mode while keeping the origin link", async () => {
@@ -885,9 +885,12 @@ it("supports multi-select to open a new topic directly or merge-forward, and ope
     { router: false },
   );
 
-  // Enter multi-select via header toggle button.
-  await userEvent.click(screen.getByRole("button", { name: "多选消息" }));
-  await expect.element(screen.getByText("已选 0 条")).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "多选消息" })).not.toBeInTheDocument();
+  // Enter multi-select via the first message's hover "更多" menu.
+  await userEvent.hover(screen.getByText("现在切房间全量拉 snapshot 有点慢").last());
+  await userEvent.click(screen.getByRole("button", { name: "更多" }).first());
+  await userEvent.click(page.getByRole("menuitem", { name: "多选" }));
+  await expect.element(screen.getByText("已选 1 条")).toBeVisible();
 
   // Select all messages in the topic at once, then toggle back off.
   await userEvent.click(screen.getByRole("button", { name: "全选话题" }));
@@ -911,8 +914,10 @@ it("supports multi-select to open a new topic directly or merge-forward, and ope
     messageSeqs: [50, 51],
   });
 
-  // Re-enter multi-select, select all messages in the topic, and forward them.
-  await userEvent.click(screen.getByRole("button", { name: "多选消息" }));
+  // Re-enter multi-select via message menu, select all messages in the topic, and forward them.
+  await userEvent.hover(screen.getByText("现在切房间全量拉 snapshot 有点慢").last());
+  await userEvent.click(screen.getByRole("button", { name: "更多" }).first());
+  await userEvent.click(page.getByRole("menuitem", { name: "多选" }));
   await userEvent.click(screen.getByRole("button", { name: "全选话题" }));
   await userEvent.click(screen.getByRole("button", { name: "开新话题" }));
   expect(forwardMessages).toHaveBeenLastCalledWith({
@@ -1019,11 +1024,12 @@ it("displays the topic title inline, renames plain topics via header click, and 
   expect(renameTopic).toHaveBeenCalledExactlyOnceWith(ROOM.id, root.seq, "新春专题页");
 
   const standaloneButton = screen.getByRole("button", { name: "独立打开话题" });
-  const moreButton = screen.getByRole("button", { name: "更多" }).first();
+  const shareButton = screen.getByRole("button", { name: "分享到聊天" });
   await expect.element(standaloneButton).toBeVisible();
+  await expect.element(shareButton).toBeVisible();
   expect(
     Boolean(
-      standaloneButton.element().compareDocumentPosition(moreButton.element()) &
+      shareButton.element().compareDocumentPosition(standaloneButton.element()) &
       Node.DOCUMENT_POSITION_FOLLOWING,
     ),
   ).toBe(true);
@@ -1071,11 +1077,12 @@ it("shows the right panel toggle when standalone or expanded", async () => {
   );
 
   const toggle = screen.getByRole("button", { name: "展开 / 收起右侧面板" });
-  const moreButton = screen.getByRole("button", { name: "更多" }).first();
+  const shareButton = screen.getByRole("button", { name: "分享到聊天" });
   await expect.element(toggle).toBeVisible();
+  await expect.element(shareButton).toBeVisible();
   expect(
     Boolean(
-      moreButton.element().compareDocumentPosition(toggle.element()) &
+      shareButton.element().compareDocumentPosition(toggle.element()) &
       Node.DOCUMENT_POSITION_FOLLOWING,
     ),
   ).toBe(true);

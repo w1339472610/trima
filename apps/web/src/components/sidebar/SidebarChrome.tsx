@@ -1,4 +1,4 @@
-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon } from "lucide-react";
+import { ArrowLeftIcon, ArrowRightIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo, useRef, useState } from "react";
@@ -504,7 +504,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   const gt = useGT();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const pathname = useLocation({ select: (location) => location.pathname });
-  const isBotMode = useIsBotMode();
   const isOnUtilityPage = isSidebarUtilityPage(pathname);
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
@@ -526,13 +525,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
     void navigate({ to: "/issues", search: readIssueListPreferences() });
   };
 
-  const handleUsageClick = () => {
-    if (isMobile) {
-      setOpenMobile(false);
-    }
-    void navigate({ to: "/usage" });
-  };
-
   const handleBackClick = () => {
     closeMobileSidebar();
     void navigateToMainApp();
@@ -552,25 +544,18 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
       ) : (
         <>
           <SidebarSettingsMenu />
-          {!isBotMode && pullRequestsSupported && !hiddenEntries.includes("pullRequests") ? (
+          {pullRequestsSupported && !hiddenEntries.includes("pullRequests") ? (
             <SidebarUtilityItem
               icon={<PullRequestGlyph.pullRequest />}
               label={gt`Pull requests`}
               onClick={handlePullRequestsClick}
             />
           ) : null}
-          {!isBotMode && issuesSupported && !hiddenEntries.includes("issues") ? (
+          {issuesSupported && !hiddenEntries.includes("issues") ? (
             <SidebarUtilityItem
               icon={<IssueGlyph.issue />}
               label={gt({ context: "sidebar link to the list of issues" })`Issues`}
               onClick={handleIssuesClick}
-            />
-          ) : null}
-          {!hiddenEntries.includes("usage") ? (
-            <SidebarUtilityItem
-              icon={<ChartNoAxesColumnIcon />}
-              label={gt`Usage`}
-              onClick={handleUsageClick}
             />
           ) : null}
         </>

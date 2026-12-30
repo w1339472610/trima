@@ -849,6 +849,7 @@ export function IssuesPage() {
             widthStorageKey="t3code:issue-panel-width"
             defaultWidth={typeof window === "undefined" ? 640 : Math.floor(window.innerWidth / 2)}
             surfaces={presence.value?.surfaces ?? []}
+            pinnedSurfaceIds={rightPanelState.pinnedSurfaceIds}
             environmentId={panelEnvironmentId}
             activeSurfaceId={renderedSurface.id}
             pendingSurfaceIds={EMPTY_SET}
@@ -878,6 +879,9 @@ export function IssuesPage() {
               useRightPanelStore.getState().closeAllSurfaces(rightPanelRef);
               selectSurfaceInUrl(null);
             }}
+            onTogglePinSurface={(surface) =>
+              useRightPanelStore.getState().togglePinSurface(rightPanelRef, surface.id)
+            }
             onMoveSurfaces={(surfaceIds, targetId) =>
               useRightPanelStore.getState().moveSurfaces(rightPanelRef, surfaceIds, targetId)
             }

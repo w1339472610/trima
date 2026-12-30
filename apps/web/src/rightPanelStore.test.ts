@@ -1611,4 +1611,134 @@ describe("rightPanelStore", () => {
       unhost();
     }
   });
+
+  it("pins and unpins tabs grouped on the left and keeps them across bulk closes", () => {
+    const store = useRightPanelStore.getState();
+    const state = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+
+    store.openFile(refA, "a.ts");
+    store.openLibraryDoc(refA, { docId: "doc-1", title: "Daily Tasks" });
+    store.openFile(refA, "b.ts");
+    expect(state().surfaces.map((s) => s.id)).toEqual([
+      "file:a.ts",
+      "library-doc:doc-1",
+      "file:b.ts",
+    ]);
+
+    // Pinning moves the tab into the pinned group on the left.
+    store.togglePinSurface(refA, "file:b.ts");
+    expect(state().pinnedSurfaceIds).toEqual(["file:b.ts"]);
+    expect(state().surfaces.map((s) => s.id)).toEqual([
+      "file:b.ts",
+      "file:a.ts",
+      "library-doc:doc-1",
+    ]);
+
+    // Pinning a second tab places it at the end of the pinned group.
+    store.togglePinSurface(refA, "library-doc:doc-1");
+    expect(state().pinnedSurfaceIds).toEqual(["file:b.ts", "library-doc:doc-1"]);
+    expect(state().surfaces.map((s) => s.id)).toEqual([
+      "file:b.ts",
+      "library-doc:doc-1",
+      "file:a.ts",
+    ]);
+
+    // Cannot move a pinned tab into the unpinned partition or vice versa.
+    store.moveSurfaces(refA, ["file:b.ts"], "file:a.ts");
+    expect(state().surfaces.map((s) => s.id)).toEqual([
+      "file:b.ts",
+      "library-doc:doc-1",
+      "file:a.ts",
+    ]);
+    store.moveSurfaces(refA, ["file:a.ts"], "file:b.ts");
+    expect(state().surfaces.map((s) => s.id)).toEqual([
+      "file:b.ts",
+      "library-doc:doc-1",
+      "file:a.ts",
+    ]);
+
+    // Can reorder within the pinned partition.
+    store.moveSurfaces(refA, ["library-doc:doc-1"], "file:b.ts");
+    expect(state().surfaces.map((s) => s.id)).toEqual([
+      "library-doc:doc-1",
+      "file:b.ts",
+      "file:a.ts",
+    ]);
+
+    // Bulk closes skip pinned tabs.
+    store.openFile(refA, "c.ts");
+    store.closeOtherSurfaces(refA, "file:a.ts");
+    expect(state().surfaces.map((s) => s.id)).toEqual([
+      "library-doc:doc-1",
+      "file:b.ts",
+      "file:a.ts",
+    ]);
+
+    store.closeSurfacesToRight(refA, "file:b.ts");
+    expect(state().surfaces.map((s) => s.id)).toEqual(["library-doc:doc-1", "file:b.ts"]);
+
+    store.closeAllSurfaces(refA);
+    expect(state().isOpen).toBe(true);
+    expect(state().surfaces.map((s) => s.id)).toEqual(["library-doc:doc-1", "file:b.ts"]);
+
+    // Unpinning moves the tab to the start of the unpinned group and clears pinnedSurfaceIds when empty.
+    store.togglePinSurface(refA, "library-doc:doc-1");
+    expect(state().pinnedSurfaceIds).toEqual(["file:b.ts"]);
+    expect(state().surfaces.map((s) => s.id)).toEqual(["file:b.ts", "library-doc:doc-1"]);
+
+    store.togglePinSurface(refA, "file:b.ts");
+    expect(state().pinnedSurfaceIds).toBeUndefined();
+    expect(state().surfaces.map((s) => s.id)).toEqual(["file:b.ts", "library-doc:doc-1"]);
+  });
+
+  it("persists and migrates pinnedSurfaceIds while keeping pinned tabs first", async () => {
+    const store = useRightPanelStore.getState();
+    store.openFile(refA, "a.ts");
+    store.openLibraryDoc(refA, { docId: "doc-1", title: "Daily Tasks" });
+    store.togglePinSurface(refA, "library-doc:doc-1");
+
+    await reloadRightPanelStore();
+    const state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(state.pinnedSurfaceIds).toEqual(["library-doc:doc-1"]);
+    expect(state.surfaces.map((s) => s.id)).toEqual(["library-doc:doc-1", "file:a.ts"]);
+
+    const migrated = migratePersistedRightPanelState({
+      byThreadKey: {
+        [scopedThreadKey(refA)]: {
+          isOpen: true,
+          activeSurfaceId: "file:a.ts",
+          pinnedSurfaceIds: ["library-doc:doc-1", "missing:id"],
+          surfaces: [
+            {
+              id: "file:a.ts",
+              kind: "file",
+              relativePath: "a.ts",
+              revealLine: null,
+              revealRequestId: 0,
+            },
+            { id: "library-doc:doc-1", kind: "library-doc", docId: "doc-1", title: "Daily Tasks" },
+          ],
+        },
+      },
+    });
+    expect(migrated.byThreadKey[scopedThreadKey(refA)]?.pinnedSurfaceIds).toEqual([
+      "library-doc:doc-1",
+    ]);
+    expect(migrated.byThreadKey[scopedThreadKey(refA)]?.surfaces.map((s) => s.id)).toEqual([
+      "library-doc:doc-1",
+      "file:a.ts",
+    ]);
+  });
+
+  it("keeps a pinned files explorer open when opening a file tab", () => {
+    const store = useRightPanelStore.getState();
+    store.open(refA, "files");
+    store.togglePinSurface(refA, "files");
+    store.openFile(refA, "README.md");
+
+    const state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(state.surfaces.map((s) => s.id)).toEqual(["files", "file:README.md"]);
+    expect(state.pinnedSurfaceIds).toEqual(["files"]);
+  });
 });

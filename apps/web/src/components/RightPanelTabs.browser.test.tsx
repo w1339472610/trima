@@ -560,4 +560,52 @@ describe("add surface launcher", () => {
     });
     await expect.element(menu).not.toBeInTheDocument();
   });
+
+  it("renders pinned tabs as compact icon-only tabs with a divider and hides the close button", async () => {
+    const docSurface: RightPanelSurface = {
+      id: "library-doc:doc-1",
+      kind: "library-doc",
+      docId: "doc-1",
+      title: "每日任务",
+    };
+    const fileSurface: RightPanelSurface = {
+      id: "file:consume_task_event.go",
+      kind: "file",
+      relativePath: "consume_task_event.go",
+      revealLine: null,
+      revealRequestId: 1,
+    };
+    const onCloseSurface = vi.fn();
+    const onTogglePinSurface = vi.fn();
+
+    await using screen = await render(
+      <RightPanelTabs
+        {...(panel(docSurface).props as RightPanelTabsProps)}
+        surfaces={[docSurface, fileSurface]}
+        pinnedSurfaceIds={[docSurface.id]}
+        activeSurfaceId={fileSurface.id}
+        onCloseSurface={onCloseSurface}
+        onTogglePinSurface={onTogglePinSurface}
+      >
+        {null}
+      </RightPanelTabs>,
+    );
+
+    const pinnedTab = screen.container.querySelector<HTMLElement>("[data-pinned-tab='true']");
+    expect(pinnedTab).not.toBeNull();
+    expect(pinnedTab?.textContent).toBe("");
+    const pinnedButton = pinnedTab?.querySelector("button");
+    expect(pinnedButton?.getAttribute("aria-label")).toBe("每日任务");
+    expect(screen.container.querySelector("[data-pinned-tab-divider]")).not.toBeNull();
+
+    // Middle-clicking a pinned tab does not close it.
+    pinnedTab?.dispatchEvent(new MouseEvent("auxclick", { bubbles: true, button: 1 }));
+    expect(onCloseSurface).not.toHaveBeenCalled();
+
+    // Unpinned tab still displays its title.
+    const unpinnedTab = screen.container.querySelector<HTMLElement>(
+      "[data-active-tab='true']:not([data-pinned-tab])",
+    );
+    expect(unpinnedTab?.textContent).toContain("consume_task_event.go");
+  });
 });

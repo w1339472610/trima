@@ -51,6 +51,7 @@ export interface MessengerUiPersisted {
   readonly visibleTabs: Readonly<Record<BotSidebarTabKey, boolean>>;
   readonly pinnedMessageSeqs: Readonly<Record<string, ReadonlyArray<number>>>;
   readonly focusRailOpen: boolean;
+  readonly collapsedMachineIds: ReadonlyArray<string>;
   readonly lastRoomId: string | null;
   readonly lastSessionPath: string | null;
 }
@@ -97,6 +98,7 @@ function defaultPersisted(): MessengerUiPersisted {
     visibleTabs: { ...DEFAULT_VISIBLE_TABS },
     pinnedMessageSeqs: {},
     focusRailOpen: true,
+    collapsedMachineIds: [],
     lastRoomId: legacyLastRoom,
     lastSessionPath: null,
   };
@@ -181,6 +183,9 @@ function readPersisted(): MessengerUiPersisted {
           ? parsed.pinnedMessageSeqs
           : {},
       focusRailOpen: typeof parsed.focusRailOpen === "boolean" ? parsed.focusRailOpen : true,
+      collapsedMachineIds: Array.isArray(parsed.collapsedMachineIds)
+        ? parsed.collapsedMachineIds.filter((id): id is string => typeof id === "string")
+        : [],
       lastRoomId: typeof parsed.lastRoomId === "string" ? parsed.lastRoomId : fallback.lastRoomId,
       lastSessionPath:
         typeof parsed.lastSessionPath === "string" && isSessionPath(parsed.lastSessionPath)
@@ -482,6 +487,18 @@ export function toggleFocusRailOpen(): boolean {
     focusRailOpen: next,
   }));
   return next;
+}
+
+export function toggleMachineCollapsed(environmentId: string): void {
+  updatePersisted((prev) => {
+    const exists = prev.collapsedMachineIds.includes(environmentId);
+    return {
+      ...prev,
+      collapsedMachineIds: exists
+        ? prev.collapsedMachineIds.filter((id) => id !== environmentId)
+        : [...prev.collapsedMachineIds, environmentId],
+    };
+  });
 }
 
 export function computeSnoozePresets(now: number): ReadonlyArray<{

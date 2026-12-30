@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { serverEnvironment } from "~/state/server";
@@ -35,6 +36,7 @@ import { LibraryMilkdownEditor, type LibraryDocFontSize } from "./LibraryMilkdow
 import { LibraryCommentsPanel } from "./LibraryCommentsPanel";
 
 const DOC_STYLE_STORAGE_KEY = "trima:library:doc-style:v1";
+const TOC_FLOATING_BREAKPOINT = 720;
 
 interface LibraryDocStylePref {
   readonly fontSize: LibraryDocFontSize;
@@ -147,8 +149,38 @@ export default function LibraryDocRightPanel(props: LibraryDocRightPanelProps) {
   const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
   const [docStyle, setDocStyle] = useState<LibraryDocStylePref>(readStoredDocStyle);
   const [tocOpen, setTocOpen] = useState(false);
+  const [isCompactToc, setIsCompactToc] = useState(false);
+  const [docBodyEl, setDocBodyEl] = useState<HTMLDivElement | null>(null);
   const [headings, setHeadings] = useState<ReadonlyArray<LibraryHeadingItem>>([]);
   const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs floating TOC mode with the document body container width via ResizeObserver
+  useEffect(() => {
+    if (!docBodyEl) return;
+    const update = (width: number) => {
+      if (width > 0) {
+        setIsCompactToc(width < TOC_FLOATING_BREAKPOINT);
+      }
+    };
+    update(docBodyEl.getBoundingClientRect().width);
+    return observeResize(docBodyEl, (entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      update(entry.contentRect.width);
+    });
+  }, [docBodyEl]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for Escape while the floating TOC overlay is open
+  useEffect(() => {
+    if (!tocOpen || !isCompactToc) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setTocOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [tocOpen, isCompactToc]);
 
   const targetKey = `${environmentId}:${docId}:${reloadNonce}`;
   const loading = loadedKey !== targetKey;
@@ -499,6 +531,7 @@ export default function LibraryDocRightPanel(props: LibraryDocRightPanelProps) {
         <div className="flex shrink-0 items-center gap-1">
           <Button
             size="xs"
+            variant="outline"
             data-testid="right-panel-doc-share"
             onClick={() => {
               const url = `${window.location.origin}/library?doc=${encodeURIComponent(doc.id)}`;
@@ -638,7 +671,7 @@ export default function LibraryDocRightPanel(props: LibraryDocRightPanelProps) {
       </header>
 
       {/* Document Body + Floating Outline/Comment Controls + Optional Sidebars */}
-      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+      <div ref={setDocBodyEl} className="relative flex min-h-0 flex-1 overflow-hidden">
         {!tocOpen && (
           <button
             type="button"
@@ -675,10 +708,26 @@ export default function LibraryDocRightPanel(props: LibraryDocRightPanelProps) {
           </div>
         )}
 
+        {tocOpen && isCompactToc && (
+          <button
+            type="button"
+            aria-label="关闭悬浮目录"
+            data-testid="right-panel-toc-backdrop"
+            onClick={() => setTocOpen(false)}
+            className="absolute inset-0 z-20 bg-background/40 cursor-default"
+          />
+        )}
+
         {tocOpen && (
           <aside
             data-testid="right-panel-toc-sidebar"
-            className="flex w-44 shrink-0 flex-col border-r border-border/50 bg-background px-3 pt-4 pb-4"
+            data-floating={isCompactToc ? "true" : "false"}
+            className={cn(
+              "flex flex-col",
+              isCompactToc
+                ? "absolute top-3 bottom-3 left-3 z-30 w-56 max-w-[calc(100%-24px)] rounded-xl border border-border/80 bg-popover/95 px-3 pt-3 pb-3 shadow-lg backdrop-blur-sm"
+                : "w-44 shrink-0 border-r border-border/50 bg-background px-3 pt-4 pb-4",
+            )}
           >
             <div className="mb-2 flex items-center justify-between px-1 text-muted-foreground">
               <span className="text-2xs font-medium text-muted-foreground">目录</span>
@@ -714,6 +763,9 @@ export default function LibraryDocRightPanel(props: LibraryDocRightPanelProps) {
                           `[data-milkdown-root] [data-id="${CSS.escape(item.id)}"]`,
                         );
                         el?.scrollIntoView({ behavior: "smooth", block: "start" });
+                        if (isCompactToc) {
+                          setTocOpen(false);
+                        }
                       }}
                       className={cn(
                         "w-full truncate rounded py-1 pr-2 text-left text-xs transition-colors cursor-pointer",

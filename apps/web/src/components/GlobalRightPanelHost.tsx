@@ -428,6 +428,11 @@ export function GlobalRightPanelHost(props: {
     surfaceClose.closeAllSurfaces();
   });
 
+  const togglePinSurfaceStable = useStableCallback((surface: RightPanelSurface) => {
+    if (!panelRef) return;
+    useRightPanelStore.getState().togglePinSurface(panelRef, surface.id);
+  });
+
   const moveSurfacesStable = useStableCallback(
     (surfaceIds: readonly string[], targetId: string) => {
       if (!panelRef) return;
@@ -720,6 +725,7 @@ export function GlobalRightPanelHost(props: {
             layoutControls={effectiveLayoutControls}
             inlineLayoutControls={threadBridge === null ? fallbackLayoutControls : undefined}
             surfaces={renderedSurfaces}
+            pinnedSurfaceIds={rightPanelState.pinnedSurfaceIds}
             selectionScope={panelKey}
             environmentId={panelRef.environmentId}
             activeSurfaceId={renderedSurface?.id ?? null}
@@ -738,6 +744,7 @@ export function GlobalRightPanelHost(props: {
             onCloseOtherSurfaces={closeOtherSurfacesStable}
             onCloseSurfacesToRight={closeSurfacesToRightStable}
             onCloseAllSurfaces={closeAllSurfacesStable}
+            onTogglePinSurface={togglePinSurfaceStable}
             onMoveSurfaces={moveSurfacesStable}
             onCopyFilePath={copyFilePathStable}
             onAddBrowser={() => createBrowserSurface()}

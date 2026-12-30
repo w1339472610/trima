@@ -213,6 +213,7 @@ export interface ThreadRightPanelState {
   isOpen: boolean;
   activeSurfaceId: string | null;
   surfaces: RightPanelSurface[];
+  pinnedSurfaceIds?: string[];
   dismissedDeviceSurfaceIds?: string[];
   maximized?: true;
   proactiveDiffTurnId?: RunId;
@@ -331,6 +332,7 @@ interface RightPanelStoreState {
   closeOtherSurfaces: (ref: ScopedThreadRef, surfaceId: string) => void;
   closeSurfacesToRight: (ref: ScopedThreadRef, surfaceId: string) => void;
   closeAllSurfaces: (ref: ScopedThreadRef) => void;
+  togglePinSurface: (ref: ScopedThreadRef, surfaceId: string) => void;
   moveSurface: (ref: ScopedThreadRef, surfaceId: string, toIndex: number) => void;
   moveSurfaces: (ref: ScopedThreadRef, surfaceIds: readonly string[], targetId: string) => void;
   reconcileBrowserSurfaces: (
@@ -387,6 +389,51 @@ const EMPTY_THREAD_STATE: ThreadRightPanelState = {
   activeSurfaceId: null,
   surfaces: [],
 };
+
+const EMPTY_PINNED_SURFACE_IDS: readonly string[] = [];
+
+function pinnedSetOf(state: Pick<ThreadRightPanelState, "pinnedSurfaceIds">): Set<string> {
+  return new Set(state.pinnedSurfaceIds ?? EMPTY_PINNED_SURFACE_IDS);
+}
+
+/** Keeps pinned surface ids aligned with existing surfaces, omitting the field when empty. */
+function withPrunedPinnedIds(
+  state: ThreadRightPanelState,
+  nextSurfaces: readonly RightPanelSurface[],
+): { pinnedSurfaceIds?: string[] } {
+  const existing = state.pinnedSurfaceIds;
+  if (!existing || existing.length === 0) return {};
+  const surfaceIds = new Set<string>(nextSurfaces.map((surface) => surface.id));
+  const pruned = existing.filter((id) => surfaceIds.has(id));
+  return pruned.length > 0 ? { pinnedSurfaceIds: pruned } : {};
+}
+
+/** Stable-orders surfaces so pinned tabs always stay grouped on the left. */
+function orderPinnedFirst(
+  surfaces: readonly RightPanelSurface[],
+  pinnedIds: ReadonlySet<string>,
+): RightPanelSurface[] {
+  if (pinnedIds.size === 0) return [...surfaces];
+  const pinned: RightPanelSurface[] = [];
+  const unpinned: RightPanelSurface[] = [];
+  for (const surface of surfaces) {
+    if (pinnedIds.has(surface.id)) pinned.push(surface);
+    else unpinned.push(surface);
+  }
+  return [...pinned, ...unpinned];
+}
+
+function normalizePinnedSurfaceIds(
+  raw: unknown,
+  surfaces: readonly RightPanelSurface[],
+): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const surfaceIds = new Set<string>(surfaces.map((surface) => surface.id));
+  const valid = [
+    ...new Set(raw.filter((id): id is string => typeof id === "string" && surfaceIds.has(id))),
+  ];
+  return valid.length > 0 ? valid : undefined;
+}
 
 const DEFAULT_THREAD_PANEL_VISIBILITY: ThreadPanelVisibility = {
   inlineOpen: true,
@@ -554,6 +601,7 @@ const updateThreadStateMap = (
     !next.isOpen &&
     next.activeSurfaceId === null &&
     next.surfaces.length === 0 &&
+    !next.pinnedSurfaceIds?.length &&
     !next.dismissedDeviceSurfaceIds?.length &&
     next.proactiveDiffTurnId === undefined
   ) {
@@ -771,8 +819,10 @@ const withoutTerminal = (
     const index = current.surfaces.findIndex((entry) => entry.id === surfaceId);
     const surfaces = current.surfaces.filter((entry) => entry.id !== surfaceId);
     const fallback = surfaces[Math.min(index, surfaces.length - 1)] ?? null;
+    const { pinnedSurfaceIds: _oldPinned, ...rest } = current;
     return {
-      ...current,
+      ...rest,
+      ...withPrunedPinnedIds(current, surfaces),
       isOpen: surfaces.length > 0 && current.isOpen,
       surfaces,
       activeSurfaceId:
@@ -968,20 +1018,30 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                 : rawActiveSurfaceId === "pull-request"
                   ? (surfaces.find((surface) => surface.kind === "pull-request")?.id ?? null)
                   : null;
+              const pinnedSurfaceIds = normalizePinnedSurfaceIds(
+                validThreadState?.pinnedSurfaceIds,
+                surfaces,
+              );
+              const orderedSurfaces = pinnedSurfaceIds
+                ? orderPinnedFirst(surfaces, new Set(pinnedSurfaceIds))
+                : surfaces;
               const isOpen =
-                surfaces.length > 0 &&
+                orderedSurfaces.length > 0 &&
                 (typeof validThreadState?.isOpen === "boolean"
                   ? validThreadState.isOpen
                   : persistedActiveSurfaceId !== null);
               const activeSurfaceId =
                 persistedActiveSurfaceId ??
-                (isOpen || rawActiveSurfaceId === "agents" ? (surfaces[0]?.id ?? null) : null);
+                (isOpen || rawActiveSurfaceId === "agents"
+                  ? (orderedSurfaces[0]?.id ?? null)
+                  : null);
               return [
                 threadKey,
                 {
                   isOpen,
-                  surfaces,
+                  surfaces: orderedSurfaces,
                   activeSurfaceId,
+                  ...(pinnedSurfaceIds ? { pinnedSurfaceIds } : {}),
                   ...(typeof validThreadState?.proactiveDiffTurnId === "string"
                     ? { proactiveDiffTurnId: RunId.make(validThreadState.proactiveDiffTurnId) }
                     : {}),
@@ -1341,8 +1401,9 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             const relativePath = /^[A-Za-z]:\/+$/.test(requestedPath)
               ? requestedPath
               : requestedPath.replace(/\/+$/, "") || requestedPath;
+            const pinned = pinnedSetOf(current);
             const withoutStandaloneExplorer = current.surfaces.filter(
-              (surface) => surface.kind !== "files",
+              (surface) => surface.kind !== "files" || pinned.has(surface.id),
             );
             const surfaceId = `file:${relativePath}` as const;
             const existing = withoutStandaloneExplorer.find(
@@ -1400,8 +1461,9 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       openAttachment: (ref, attachment) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
+            const pinned = pinnedSetOf(current);
             const withoutStandaloneExplorer = current.surfaces.filter(
-              (surface) => surface.kind !== "files",
+              (surface) => surface.kind !== "files" || pinned.has(surface.id),
             );
             return upsertSurface(
               { ...current, surfaces: withoutStandaloneExplorer },
@@ -1480,8 +1542,10 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                 .filter((surface) => !closing.has(surface.id)).length;
               activeSurfaceId = surfaces[Math.min(fallbackIndex, surfaces.length - 1)]?.id ?? null;
             }
+            const { pinnedSurfaceIds: _oldPinned, ...rest } = current;
             return {
-              ...current,
+              ...rest,
+              ...withPrunedPinnedIds(current, surfaces),
               isOpen: surfaces.length > 0 && current.isOpen,
               surfaces,
               activeSurfaceId,
@@ -1492,13 +1556,18 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       closeOtherSurfaces: (ref, surfaceId) =>
         set((state) =>
           closeAction(state, scopedThreadKey(ref), (current) => {
-            const surface = current.surfaces.find((entry) => entry.id === surfaceId);
-            if (!surface || current.surfaces.length === 1) return current;
+            const target = current.surfaces.find((entry) => entry.id === surfaceId);
+            if (!target) return current;
+            const pinned = pinnedSetOf(current);
+            const surfaces = current.surfaces.filter(
+              (entry) => entry.id === surfaceId || pinned.has(entry.id),
+            );
+            if (surfaces.length === current.surfaces.length) return current;
             return {
               ...current,
               isOpen: true,
-              surfaces: [surface],
-              activeSurfaceId: surface.id,
+              surfaces,
+              activeSurfaceId: target.id,
             };
           }),
         ),
@@ -1507,7 +1576,11 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           closeAction(state, scopedThreadKey(ref), (current) => {
             const index = current.surfaces.findIndex((surface) => surface.id === surfaceId);
             if (index < 0 || index === current.surfaces.length - 1) return current;
-            const surfaces = current.surfaces.slice(0, index + 1);
+            const pinned = pinnedSetOf(current);
+            const surfaces = current.surfaces.filter(
+              (surface, i) => i <= index || pinned.has(surface.id),
+            );
+            if (surfaces.length === current.surfaces.length) return current;
             const activeStillExists = surfaces.some(
               (surface) => surface.id === current.activeSurfaceId,
             );
@@ -1520,19 +1593,65 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         ),
       closeAllSurfaces: (ref) =>
         set((state) =>
-          closeAction(state, scopedThreadKey(ref), (current) =>
-            current.surfaces.length === 0
-              ? current
-              : { ...current, isOpen: false, surfaces: [], activeSurfaceId: null },
-          ),
+          closeAction(state, scopedThreadKey(ref), (current) => {
+            if (current.surfaces.length === 0) return current;
+            const pinned = pinnedSetOf(current);
+            const surfaces = current.surfaces.filter((surface) => pinned.has(surface.id));
+            if (surfaces.length === current.surfaces.length) return current;
+            const activeStillExists = surfaces.some(
+              (surface) => surface.id === current.activeSurfaceId,
+            );
+            return {
+              ...current,
+              isOpen: surfaces.length > 0 && current.isOpen,
+              surfaces,
+              activeSurfaceId: activeStillExists
+                ? current.activeSurfaceId
+                : (surfaces[0]?.id ?? null),
+            };
+          }),
+        ),
+      togglePinSurface: (ref, surfaceId) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => {
+            const surface = current.surfaces.find((entry) => entry.id === surfaceId);
+            if (!surface) return current;
+            const pinned = pinnedSetOf(current);
+            if (pinned.has(surfaceId)) pinned.delete(surfaceId);
+            else pinned.add(surfaceId);
+            // Both pinning and unpinning place the tab at the boundary between pinned and unpinned tabs.
+            const pinnedSurfaces = current.surfaces.filter(
+              (entry) => entry.id !== surfaceId && pinned.has(entry.id),
+            );
+            const unpinnedSurfaces = current.surfaces.filter(
+              (entry) => entry.id !== surfaceId && !pinned.has(entry.id),
+            );
+            const nextSurfaces = [...pinnedSurfaces, surface, ...unpinnedSurfaces];
+            const nextPinnedIds = nextSurfaces
+              .filter((entry) => pinned.has(entry.id))
+              .map((entry) => entry.id);
+            const { pinnedSurfaceIds: _oldPinned, ...rest } = current;
+            return {
+              ...rest,
+              ...(nextPinnedIds.length > 0 ? { pinnedSurfaceIds: nextPinnedIds } : {}),
+              surfaces: nextSurfaces,
+            };
+          }),
         ),
       moveSurface: (ref, surfaceId, toIndex) =>
         set((state) =>
           updateThread(state, scopedThreadKey(ref), (current) => {
             const fromIndex = current.surfaces.findIndex((surface) => surface.id === surfaceId);
             if (fromIndex < 0 || fromIndex === toIndex) return current;
+            const pinned = pinnedSetOf(current);
+            const isPinned = pinned.has(surfaceId);
+            const pinnedCount = current.surfaces.filter((surface) => pinned.has(surface.id)).length;
+            const clampedIndex = isPinned
+              ? Math.max(0, Math.min(toIndex, pinnedCount - 1))
+              : Math.max(pinnedCount, Math.min(toIndex, current.surfaces.length - 1));
+            if (fromIndex === clampedIndex) return current;
             const surfaces = [...current.surfaces];
-            surfaces.splice(toIndex, 0, ...surfaces.splice(fromIndex, 1));
+            surfaces.splice(clampedIndex, 0, ...surfaces.splice(fromIndex, 1));
             return { ...current, surfaces };
           }),
         ),
@@ -1541,16 +1660,34 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           updateThread(state, scopedThreadKey(ref), (current) => {
             const movingIds = new Set(surfaceIds);
             if (movingIds.has(targetId)) return current;
-            const firstIndex = current.surfaces.findIndex((surface) => movingIds.has(surface.id));
+            const pinned = pinnedSetOf(current);
+            const firstMoving = current.surfaces.find((surface) => movingIds.has(surface.id));
+            if (!firstMoving) return current;
+            const movingIsPinned = pinned.has(firstMoving.id);
+            // Keep pinned and unpinned tabs in separate partitions, just like Chrome.
+            if (movingIsPinned !== pinned.has(targetId)) return current;
+            const partitionMovingIds = new Set(
+              current.surfaces
+                .filter(
+                  (surface) =>
+                    movingIds.has(surface.id) && pinned.has(surface.id) === movingIsPinned,
+                )
+                .map((surface) => surface.id),
+            );
+            const firstIndex = current.surfaces.findIndex((surface) =>
+              partitionMovingIds.has(surface.id),
+            );
             const targetIndex = current.surfaces.findIndex((surface) => surface.id === targetId);
             if (firstIndex < 0 || targetIndex < 0) return current;
-            const moving = current.surfaces.filter((surface) => movingIds.has(surface.id));
-            const surfaces = current.surfaces.filter((surface) => !movingIds.has(surface.id));
+            const moving = current.surfaces.filter((surface) => partitionMovingIds.has(surface.id));
+            const surfaces = current.surfaces.filter(
+              (surface) => !partitionMovingIds.has(surface.id),
+            );
             const insertIndex =
               surfaces.findIndex((surface) => surface.id === targetId) +
               Number(firstIndex < targetIndex);
             surfaces.splice(insertIndex, 0, ...moving);
-            return { ...current, surfaces };
+            return { ...current, surfaces: orderPinnedFirst(surfaces, pinned) };
           }),
         ),
       reconcileBrowserSurfaces: (ref, tabIds, hiddenTabIds) =>
@@ -1576,8 +1713,10 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             const closedLastSessionTab =
               surfaces.length === 0 &&
               current.surfaces.some((surface) => surface.kind === "preview" && surface.resourceId);
+            const { pinnedSurfaceIds: _oldPinned, ...rest } = current;
             return {
-              ...current,
+              ...rest,
+              ...withPrunedPinnedIds(current, surfaces),
               isOpen: closedLastSessionTab ? false : current.isOpen,
               surfaces,
               activeSurfaceId: activeStillExists
@@ -1599,8 +1738,10 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             const activeStillExists = surfaces.some(
               (surface) => surface.id === current.activeSurfaceId,
             );
+            const { pinnedSurfaceIds: _oldPinned, ...rest } = current;
             return {
-              ...current,
+              ...rest,
+              ...withPrunedPinnedIds(current, surfaces),
               isOpen: surfaces.length > 0 ? current.isOpen : false,
               surfaces,
               activeSurfaceId: activeStillExists
@@ -1734,7 +1875,16 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               }
               return surface;
             });
-          const mergedSurfaces = [...hostState.surfaces, ...stampedGuestSurfaces];
+          const mergedPinnedIds = [
+            ...new Set([
+              ...(hostState.pinnedSurfaceIds ?? EMPTY_PINNED_SURFACE_IDS),
+              ...(guestState.pinnedSurfaceIds ?? EMPTY_PINNED_SURFACE_IDS),
+            ]),
+          ];
+          const mergedSurfaces = orderPinnedFirst(
+            [...hostState.surfaces, ...stampedGuestSurfaces],
+            new Set(mergedPinnedIds),
+          );
           const nextActiveSurfaceId =
             guestState.activeSurfaceId ??
             hostState.activeSurfaceId ??
@@ -1742,8 +1892,10 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             null;
           const nextByThreadKey = { ...state.byThreadKey };
           delete nextByThreadKey[guestKey];
+          const { pinnedSurfaceIds: _oldPinned, ...hostRest } = hostState;
           nextByThreadKey[hostKey] = {
-            ...hostState,
+            ...hostRest,
+            ...(mergedPinnedIds.length > 0 ? { pinnedSurfaceIds: mergedPinnedIds } : {}),
             isOpen: hostState.isOpen || guestState.isOpen,
             surfaces: mergedSurfaces,
             activeSurfaceId: nextActiveSurfaceId,

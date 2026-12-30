@@ -456,8 +456,12 @@ export function defaultChannelInk(room: MxRoom | undefined): string {
   return BLOUB_PALETTE[hashSeed(seed) % BLOUB_PALETTE.length]!;
 }
 
-function renderAssistantCluster(cluster: ReadonlyArray<MxAssistant>, size: number) {
-  if (cluster.length === 1) {
+function renderAssistantCluster(
+  cluster: ReadonlyArray<MxAssistant>,
+  size: number,
+  totalCount?: number,
+) {
+  if (cluster.length === 1 && (totalCount ?? 1) <= 1) {
     const single = cluster[0]!;
     return (
       <span className="mx-face" style={{ width: size, height: size }} aria-hidden>
@@ -473,21 +477,115 @@ function renderAssistantCluster(cluster: ReadonlyArray<MxAssistant>, size: numbe
       </span>
     );
   }
-  const miniSize = Math.max(10, Math.floor((size - 2) / 2));
+
+  const effectiveTotal = Math.max(totalCount ?? cluster.length, cluster.length);
+  const overflow = effectiveTotal > 4 ? effectiveTotal - 3 : 0;
+  const visible = overflow > 0 ? cluster.slice(0, 3) : cluster.slice(0, 4);
+  const isLarge = size >= 44;
+  const borderWidth = isLarge ? 2 : 1.5;
+
+  let discSize: number;
+  let slots: ReadonlyArray<{
+    readonly left?: number;
+    readonly right?: number;
+    readonly top?: number;
+    readonly bottom?: number;
+    readonly zIndex: number;
+  }>;
+
+  if (visible.length === 2 && overflow === 0) {
+    discSize = Math.max(12, Math.round(size * 0.64));
+    const top = Math.round((size - discSize) / 2);
+    slots = [
+      { left: 0, top, zIndex: 2 },
+      { right: 0, top, zIndex: 1 },
+    ];
+  } else if (visible.length === 3 && overflow === 0) {
+    discSize = Math.max(11, Math.round(size * 0.54));
+    slots = [
+      { left: Math.round((size - discSize) / 2), top: 0, zIndex: 3 },
+      { left: 0, bottom: 0, zIndex: 2 },
+      { right: 0, bottom: 0, zIndex: 1 },
+    ];
+  } else {
+    discSize = Math.max(11, Math.round(size * 0.5));
+    const inset = size >= 40 ? 2 : 1;
+    slots = [
+      { left: inset, top: inset, zIndex: 4 },
+      { right: inset, top: inset, zIndex: 3 },
+      { left: inset, bottom: inset, zIndex: 2 },
+      { right: inset, bottom: inset, zIndex: 1 },
+    ];
+  }
+
+  const innerBox = Math.max(8, discSize - borderWidth * 2);
+  const innerSize = Math.max(8, Math.round(innerBox * 0.86));
+  const moreLabel = overflow > 99 ? "99+" : `+${overflow}`;
+  const moreFontSize = Math.max(7, Math.round(innerBox * (moreLabel.length >= 3 ? 0.36 : 0.48)));
+
   return (
-    <span className="mx-face mx-avatar-cluster" style={{ width: size, height: size }} aria-hidden>
-      {cluster.map((assistant) => (
-        <BotFace
-          key={assistant.id}
-          seed={assistant.id}
-          ink={assistant.ink}
-          shape={assistant.avatarShape ?? assistant.shape}
-          eyes={assistant.avatarEyes}
-          emoji={assistant.avatarEmoji}
-          image={assistant.avatarImage}
-          size={miniSize}
-        />
-      ))}
+    <span
+      className="mx-face mx-avatar-cluster"
+      data-count={
+        visible.length === 2 && overflow === 0
+          ? "2"
+          : visible.length === 3 && overflow === 0
+            ? "3"
+            : "4"
+      }
+      data-size={isLarge ? "lg" : undefined}
+      style={{ width: size, height: size }}
+      aria-hidden
+    >
+      {visible.map((assistant, index) => {
+        const slot = slots[index]!;
+        return (
+          <span
+            key={assistant.id}
+            className="mx-avatar-disc"
+            style={{
+              width: discSize,
+              height: discSize,
+              borderWidth,
+              left: slot.left,
+              right: slot.right,
+              top: slot.top,
+              bottom: slot.bottom,
+              zIndex: slot.zIndex,
+            }}
+          >
+            <span className="mx-avatar-disc-inner" style={{ width: innerSize, height: innerSize }}>
+              <BotFace
+                seed={assistant.id}
+                ink={assistant.ink}
+                shape={assistant.avatarShape ?? assistant.shape}
+                eyes={assistant.avatarEyes}
+                emoji={assistant.avatarEmoji}
+                image={assistant.avatarImage}
+                size={innerSize}
+              />
+            </span>
+          </span>
+        );
+      })}
+      {overflow > 0 && (
+        <span
+          className="mx-avatar-disc mx-avatar-disc-more"
+          style={{
+            width: discSize,
+            height: discSize,
+            borderWidth,
+            fontSize: moreFontSize,
+            left: slots[3]!.left,
+            right: slots[3]!.right,
+            top: slots[3]!.top,
+            bottom: slots[3]!.bottom,
+            zIndex: slots[3]!.zIndex,
+          }}
+        >
+          {moreLabel}
+        </span>
+      )}
     </span>
   );
 }
@@ -548,9 +646,9 @@ export function RoomFace(props: {
       .filter((id) => id !== "me")
       .map((id) => assistants.find((a) => a.id === id))
       .filter((a): a is MxAssistant => a !== undefined);
-    const cluster = (memberAssistants.length > 0 ? memberAssistants : assistants).slice(0, 4);
-    if (cluster.length > 0) {
-      return renderAssistantCluster(cluster, size);
+    const pool = memberAssistants.length > 0 ? memberAssistants : assistants;
+    if (pool.length > 0) {
+      return renderAssistantCluster(pool, size, pool.length);
     }
   }
 
@@ -589,9 +687,9 @@ export function RoomFace(props: {
       .filter((id) => id !== "me")
       .map((id) => assistants.find((a) => a.id === id))
       .filter((a): a is MxAssistant => a !== undefined);
-    const cluster = (memberAssistants.length >= 2 ? memberAssistants : assistants).slice(0, 4);
-    if (cluster.length > 0) {
-      return renderAssistantCluster(cluster, size);
+    const pool = memberAssistants.length >= 2 ? memberAssistants : assistants;
+    if (pool.length > 0) {
+      return renderAssistantCluster(pool, size, pool.length);
     }
   }
 

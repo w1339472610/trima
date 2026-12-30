@@ -1,3 +1,7 @@
+import { useAtomCommand } from "~/state/use-atom-command";
+import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
+import { serverEnvironment } from "~/state/server";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
@@ -7,7 +11,7 @@ import { useSidebarMobile } from "../ui/sidebar";
 import { adaptBotSnapshot } from "./adaptBotSnapshot";
 import { DeleteChannelDialog } from "./DeleteChannelDialog";
 import { isLobbyRoom } from "./Faces";
-import { MessengerList } from "./MessengerList";
+import { MessengerList, type MessengerMachineSpace } from "./MessengerList";
 import { parseMessengerSearch, type MessengerSearch } from "./MessengerPage";
 import { useNow } from "./messengerHooks";
 import { ME, type MxRoom, type MxSpace } from "./messengerModel";
@@ -25,7 +29,7 @@ import {
   updateMockSpace,
   useMessengerUiState,
 } from "./messengerUiStore";
-import { useBotSpace } from "./useBotSpace";
+import { useBotSpace, useMultiBotSnapshots } from "./useBotSpace";
 
 function parseSpaceSearch(searchStr: string): MessengerSearch {
   const params = new URLSearchParams(searchStr);
@@ -59,7 +63,8 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
   );
   if (
     !modalOpen &&
-    (lastSpaceSearch.channel !== routeSearch.channel ||
+    (lastSpaceSearch.env !== routeSearch.env ||
+      lastSpaceSearch.channel !== routeSearch.channel ||
       lastSpaceSearch.thread !== routeSearch.thread ||
       lastSpaceSearch.solo !== routeSearch.solo ||
       lastSpaceSearch.mock !== routeSearch.mock)
@@ -69,7 +74,24 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
   const parsed = modalOpen ? lastSpaceSearch : routeSearch;
   const isMock = parsed.mock === "1";
 
-  const botSpace = useBotSpace(!isMock);
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const { environments } = useEnvironments();
+  const requestedEnv =
+    parsed.env !== undefined
+      ? environments.find((env) => env.environmentId === parsed.env)
+      : undefined;
+  const activeEnvironmentId = requestedEnv?.environmentId ?? primaryEnvironmentId;
+  const hasMultiMachines = !isMock && environments.length >= 2;
+  const connectedEnvIds = environments
+    .filter((env) => env.connection.phase === "connected")
+    .map((env) => env.environmentId);
+  const multiSnapshots = useMultiBotSnapshots(connectedEnvIds, hasMultiMachines);
+  const runBotCommandOnEnv = useAtomCommand(serverEnvironment.botCommand, {
+    label: "bot space change",
+    reportFailure: false,
+  });
+
+  const botSpace = useBotSpace(!isMock, activeEnvironmentId);
   const ui = useMessengerUiState();
 
   const liveTicking = isMock
@@ -87,6 +109,21 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
     : botSpace.snapshot === null
       ? null
       : adaptBotSnapshot(botSpace.snapshot, now);
+
+  const machineSpaces: ReadonlyArray<MessengerMachineSpace> = hasMultiMachines
+    ? environments.map((env) => {
+        const snap =
+          env.environmentId === activeEnvironmentId && botSpace.snapshot !== null
+            ? botSpace.snapshot
+            : (multiSnapshots.get(env.environmentId) ?? null);
+        return {
+          environmentId: env.environmentId,
+          label: env.label,
+          connected: env.connection.phase === "connected",
+          space: snap === null ? null : adaptBotSnapshot(snap, now),
+        };
+      })
+    : [];
 
   const savedRoomId = parsed.channel ?? ui.lastRoomId;
   const mostRecentRoom =
@@ -139,6 +176,7 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
   }, [hidden, navigate, router]);
 
   const navigateSpace = (next: {
+    env?: EnvironmentId;
     channel?: string;
     thread?: number;
     solo?: "1";
@@ -146,6 +184,8 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
     create?: "assistant";
     edit?: string;
   }) => {
+    const targetEnv =
+      next.env ?? (hasMultiMachines ? (activeEnvironmentId ?? undefined) : undefined);
     if (next.channel) {
       setLastRoomId(next.channel);
       clearMarkUnreadRoom(next.channel);
@@ -156,17 +196,29 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
     if (isMobile) {
       setOpenMobile(false);
     }
+    const { env: nextEnv, ...restNext } = next;
+    const effectiveEnv = nextEnv ?? targetEnv;
     void navigate({
       to: "/space",
       search: {
         ...(isMock ? { mock: "1" as const } : {}),
-        ...next,
+        ...(effectiveEnv !== undefined && effectiveEnv !== primaryEnvironmentId
+          ? { env: effectiveEnv }
+          : {}),
+        ...restNext,
       },
       resetScroll: false,
     });
   };
 
-  const handleOpenRoom = (roomId: string) => {
+  const handleOpenRoom = (roomId: string, envId?: EnvironmentId) => {
+    const targetEnv = envId ?? activeEnvironmentId;
+    const isOtherEnv = targetEnv !== null && targetEnv !== activeEnvironmentId;
+    if (isOtherEnv) {
+      unsolveRoom(roomId);
+      navigateSpace({ env: targetEnv, channel: roomId });
+      return;
+    }
     if (space !== null && !space.rooms.some((candidate) => candidate.id === roomId)) {
       const assistant = space.assistants.find((item) => `dm-${item.id}` === roomId);
       if (assistant !== undefined) {
@@ -207,15 +259,22 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
     navigateSpace({ channel: roomId, settings: "1" });
   };
 
-  const handleCreateAssistant = () => {
+  const handleCreateAssistant = (envId?: EnvironmentId) => {
+    const targetEnv = envId ?? activeEnvironmentId ?? undefined;
+    const sameEnv = targetEnv === activeEnvironmentId;
     navigateSpace({
-      ...(activeRoom !== undefined ? { channel: activeRoom.id } : {}),
+      ...(targetEnv !== undefined ? { env: targetEnv } : {}),
+      ...(sameEnv && activeRoom !== undefined ? { channel: activeRoom.id } : {}),
       settings: "1",
       create: "assistant",
     });
   };
 
-  const handleCreateChannel = (name: string, memberIds: ReadonlyArray<string>) => {
+  const handleCreateChannel = (
+    name: string,
+    memberIds: ReadonlyArray<string>,
+    envId?: EnvironmentId,
+  ) => {
     if (isMock) {
       const id = `ch-${Date.now().toString(36)}`;
       updateMockSpace((current) => ({
@@ -234,6 +293,25 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
       }));
       navigateSpace({ channel: id });
       showUndoToast(`已创建频道「${name}」`);
+      return;
+    }
+    if (envId !== undefined && envId !== activeEnvironmentId) {
+      void runBotCommandOnEnv({
+        environmentId: envId,
+        input: { type: "createChannel", name, memberIds },
+      }).then((result) => {
+        if (result._tag === "Success") {
+          showUndoToast(`已创建频道「${name}」`);
+          const created = [...result.value.channels].toReversed().find((ch) => ch.name === name);
+          if (created !== undefined) {
+            navigateSpace({ env: envId, channel: created.id });
+          } else {
+            navigateSpace({ env: envId });
+          }
+        } else {
+          showUndoToast("创建频道失败，请稍后重试");
+        }
+      });
       return;
     }
     void botSpace.command({ type: "createChannel", name, memberIds }).then((err) => {
@@ -403,6 +481,8 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
               : undefined
           }
           standaloneTopic={standaloneTopic}
+          machines={machineSpaces}
+          activeEnvironmentId={activeEnvironmentId}
           onOpenRoom={handleOpenRoom}
           onOpenThread={handleOpenThread}
           onOpenSettings={handleOpenSettingsForRoom}

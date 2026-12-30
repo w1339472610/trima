@@ -1,4 +1,8 @@
-import { isDelegatedAppThread, isListedThreadLineage } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  isDelegatedAppThread,
+  isListedThreadLineage,
+} from "@t3tools/contracts";
 
 import { usePrimaryEnvironmentId } from "~/state/environments";
 import { useQuietThreadShells } from "~/state/entities";
@@ -9,12 +13,17 @@ import type { MxSession } from "./messengerModel";
 const MOST_RECENT = 30;
 
 /**
- * The newest T3 sessions of the primary environment that someone can `@`: the same ones the
+ * The newest T3 sessions of the active (or primary) environment that someone can `@`: the same ones the
  * server resolves a `@会话[…]` to. The bot's own `bot:` threads are left out because the space
  * shows them as channels and topics; most of them carry no `botOrigin` to tell them by.
  */
-export function useMentionSessions(enabled: boolean): ReadonlyArray<MxSession> {
-  const environmentId = usePrimaryEnvironmentId();
+export function useMentionSessions(
+  enabled: boolean,
+  overrideEnvironmentId?: EnvironmentId | null,
+): ReadonlyArray<MxSession> {
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const environmentId =
+    overrideEnvironmentId !== undefined ? overrideEnvironmentId : primaryEnvironmentId;
   const shells = useQuietThreadShells();
   if (!enabled || environmentId === null) return [];
   return shells

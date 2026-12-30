@@ -19,7 +19,11 @@ import {
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "~/rightPanelStore";
-import { useEnvironmentProviders, usePrimaryEnvironmentId } from "~/state/environments";
+import {
+  useEnvironments,
+  useEnvironmentProviders,
+  usePrimaryEnvironmentId,
+} from "~/state/environments";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 
 import { SidebarInset, useSidebar } from "../ui/sidebar";
@@ -71,6 +75,8 @@ const MAIN_CONVERSATION_MIN_WIDTH = 320;
 
 /** What the address carries. */
 export interface MessengerSearch {
+  /** Target environment id when viewing a specific machine's bot space. */
+  readonly env?: string;
   readonly channel?: string;
   readonly thread?: number;
   readonly solo?: "1";
@@ -88,6 +94,7 @@ export interface MessengerSearch {
 
 export function parseMessengerSearch(raw: Record<string, unknown>): MessengerSearch {
   return {
+    ...(typeof raw.env === "string" && raw.env ? { env: raw.env } : {}),
     ...(typeof raw.channel === "string" && raw.channel ? { channel: raw.channel } : {}),
     ...(typeof raw.thread === "number" && Number.isFinite(raw.thread)
       ? { thread: raw.thread }
@@ -161,9 +168,15 @@ export function MessengerPage(props: {
   const gt = useGT();
   const navigate = useNavigate();
   const isMock = search.mock === "1";
-  const botSpace = useBotSpace(!isMock);
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const { environments } = useEnvironments();
+  const requestedEnv =
+    search.env !== undefined
+      ? environments.find((env) => env.environmentId === search.env)
+      : undefined;
+  const environmentId = requestedEnv?.environmentId ?? primaryEnvironmentId;
+  const botSpace = useBotSpace(!isMock, environmentId);
   const openThread = useOpenThread();
-  const environmentId = usePrimaryEnvironmentId();
   const providersByEnvironment = useEnvironmentProviders();
   const providers = environmentId === null ? [] : (providersByEnvironment.get(environmentId) ?? []);
   const ui = useMessengerUiState();
@@ -245,7 +258,7 @@ export function MessengerPage(props: {
     : botSpace.snapshot === null
       ? null
       : adaptBotSnapshot(botSpace.snapshot, now);
-  const liveSessions = useMentionSessions(!isMock);
+  const liveSessions = useMentionSessions(!isMock, environmentId);
   const mentionSessions: ReadonlyArray<MxSession> = isMock ? MOCK_SESSIONS : liveSessions;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the toast and demo timers started while the page is mounted

@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -10,13 +11,39 @@ import type {
   BotSearchMessagesInput,
   BotSearchMessagesResult,
   BotSnapshot,
+  EnvironmentId,
 } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
 import { useState } from "react";
 
+import { environmentAtomList, environmentIdsKey } from "~/state/environmentAtomList";
 import { usePrimaryEnvironmentId } from "~/state/environments";
 import { useEnvironmentQuery } from "~/state/query";
 import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
+
+const multiBotLiveAtom = environmentAtomList("messenger-multi-bot-live", (environmentId) =>
+  serverEnvironment.botLive({ environmentId, input: {} }),
+);
+
+/** Subscribes to live bot snapshots for all provided connected environment IDs. */
+export function useMultiBotSnapshots(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+  enabled: boolean,
+): ReadonlyMap<EnvironmentId, BotSnapshot> {
+  const key = enabled ? environmentIdsKey(environmentIds) : "";
+  const results = useAtomValue(multiBotLiveAtom(key));
+  const map = new Map<EnvironmentId, BotSnapshot>();
+  if (!enabled) return map;
+  for (let i = 0; i < environmentIds.length; i += 1) {
+    const envId = environmentIds[i];
+    const result = results[i];
+    if (envId !== undefined && result !== undefined && AsyncResult.isSuccess(result)) {
+      map.set(envId, result.value);
+    }
+  }
+  return map;
+}
 
 interface CachedEarlierMessages {
   readonly messages: ReadonlyArray<BotMessage>;
@@ -104,9 +131,14 @@ function mergeSnapshotWithEarlier(
   };
 }
 
-/** Subscribes to the live bot snapshot and dispatches bot commands on the primary environment. */
-export function useBotSpace(enabled: boolean): BotSpaceConnection {
-  const environmentId = usePrimaryEnvironmentId();
+/** Subscribes to the live bot snapshot and dispatches bot commands on the active (or primary) environment. */
+export function useBotSpace(
+  enabled: boolean,
+  overrideEnvironmentId?: EnvironmentId | null,
+): BotSpaceConnection {
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const environmentId =
+    overrideEnvironmentId !== undefined ? overrideEnvironmentId : primaryEnvironmentId;
   const [earlierByKey, setEarlierByKey] = useState<Record<string, CachedEarlierMessages>>({});
   const [loadingEarlierChannelId, setLoadingEarlierChannelId] = useState<string | null>(null);
   const live = useEnvironmentQuery(

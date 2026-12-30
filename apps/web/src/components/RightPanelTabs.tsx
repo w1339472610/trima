@@ -152,6 +152,7 @@ export interface RightPanelTabsProps {
   layoutControls?: ReactNode;
   selectionScope?: string | null;
   surfaces: readonly RightPanelSurface[];
+  pinnedSurfaceIds?: readonly string[] | undefined;
   environmentId: EnvironmentId | null;
   activeSurfaceId: string | null;
   pendingSurfaceIds: ReadonlySet<string>;
@@ -171,6 +172,7 @@ export interface RightPanelTabsProps {
   onCloseOtherSurfaces: (surface: RightPanelSurface) => void;
   onCloseSurfacesToRight: (surface: RightPanelSurface) => void;
   onCloseAllSurfaces: () => void;
+  onTogglePinSurface?: ((surface: RightPanelSurface) => void) | undefined;
   onMoveSurfaces?: (surfaceIds: readonly string[], targetId: string) => void;
   onCopyFilePath: (relativePath: string) => void;
   onDuplicateBrowser?: (surface: RightPanelSurface) => void;
@@ -256,6 +258,7 @@ const SURFACE_UNAVAILABLE_HINTS = {
 } as const;
 
 type TabContextMenuAction =
+  | "toggle-pin"
   | "open-in-main-view"
   | "rename"
   | "copy-path"
@@ -990,6 +993,7 @@ function tabSortingStrategy(selectionStart: number, selectionLength: number): So
 
 function SortableTabList(props: {
   surfaces: readonly RightPanelSurface[];
+  pinnedIds: ReadonlySet<string>;
   selectedIds: readonly string[];
   onClearSelection: () => void;
   onMove: RightPanelTabsProps["onMoveSurfaces"];
@@ -1005,7 +1009,7 @@ function SortableTabList(props: {
     };
   }, []);
   const surfaceIds = props.surfaces.map((surface) => surface.id);
-  const { onMove, selectedIds } = props;
+  const { onMove, pinnedIds, selectedIds } = props;
   const strategy = tabSortingStrategy(
     surfaceIds.findIndex((id) => id === selectedIds[0]),
     selectedIds.length,
@@ -1014,6 +1018,7 @@ function SortableTabList(props: {
     if (!mounted.current || !over) return;
     const activeId = String(active.id);
     const targetId = String(over.id);
+    if (pinnedIds.has(activeId) !== pinnedIds.has(targetId)) return;
     const movingIds = selectedIds.includes(activeId) ? selectedIds : [activeId];
     if (!movingIds.includes(targetId)) onMove?.(movingIds, targetId);
   };
@@ -1054,6 +1059,7 @@ function RightPanelTab(
   props: RightPanelTabHandlers & {
     surface: RightPanelSurface;
     dragDisabled: boolean;
+    pinned: boolean;
     active: boolean;
     selected: boolean;
     tabListRef: RefObject<HTMLDivElement | null>;
@@ -1115,7 +1121,49 @@ function RightPanelTab(
         ? sideChatShell.title
         : formatSubagentDisplayTitle(sideChatShell.title);
   const sideChatState = sideChatTabState(sideChatShell);
-  const content = (
+  const tooltipLabel =
+    surface.kind === "device" ? (
+      <DeviceTabTooltip surface={surface} environmentId={props.environmentId} title={title} />
+    ) : (
+      title
+    );
+  const tabAriaLabel =
+    sideChatState === null
+      ? props.pinned
+        ? title
+        : undefined
+      : gt`${{ title }}, ${{ state: messages(SIDE_CHAT_STATE_LABELS[sideChatState]) }}`;
+  const content = props.pinned ? (
+    <SharedTooltipTrigger
+      render={
+        <button
+          type="button"
+          className="cursor-pointer relative flex size-6 shrink-0 items-center justify-center rounded-md"
+          aria-pressed={props.active || props.selected}
+          aria-label={tabAriaLabel}
+          onClick={(event) => onActivate(surface, event.shiftKey)}
+        >
+          <span className="relative flex size-3.5 items-center justify-center">
+            <SurfaceIcon
+              surface={surface}
+              previewUrl={props.previewUrl}
+              previewCapturedUrl={props.previewCapturedUrl}
+              theme={props.theme}
+              environmentId={props.environmentId}
+              pullRequestStatusSeed={props.pullRequestStatusSeed}
+            />
+            {props.pending ? (
+              <span
+                className="absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full bg-current"
+                aria-hidden
+              />
+            ) : null}
+          </span>
+        </button>
+      }
+      label={tooltipLabel}
+    />
+  ) : (
     <>
       <PanelTabCloseButton label={gt`Close ${{ title }}`} onClick={() => onClose(surface)}>
         <SurfaceIcon
@@ -1189,27 +1237,13 @@ function RightPanelTab(
               }}
               className="cursor-pointer flex min-w-0 items-center before:absolute before:inset-0 before:-z-10 before:rounded-md"
               aria-pressed={props.active || props.selected}
-              aria-label={
-                sideChatState === null
-                  ? undefined
-                  : gt`${{ title }}, ${{ state: messages(SIDE_CHAT_STATE_LABELS[sideChatState]) }}`
-              }
+              aria-label={tabAriaLabel}
               onClick={(event) => onActivate(surface, event.shiftKey)}
             >
               <span className="truncate">{title}</span>
             </button>
           }
-          label={
-            surface.kind === "device" ? (
-              <DeviceTabTooltip
-                surface={surface}
-                environmentId={props.environmentId}
-                title={title}
-              />
-            ) : (
-              title
-            )
-          }
+          label={tooltipLabel}
         />
       )}
     </>
@@ -1217,6 +1251,7 @@ function RightPanelTab(
   return (
     <div
       data-active-tab={props.active}
+      data-pinned-tab={props.pinned ? "true" : undefined}
       data-selected-tab={props.selected || undefined}
       onClick={(event) => {
         if (event.target === event.currentTarget) onActivate(surface, event.shiftKey);
@@ -1229,7 +1264,8 @@ function RightPanelTab(
       ref={setNodeRef}
       style={{ transform: translation, transition }}
       className={cn(
-        "cursor-pointer group/tab relative isolate flex h-6 max-w-36 shrink-0 items-center gap-0.5 rounded-md pr-2 pl-1.5 text-xs",
+        "cursor-pointer group/tab relative isolate flex h-6 shrink-0 items-center rounded-md text-xs",
+        props.pinned ? "w-6 justify-center p-0" : "max-w-36 gap-0.5 pr-2 pl-1.5",
         props.ownsDesktopTitleBar && "[-webkit-app-region:no-drag]",
         props.active
           ? "bg-accent text-foreground"
@@ -1250,6 +1286,7 @@ function RightPanelTab(
 export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const gt = useGT();
   const messages = useMessages();
+  const pinnedIds = new Set(props.pinnedSurfaceIds ?? []);
   const focusedSurface = props.surfaces.find((surface) => surface.id === props.activeSurfaceId);
   const ownsDesktopTitleBar = isElectron && props.mode === "inline";
   const browserProfiles = useBrowserDefaults().profiles;
@@ -1476,6 +1513,13 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     if (surfaceIndex < 0) return;
 
     const items: ContextMenuItem<TabContextMenuAction>[] = [];
+    const isPinned = pinnedIds.has(surface.id);
+    if (props.onTogglePinSurface) {
+      items.push({
+        id: "toggle-pin",
+        label: isPinned ? gt`Unpin tab` : gt`Pin tab`,
+      });
+    }
     if ((surface.kind === "thread" || surface.kind === "linked-thread") && props.onOpenInMainView) {
       items.push({ id: "open-in-main-view", label: gt`Open in main view` });
     }
@@ -1504,6 +1548,13 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         ),
       });
     }
+    const hasOtherUnpinned = props.surfaces.some(
+      (entry) => entry.id !== surface.id && !pinnedIds.has(entry.id),
+    );
+    const hasUnpinnedToRight = props.surfaces
+      .slice(surfaceIndex + 1)
+      .some((entry) => !pinnedIds.has(entry.id));
+    const hasAnyUnpinned = props.surfaces.some((entry) => !pinnedIds.has(entry.id));
     items.push(
       selectedIds.includes(surface.id)
         ? { id: "close-selected", label: gt`Close selected tabs` }
@@ -1511,17 +1562,17 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       {
         id: "close-others",
         label: gt`Close others`,
-        disabled: props.surfaces.length <= 1,
+        disabled: !hasOtherUnpinned,
       },
       {
         id: "close-to-right",
         label: gt`Close to the right`,
-        disabled: surfaceIndex >= props.surfaces.length - 1,
+        disabled: !hasUnpinnedToRight,
       },
       {
         id: "close-all",
         label: gt`Close all`,
-        disabled: props.surfaces.length === 0,
+        disabled: !hasAnyUnpinned,
       },
     );
 
@@ -1531,6 +1582,10 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       contextMenuSourceOf(event),
     );
     switch (action) {
+      case "toggle-pin":
+        setSelection(null);
+        props.onTogglePinSurface?.(surface);
+        break;
       case "open-in-main-view":
         if (surface.kind === "thread" || surface.kind === "linked-thread") {
           props.onOpenInMainView?.(surface);
@@ -1580,6 +1635,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     if (event.button !== 1) return;
     event.preventDefault();
     event.stopPropagation();
+    if (pinnedIds.has(surface.id)) return;
     props.onCloseSurface(surface);
   };
   const onActivateTab = useStableCallback(
@@ -1720,53 +1776,67 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
               <SortableTabList
                 key={props.selectionScope}
                 surfaces={props.surfaces}
+                pinnedIds={pinnedIds}
                 selectedIds={selectedIds}
                 onClearSelection={clearSelection}
                 onMove={props.onMoveSurfaces}
               >
-                {props.surfaces.map((surface) => {
+                {props.surfaces.map((surface, index) => {
                   const previewTabId = previewTabIdOf(surface, props.previewSessions);
                   const favicon = previewFaviconOf(
                     surface,
                     props.previewSessions,
                     props.desktopByTabId,
                   );
+                  const isPinned = pinnedIds.has(surface.id);
+                  const previousSurface = index > 0 ? props.surfaces[index - 1] : undefined;
+                  const showPinnedDivider =
+                    !isPinned && previousSurface !== undefined && pinnedIds.has(previousSurface.id);
                   return (
-                    <RightPanelTab
-                      key={surface.id}
-                      surface={surface}
-                      dragDisabled={!props.onMoveSurfaces || renamingDevice === surface.id}
-                      active={surface.id === props.activeSurfaceId}
-                      selected={selectedIds.includes(surface.id)}
-                      tabListRef={tabListRef}
-                      pending={props.pendingSurfaceIds.has(surface.id)}
-                      title={surfaceTitle(
-                        surface,
-                        props.previewSessions,
-                        props.terminalLabelsById,
-                        messages,
-                      )}
-                      audio={tabAudioState(
-                        previewTabId ? (props.desktopByTabId[previewTabId] ?? null) : null,
-                      )}
-                      audioRuntimeTabId={
-                        previewTabId ? (props.previewRuntimeTabId?.(previewTabId) ?? null) : null
-                      }
-                      previewUrl={favicon.url}
-                      previewCapturedUrl={favicon.capturedUrl}
-                      theme={resolvedTheme}
-                      environmentId={props.environmentId}
-                      pullRequestStatusSeed={props.pullRequestStatusSeeds?.[surface.id]}
-                      renaming={renamingDevice === surface.id}
-                      canRename={props.onRenameDevice !== undefined}
-                      ownsDesktopTitleBar={ownsDesktopTitleBar}
-                      onActivate={onActivateTab}
-                      onClose={onCloseTab}
-                      onAuxClick={onTabAuxClick}
-                      onContextMenu={onTabContextMenu}
-                      onStartRename={onStartRenameTab}
-                      onFinishRename={onFinishRenameTab}
-                    />
+                    <div key={surface.id} className="flex shrink-0 items-center gap-1">
+                      {showPinnedDivider ? (
+                        <span
+                          aria-hidden
+                          data-pinned-tab-divider
+                          className="mx-0.5 h-3.5 w-px shrink-0 bg-border/80"
+                        />
+                      ) : null}
+                      <RightPanelTab
+                        surface={surface}
+                        dragDisabled={!props.onMoveSurfaces || renamingDevice === surface.id}
+                        pinned={isPinned}
+                        active={surface.id === props.activeSurfaceId}
+                        selected={selectedIds.includes(surface.id)}
+                        tabListRef={tabListRef}
+                        pending={props.pendingSurfaceIds.has(surface.id)}
+                        title={surfaceTitle(
+                          surface,
+                          props.previewSessions,
+                          props.terminalLabelsById,
+                          messages,
+                        )}
+                        audio={tabAudioState(
+                          previewTabId ? (props.desktopByTabId[previewTabId] ?? null) : null,
+                        )}
+                        audioRuntimeTabId={
+                          previewTabId ? (props.previewRuntimeTabId?.(previewTabId) ?? null) : null
+                        }
+                        previewUrl={favicon.url}
+                        previewCapturedUrl={favicon.capturedUrl}
+                        theme={resolvedTheme}
+                        environmentId={props.environmentId}
+                        pullRequestStatusSeed={props.pullRequestStatusSeeds?.[surface.id]}
+                        renaming={renamingDevice === surface.id}
+                        canRename={props.onRenameDevice !== undefined}
+                        ownsDesktopTitleBar={ownsDesktopTitleBar}
+                        onActivate={onActivateTab}
+                        onClose={onCloseTab}
+                        onAuxClick={onTabAuxClick}
+                        onContextMenu={onTabContextMenu}
+                        onStartRename={onStartRenameTab}
+                        onFinishRename={onFinishRenameTab}
+                      />
+                    </div>
                   );
                 })}
               </SortableTabList>

@@ -55,6 +55,9 @@ export function useRightPanelSurfaceClose(input: {
   const surfaces = useRightPanelStore(
     (state) => selectThreadRightPanelState(state.byThreadKey, threadRef).surfaces,
   );
+  const pinnedSurfaceIds = useRightPanelStore(
+    (state) => selectThreadRightPanelState(state.byThreadKey, threadRef).pinnedSurfaceIds,
+  );
 
   const releaseSurfaceResources = (ref: ScopedThreadRef, surface: RightPanelSurface) => {
     // Without preview access, server state remains until an authorized close or restart.
@@ -192,15 +195,20 @@ export function useRightPanelSurfaceClose(input: {
       },
     );
   });
-  const closeOtherSurfaces = useStableCallback((surface: RightPanelSurface) =>
-    closeSurfaces(surfaces.filter((entry) => entry.id !== surface.id)),
-  );
+  const closeOtherSurfaces = useStableCallback((surface: RightPanelSurface) => {
+    const pinned = new Set(pinnedSurfaceIds ?? []);
+    closeSurfaces(surfaces.filter((entry) => entry.id !== surface.id && !pinned.has(entry.id)));
+  });
   const closeSurfacesToRight = useStableCallback((surface: RightPanelSurface) => {
     const surfaceIndex = surfaces.findIndex((entry) => entry.id === surface.id);
     if (surfaceIndex < 0) return;
-    closeSurfaces(surfaces.slice(surfaceIndex + 1));
+    const pinned = new Set(pinnedSurfaceIds ?? []);
+    closeSurfaces(surfaces.slice(surfaceIndex + 1).filter((entry) => !pinned.has(entry.id)));
   });
-  const closeAllSurfaces = useStableCallback(() => closeSurfaces(surfaces));
+  const closeAllSurfaces = useStableCallback(() => {
+    const pinned = new Set(pinnedSurfaceIds ?? []);
+    closeSurfaces(surfaces.filter((entry) => !pinned.has(entry.id)));
+  });
   const closeSelectedSurfaces = useStableCallback(closeSurfaces);
 
   return {

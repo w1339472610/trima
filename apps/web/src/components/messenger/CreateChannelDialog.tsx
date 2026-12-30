@@ -1,19 +1,42 @@
-import { CheckIcon } from "lucide-react";
+import type { EnvironmentId } from "@t3tools/contracts";
+import { CheckIcon, MonitorIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { AssistantFace } from "./Faces";
 import type { MxAssistant } from "./messengerModel";
 
+export interface CreateChannelMachineOption {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly assistants: ReadonlyArray<MxAssistant>;
+  readonly connected: boolean;
+}
+
 export function CreateChannelDialog(props: {
   readonly open: boolean;
   readonly assistants: ReadonlyArray<MxAssistant>;
+  readonly machines?: ReadonlyArray<CreateChannelMachineOption> | undefined;
+  readonly defaultEnvironmentId?: EnvironmentId | null | undefined;
   readonly onClose: () => void;
-  readonly onCreate: (name: string, memberIds: ReadonlyArray<string>) => void;
+  readonly onCreate: (
+    name: string,
+    memberIds: ReadonlyArray<string>,
+    environmentId?: EnvironmentId,
+  ) => void;
 }) {
-  const { open, onClose } = props;
+  const { open, onClose, machines, defaultEnvironmentId } = props;
   const [name, setName] = useState("");
   const [selectedIds, setSelectedIds] = useState<ReadonlyArray<string>>([]);
+  const [selectedEnvId, setSelectedEnvId] = useState<EnvironmentId | null>(null);
+  const [prevOpen, setPrevOpen] = useState(open);
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    if (open) {
+      setSelectedEnvId(defaultEnvironmentId ?? machines?.[0]?.environmentId ?? null);
+      setSelectedIds([]);
+    }
+  }
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes modal on Escape while open
   useEffect(() => {
@@ -27,9 +50,16 @@ export function CreateChannelDialog(props: {
 
   if (!props.open) return null;
 
+  const hasMultiMachines = machines !== undefined && machines.length >= 2;
+  const activeMachine = hasMultiMachines
+    ? (machines.find((m) => m.environmentId === selectedEnvId) ?? machines[0])
+    : undefined;
+  const activeAssistants =
+    activeMachine !== undefined ? activeMachine.assistants : props.assistants;
+
   const defaultAssistant =
-    props.assistants.find((assistant) => assistant.canDispatch) ?? props.assistants[0];
-  const selectableAssistants = props.assistants.filter(
+    activeAssistants.find((assistant) => assistant.canDispatch) ?? activeAssistants[0];
+  const selectableAssistants = activeAssistants.filter(
     (assistant) => assistant.id !== defaultAssistant?.id,
   );
   const trimmedName = name.trim();
@@ -53,7 +83,11 @@ export function CreateChannelDialog(props: {
       ...(defaultAssistant !== undefined ? [defaultAssistant.id] : []),
       ...selectedIds.filter((id) => selectableAssistants.some((assistant) => assistant.id === id)),
     ];
-    props.onCreate(trimmedName, memberIds);
+    if (activeMachine?.environmentId !== undefined) {
+      props.onCreate(trimmedName, memberIds, activeMachine.environmentId);
+    } else {
+      props.onCreate(trimmedName, memberIds);
+    }
     setName("");
     setSelectedIds([]);
     props.onClose();
@@ -75,6 +109,40 @@ export function CreateChannelDialog(props: {
         onMouseDown={(event) => event.stopPropagation()}
       >
         <h2 className="mx-ch-modal-title">新建频道</h2>
+        {hasMultiMachines && (
+          <div className="mx-ch-env-row" role="radiogroup" aria-label="所属机器">
+            <span className="mx-ch-env-label">
+              <MonitorIcon className="size-3.5" aria-hidden="true" />
+              所属机器
+            </span>
+            <div className="mx-ch-env-chips">
+              {machines.map((machine) => {
+                const selected = machine.environmentId === activeMachine?.environmentId;
+                return (
+                  <button
+                    key={machine.environmentId}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    className="mx-ch-env-chip"
+                    data-on={selected || undefined}
+                    onClick={() => {
+                      setSelectedEnvId(machine.environmentId);
+                      setSelectedIds([]);
+                    }}
+                  >
+                    <span
+                      className="mx-v2-machine-dot"
+                      data-status={machine.connected ? "connected" : "offline"}
+                      aria-hidden="true"
+                    />
+                    <span>{machine.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
         <input
           autoFocus
           className="mx-ch-modal-input"

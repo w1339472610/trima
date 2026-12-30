@@ -1662,6 +1662,7 @@ export function PullRequestsPage() {
             widthStorageKey="t3code:pull-request-panel-width"
             defaultWidth={typeof window === "undefined" ? 640 : Math.floor(window.innerWidth / 2)}
             surfaces={renderedRightPanelSurfaces}
+            pinnedSurfaceIds={rightPanelState.pinnedSurfaceIds}
             environmentId={panelEnvironmentId}
             activeSurfaceId={renderedPullRequestSurface.id}
             pendingSurfaceIds={EMPTY_PENDING_SURFACES}
@@ -1680,6 +1681,10 @@ export function PullRequestsPage() {
               if (surface.kind === "pull-request") closeSurfacesToRight(surface);
             }}
             onCloseAllSurfaces={closeAllSurfaces}
+            onTogglePinSurface={(surface) => {
+              if (rightPanelRef !== null)
+                useRightPanelStore.getState().togglePinSurface(rightPanelRef, surface.id);
+            }}
             onMoveSurfaces={(surfaceIds, targetId) => {
               if (rightPanelRef !== null)
                 useRightPanelStore.getState().moveSurfaces(rightPanelRef, surfaceIds, targetId);

@@ -36,6 +36,7 @@ import {
 import { useEffect, useEffectEvent, useRef, useState, type ChangeEvent } from "react";
 
 import { formatBytes } from "~/lib/formatBytes";
+import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { usePrimaryEnvironmentId } from "~/state/environments";
 import { globalRightPanelRef, useRightPanelStore } from "~/rightPanelStore";
@@ -56,6 +57,7 @@ import { LibraryCommentsPanel } from "./LibraryCommentsPanel";
 type LibraryDocWidth = "standard" | "wide";
 
 const DOC_STYLE_STORAGE_KEY = "trima:library:doc-style:v1";
+const TOC_FLOATING_BREAKPOINT = 768;
 
 interface LibraryDocStylePref {
   readonly fontSize: LibraryDocFontSize;
@@ -271,8 +273,45 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
   const [loadingDoc, setLoadingDoc] = useState(false);
   const [saveState, setSaveState] = useState<SaveState>("saved");
   const [tocOpen, setTocOpen] = useState(true);
+  const [isCompactToc, setIsCompactToc] = useState(false);
+  const [docBodyEl, setDocBodyEl] = useState<HTMLDivElement | null>(null);
+  const hasCheckedInitialTocRef = useRef(false);
   const [headings, setHeadings] = useState<ReadonlyArray<LibraryHeadingItem>>([]);
   const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs floating TOC mode with the document body container width via ResizeObserver
+  useEffect(() => {
+    if (!docBodyEl) return;
+    const update = (width: number) => {
+      if (width <= 0) return;
+      const compact = width < TOC_FLOATING_BREAKPOINT;
+      setIsCompactToc(compact);
+      if (!hasCheckedInitialTocRef.current) {
+        hasCheckedInitialTocRef.current = true;
+        if (compact) {
+          setTocOpen(false);
+        }
+      }
+    };
+    update(docBodyEl.getBoundingClientRect().width);
+    return observeResize(docBodyEl, (entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      update(entry.contentRect.width);
+    });
+  }, [docBodyEl]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for Escape while the floating TOC overlay is open
+  useEffect(() => {
+    if (!tocOpen || !isCompactToc) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setTocOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [tocOpen, isCompactToc]);
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [comments, setComments] = useState<ReadonlyArray<BotLibraryComment>>([]);
   const [selectedQuote, setSelectedQuote] = useState("");
@@ -925,6 +964,7 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
 
               <Button
                 size="sm"
+                variant="outline"
                 data-testid="library-share-btn"
                 onClick={() => {
                   const url = `${window.location.origin}/library?doc=${encodeURIComponent(activeDoc.id)}`;
@@ -1135,7 +1175,7 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
             </div>
           </header>
 
-          <div className="relative flex min-h-0 flex-1 overflow-hidden">
+          <div ref={setDocBodyEl} className="relative flex min-h-0 flex-1 overflow-hidden">
             {/* Feishu floating left outline button when TOC is collapsed */}
             {!tocOpen && (
               <button
@@ -1143,7 +1183,7 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
                 aria-label="显示标题目录"
                 data-testid="library-toc-toggle"
                 onClick={() => setTocOpen(true)}
-                className="absolute top-6 left-4 z-20 inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer max-md:hidden"
+                className="absolute top-6 left-4 z-20 inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground cursor-pointer"
               >
                 <ListTreeIcon className="size-4" />
               </button>
@@ -1175,12 +1215,31 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
               </div>
             )}
 
+            {tocOpen && isCompactToc && (
+              <button
+                type="button"
+                aria-label="关闭悬浮目录"
+                data-testid="library-toc-backdrop"
+                onClick={() => setTocOpen(false)}
+                className="absolute inset-0 z-20 bg-background/40 cursor-default"
+              />
+            )}
+
             {tocOpen && (
               <aside
                 data-testid="library-toc-sidebar"
-                className="flex w-48 shrink-0 flex-col bg-background px-4 pt-6 pb-4 max-md:hidden"
+                data-floating={isCompactToc ? "true" : "false"}
+                className={cn(
+                  "flex flex-col",
+                  isCompactToc
+                    ? "absolute top-3 bottom-3 left-3 z-30 w-56 max-w-[calc(100%-24px)] rounded-xl border border-border/80 bg-popover/95 px-3 pt-3 pb-3 shadow-lg backdrop-blur-sm"
+                    : "w-48 shrink-0 bg-background px-4 pt-6 pb-4",
+                )}
               >
                 <div className="mb-2 flex items-center justify-between px-1 text-muted-foreground">
+                  {isCompactToc && (
+                    <span className="text-2xs font-medium text-muted-foreground">目录</span>
+                  )}
                   <button
                     type="button"
                     aria-label="收起目录"
@@ -1215,6 +1274,9 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
                               `[data-milkdown-root] [data-id="${CSS.escape(item.id)}"]`,
                             );
                             el?.scrollIntoView({ behavior: "smooth", block: "start" });
+                            if (isCompactToc) {
+                              setTocOpen(false);
+                            }
                           }}
                           className={cn(
                             "w-full truncate rounded py-1 pr-2 text-left text-xs transition-colors cursor-pointer",

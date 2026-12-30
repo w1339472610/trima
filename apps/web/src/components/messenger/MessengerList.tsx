@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts";
 import {
   ArchiveIcon,
   ArrowLeftIcon,
@@ -55,6 +56,7 @@ import {
   solveRoom,
   toggleFlagRoom,
   toggleFlagTopic,
+  toggleMachineCollapsed,
   toggleMarkUnreadRoom,
   toggleMarkUnreadTopic,
   toggleMuteRoom,
@@ -65,6 +67,13 @@ import {
   useMessengerUiState,
   type BotSidebarTabKey,
 } from "./messengerUiStore";
+
+export interface MessengerMachineSpace {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly connected: boolean;
+  readonly space: MxSpace | null;
+}
 
 type ScopeTab = "all" | BotSidebarTabKey;
 
@@ -142,21 +151,30 @@ export function MessengerList(props: {
   readonly roomId: string | undefined;
   readonly activeThreadKey?: string | undefined;
   readonly standaloneTopic?: boolean | undefined;
-  readonly onOpenRoom: (roomId: string) => void;
+  readonly machines?: ReadonlyArray<MessengerMachineSpace> | undefined;
+  readonly activeEnvironmentId?: EnvironmentId | null | undefined;
+  readonly onOpenRoom: (roomId: string, environmentId?: EnvironmentId) => void;
   readonly onOpenThread: (roomId: string, seq: number) => void;
   readonly onOpenSettings: (roomId: string) => void;
-  readonly onCreateChannel: (name: string, memberIds: ReadonlyArray<string>) => void;
-  readonly onCreateAssistant: () => void;
+  readonly onCreateChannel: (
+    name: string,
+    memberIds: ReadonlyArray<string>,
+    environmentId?: EnvironmentId,
+  ) => void;
+  readonly onCreateAssistant: (environmentId?: EnvironmentId) => void;
   readonly onArchiveTask?: ((taskId: string, archived: boolean) => void) | undefined;
   readonly onArchiveTopic?: ((roomId: string, seq: number, archived: boolean) => void) | undefined;
   readonly onDeleteRoom: (room: MxRoom) => void;
 }) {
-  const { space, now } = props;
+  const { space, now, machines, activeEnvironmentId } = props;
+  const hasMultiMachines = machines !== undefined && machines.length >= 2;
   const ui = useMessengerUiState();
   const [scope, setScope] = useState<ScopeTab>("all");
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [creating, setCreating] = useState(false);
+  const [creatingEnvId, setCreatingEnvId] = useState<EnvironmentId | null>(null);
+  const [machineMenuEnvId, setMachineMenuEnvId] = useState<EnvironmentId | null>(null);
   const [tabFilterOpen, setTabFilterOpen] = useState(false);
   const [newMenu, setNewMenu] = useState<"root" | "chat" | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
@@ -202,7 +220,7 @@ export function MessengerList(props: {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes floating popovers on outside click
   useEffect(() => {
-    if (!contextMenu && !tabFilterOpen && newMenu === null) return;
+    if (!contextMenu && !tabFilterOpen && newMenu === null && machineMenuEnvId === null) return;
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target;
       if (!(target instanceof HTMLElement)) return;
@@ -210,21 +228,25 @@ export function MessengerList(props: {
       setContextMenu(null);
       setTabFilterOpen(false);
       setNewMenu(null);
+      setMachineMenuEnvId(null);
     };
     window.addEventListener("pointerdown", onPointerDown);
     return () => window.removeEventListener("pointerdown", onPointerDown);
-  }, [contextMenu, tabFilterOpen, newMenu]);
+  }, [contextMenu, tabFilterOpen, newMenu, machineMenuEnvId]);
 
   const effectiveScope: ScopeTab = scope !== "all" && !ui.visibleTabs[scope] ? "all" : scope;
 
-  const createChannel = () => {
+  const createChannel = (envId?: EnvironmentId) => {
     setNewMenu(null);
+    setMachineMenuEnvId(null);
+    setCreatingEnvId(envId ?? activeEnvironmentId ?? null);
     setCreating(true);
   };
 
-  const createAssistant = () => {
+  const createAssistant = (envId?: EnvironmentId) => {
     setNewMenu(null);
-    props.onCreateAssistant();
+    setMachineMenuEnvId(null);
+    props.onCreateAssistant(envId);
   };
 
   const workingInRoom = (roomId: string) =>
@@ -947,7 +969,7 @@ export function MessengerList(props: {
                       type="button"
                       role="menuitem"
                       className="mx-v2-menu-item"
-                      onClick={createAssistant}
+                      onClick={() => createAssistant()}
                     >
                       <span className="mx-v2-menu-ico">
                         <BotIcon className="size-3.5" />
@@ -958,7 +980,7 @@ export function MessengerList(props: {
                       type="button"
                       role="menuitem"
                       className="mx-v2-menu-item"
-                      onClick={createChannel}
+                      onClick={() => createChannel()}
                     >
                       <span className="mx-v2-menu-ico">
                         <HashIcon className="size-3.5" />
@@ -1015,7 +1037,7 @@ export function MessengerList(props: {
                             type="button"
                             role="menuitem"
                             className="mx-v2-menu-item"
-                            onClick={createAssistant}
+                            onClick={() => createAssistant()}
                           >
                             <span className="mx-v2-menu-ico">
                               <BotIcon className="size-3.5" />
@@ -1064,8 +1086,22 @@ export function MessengerList(props: {
           <CreateChannelDialog
             open={creating}
             assistants={space.assistants}
+            machines={
+              hasMultiMachines
+                ? machines.map((m) => ({
+                    environmentId: m.environmentId,
+                    label: m.label,
+                    connected: m.connected,
+                    assistants: m.space?.assistants ?? [],
+                  }))
+                : undefined
+            }
+            defaultEnvironmentId={creatingEnvId ?? activeEnvironmentId}
             onClose={() => setCreating(false)}
-            onCreate={(name, memberIds) => props.onCreateChannel(name, memberIds)}
+            onCreate={(name, memberIds, envId) => {
+              if (envId !== undefined) props.onCreateChannel(name, memberIds, envId);
+              else props.onCreateChannel(name, memberIds);
+            }}
           />
 
           {pinnedRooms.length > 0 && effectiveScope === "all" && (
@@ -1108,7 +1144,177 @@ export function MessengerList(props: {
         </div>
 
         <div className="mx-v2-scroll">
-          {effectiveScope === "all" && (
+          {effectiveScope === "all" && hasMultiMachines && (
+            <div className="mx-v2-machine-groups">
+              {machines.map((machine) => {
+                const isActiveMachine = machine.environmentId === activeEnvironmentId;
+                const isCollapsed = ui.collapsedMachineIds.includes(machine.environmentId);
+                const mSpace = machine.space;
+                const mRooms =
+                  mSpace === null
+                    ? []
+                    : [...mSpace.rooms]
+                        .filter((room) => matches(room.title))
+                        .toSorted((a, b) => {
+                          const aAt = roomMessages(mSpace, a.id).at(-1)?.at ?? a.lastAt;
+                          const bAt = roomMessages(mSpace, b.id).at(-1)?.at ?? b.lastAt;
+                          return bAt - aAt;
+                        });
+                const unreadSum = mSpace
+                  ? mSpace.rooms.reduce((sum, r) => sum + (r.unread ?? 0), 0)
+                  : 0;
+                const menuOpen = machineMenuEnvId === machine.environmentId;
+
+                return (
+                  <section
+                    key={machine.environmentId}
+                    className="mx-v2-machine-section"
+                    data-active={isActiveMachine || undefined}
+                  >
+                    <div className="mx-v2-machine-head">
+                      <button
+                        type="button"
+                        className="mx-v2-machine-toggle"
+                        aria-expanded={!isCollapsed}
+                        onClick={() => toggleMachineCollapsed(machine.environmentId)}
+                      >
+                        <ChevronRightIcon
+                          className="mx-v2-machine-chevron"
+                          data-open={!isCollapsed || undefined}
+                          aria-hidden="true"
+                        />
+                        <span
+                          className="mx-v2-machine-dot"
+                          data-status={machine.connected ? "connected" : "offline"}
+                          aria-hidden="true"
+                        />
+                        <span className="mx-v2-machine-label">{machine.label}</span>
+                        {unreadSum > 0 && (
+                          <span className="mx-v2-machine-badge">
+                            {unreadSum > 99 ? "99+" : unreadSum}
+                          </span>
+                        )}
+                      </button>
+                      <div className="mx-v2-popover-anchor" data-mx-popover="">
+                        <button
+                          type="button"
+                          className="mx-v2-machine-add"
+                          aria-label={`在 ${machine.label} 上新建`}
+                          data-tip={menuOpen ? undefined : `在 ${machine.label} 上新建`}
+                          data-tip-pos="below"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setMachineMenuEnvId((current) =>
+                              current === machine.environmentId ? null : machine.environmentId,
+                            );
+                          }}
+                        >
+                          <PlusIcon className="size-3.5" />
+                        </button>
+                        {menuOpen && (
+                          <div className="mx-v2-menu-popover mx-v2-machine-menu" role="menu">
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="mx-v2-menu-item"
+                              onClick={() => createAssistant(machine.environmentId)}
+                            >
+                              <span className="mx-v2-menu-ico">
+                                <BotIcon className="size-3.5" />
+                              </span>
+                              <span className="mx-v2-menu-text">创建助手</span>
+                            </button>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="mx-v2-menu-item"
+                              onClick={() => createChannel(machine.environmentId)}
+                            >
+                              <span className="mx-v2-menu-ico">
+                                <HashIcon className="size-3.5" />
+                              </span>
+                              <span className="mx-v2-menu-text">创建频道</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {!isCollapsed && (
+                      <div className="mx-v2-machine-body">
+                        {mSpace === null ? (
+                          <div className="mx-v2-machine-empty">
+                            {machine.connected ? "正在加载…" : "离线"}
+                          </div>
+                        ) : isActiveMachine ? (
+                          <>
+                            {allMessageRows.map((row) =>
+                              row.kind === "room"
+                                ? renderRoomRow(row.room, { allowSolve: true })
+                                : renderTopicRow(row.topic),
+                            )}
+                            {allMessageRows.length === 0 && (
+                              <div className="mx-v2-machine-empty">
+                                {needle !== "" ? "没有匹配的对话" : "暂无消息"}
+                              </div>
+                            )}
+                          </>
+                        ) : mRooms.length === 0 ? (
+                          <div className="mx-v2-machine-empty">
+                            {needle !== "" ? "没有匹配的对话" : "暂无消息"}
+                          </div>
+                        ) : (
+                          mRooms.map((room) => {
+                            const assistant =
+                              room.kind === "dm"
+                                ? anyAssistantOf(mSpace, room.assistantId)
+                                : undefined;
+                            const lastMsg = roomMessages(mSpace, room.id).at(-1);
+                            const timeAt = lastMsg?.at ?? room.lastAt;
+                            const preview = roomPreview(mSpace, room);
+                            return (
+                              <button
+                                key={`${machine.environmentId}:${room.id}`}
+                                type="button"
+                                className="mx-v2-row mx-v2-machine-row"
+                                onClick={() => props.onOpenRoom(room.id, machine.environmentId)}
+                              >
+                                <span className="mx-v2-row-avatar">
+                                  {room.kind === "dm" ? (
+                                    <AssistantFace assistant={assistant} size={32} />
+                                  ) : (
+                                    <RoomFace
+                                      size={32}
+                                      room={room}
+                                      assistants={mSpace.assistants}
+                                    />
+                                  )}
+                                </span>
+                                <span className="mx-v2-row-main">
+                                  <span className="mx-v2-row-top">
+                                    <span className="mx-v2-row-title">{room.title}</span>
+                                    <span className="mx-v2-row-time">{listTime(timeAt, now)}</span>
+                                  </span>
+                                  <span className="mx-v2-row-preview">{oneLine(preview)}</span>
+                                </span>
+                                {room.unread > 0 && (
+                                  <span className="mx-v2-machine-badge">
+                                    {room.unread > 99 ? "99+" : room.unread}
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+                    )}
+                  </section>
+                );
+              })}
+            </div>
+          )}
+
+          {effectiveScope === "all" && !hasMultiMachines && (
             <>
               {allMessageRows.map((row) =>
                 row.kind === "room"
