@@ -3,6 +3,7 @@ import {
   CheckIcon,
   ChevronRightIcon,
   ForwardIcon,
+  GitForkIcon,
   HashIcon,
   MessageSquarePlusIcon,
   UsersIcon,
@@ -69,9 +70,13 @@ function splitBundleTitle(
         ? `#${sourceRoom.title}`
         : sourceRoom.title;
   const originParts: string[] = [];
-  if (channelLabel !== undefined) originParts.push(`来自 ${channelLabel}`);
-  if (bundle.sourceThread !== undefined) originParts.push("话题记录");
-  else if (originParts.length === 0) originParts.push("聊天记录");
+  if (bundle.kind === "fork") {
+    originParts.push(channelLabel !== undefined ? `分叉自 ${channelLabel}` : "话题分叉");
+  } else {
+    if (channelLabel !== undefined) originParts.push(`来自 ${channelLabel}`);
+    if (bundle.sourceThread !== undefined) originParts.push("话题记录");
+    else if (originParts.length === 0) originParts.push("聊天记录");
+  }
   const matched = AUTO_BUNDLE_TITLE_RE.exec(bundle.title);
   return {
     heading: matched?.[1]?.trim() || bundle.title,
@@ -200,15 +205,29 @@ export function ForwardedBundleCard(props: {
           })}
         </div>
         <div className="mx-bundle-foot">
-          <span>共 {bundle.items.length} 条记录</span>
+          <span>
+            {bundle.kind === "fork"
+              ? `已截取前 ${bundle.items.length} 条上下文`
+              : `共 ${bundle.items.length} 条记录`}
+          </span>
           {bundle.forked === true ? (
             <span className="mx-bundle-fast">
               <ZapIcon className="size-3" />
               <span>已复用原会话</span>
             </span>
+          ) : bundle.kind === "fork" &&
+            ((bundle.forkSources !== undefined &&
+              Object.keys(bundle.forkSources).some((id) => assistantOf(space, id) !== undefined)) ||
+              (bundle.sourceAssistantId !== undefined &&
+                assistantOf(space, bundle.sourceAssistantId) !== undefined &&
+                bundle.sourceRunId !== undefined)) ? (
+            <span className="mx-bundle-fast">
+              <GitForkIcon className="size-3" />
+              <span>将复用原会话</span>
+            </span>
           ) : (
             <span className="mx-bundle-open-hint">
-              <span>查看详情</span>
+              <span>{bundle.kind === "fork" ? "查看快照" : "查看详情"}</span>
               <ChevronRightIcon className="size-3" />
             </span>
           )}

@@ -974,6 +974,111 @@ it("supports multi-select to open a new topic directly or merge-forward, and ope
   await expect.element(dialog.getByText(`来自 #${ROOM.title} · 话题记录`)).toBeVisible();
 });
 
+it("supports one-click topic fork from header and message hover bar, and renders fork origin", async () => {
+  const forkTopic = vi.fn(async () => null);
+  const openThread = vi.fn();
+  const actions: MxActions = {
+    ...makeActions(),
+    forkTopic,
+    openThread,
+  };
+  const root: MxMessage = {
+    seq: 70,
+    roomId: ROOM.id,
+    by: ME,
+    at: 1_000,
+    text: "排查磁盘空间占用",
+    kind: "text",
+  };
+  const reply1: MxMessage = {
+    seq: 71,
+    roomId: ROOM.id,
+    thread: 70,
+    by: CODER.id,
+    at: 2_000,
+    text: "iOS 模拟器占用 11.07 GiB",
+    kind: "text",
+  };
+  const space: MxSpace = {
+    now: 5_000,
+    assistants: [CODER],
+    rooms: [ROOM],
+    messages: [root, reply1],
+  };
+
+  await using screen = await render(
+    <div className="mx-root" style={{ width: 640, height: 600 }}>
+      <ThreadPanel
+        space={space}
+        room={ROOM}
+        sessions={[]}
+        root={root}
+        now={5_000}
+        userName="你"
+        actions={actions}
+      />
+    </div>,
+    { router: false },
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "分叉话题" }));
+  expect(forkTopic).toHaveBeenCalledWith({
+    channelId: ROOM.id,
+    threadSeq: 70,
+  });
+
+  await userEvent.hover(screen.getByText("iOS 模拟器占用 11.07 GiB"));
+  await userEvent.click(screen.getByRole("button", { name: "从此处分叉" }).last());
+  expect(forkTopic).toHaveBeenLastCalledWith({
+    channelId: ROOM.id,
+    threadSeq: 70,
+    cutoffSeq: 71,
+  });
+
+  const forkedRoot: MxMessage = {
+    seq: 80,
+    roomId: ROOM.id,
+    by: ME,
+    at: 6_000,
+    text: "",
+    kind: "text",
+    forwardedBundle: {
+      title: "排查磁盘空间占用 (分支)",
+      sourceChannelId: ROOM.id,
+      sourceThread: 70,
+      kind: "fork",
+      cutoffSeq: 71,
+      contiguousPrefix: true,
+      sourceAssistantId: CODER.id,
+      sourceThreadId: "bot:thread-coder",
+      sourceRunId: "run-71",
+      items: [
+        { seq: 70, by: "user", text: root.text, createdAt: "2026-12-30T11:34:00.000Z" },
+        { seq: 71, by: CODER.id, text: reply1.text, createdAt: "2026-12-30T11:38:00.000Z" },
+      ],
+    },
+  };
+  await using forkedScreen = await render(
+    <div className="mx-root" style={{ width: 640, height: 600 }}>
+      <ThreadPanel
+        space={{ ...space, messages: [...space.messages, forkedRoot] }}
+        room={ROOM}
+        sessions={[]}
+        root={forkedRoot}
+        now={6_500}
+        userName="你"
+        actions={actions}
+      />
+    </div>,
+    { router: false },
+  );
+
+  await expect.element(forkedScreen.getByText("分叉自：")).toBeVisible();
+  await expect.element(forkedScreen.getByText("将复用原会话")).toBeVisible();
+  await userEvent.click(forkedScreen.getByRole("button", { name: "排查磁盘空间占用" }));
+  expect(openThread).toHaveBeenCalledWith(ROOM.id, 70);
+});
+
 it("displays the topic title inline, renames plain topics via header click, and opens standalone from the sidebar", async () => {
   const renameTopic = vi.fn();
   const onOpenStandalone = vi.fn();

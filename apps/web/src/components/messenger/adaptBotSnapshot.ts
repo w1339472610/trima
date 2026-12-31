@@ -381,6 +381,10 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
         ? { noticeUpdatedBy: channel.noticeUpdatedBy }
         : {}),
       ...(channel.temporary === true ? { temporary: true } : {}),
+      ...(channel.pinned === true ? { pinned: true } : {}),
+      ...(channel.pinnedAt !== undefined ? { pinnedAt: parseTime(channel.pinnedAt, now) } : {}),
+      ...(channel.muted === true ? { muted: true } : {}),
+      ...(channel.flagged === true ? { flagged: true } : {}),
       lastAt: lastAtByRoom.get(channel.id) ?? parseTime(channel.createdAt, now),
       unread: unreadByRoom.get(channel.id) ?? 0,
       ...((unreadMentionsByRoom.get(channel.id) ?? 0) > 0

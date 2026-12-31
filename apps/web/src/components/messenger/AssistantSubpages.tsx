@@ -145,7 +145,7 @@ export function ProfileSubpage(props: {
       set("avatarEmoji", emoji);
       return;
     }
-    const shape = pickRandom(activeStyleDef.variants, "pop-sq");
+    const shape = pickRandom(activeStyleDef.variants, "trima");
     const eyes = pickRandom(BLOUB_EYES, "dots");
     setMode("bloub");
     set("avatarImage", undefined);
@@ -210,25 +210,31 @@ export function ProfileSubpage(props: {
 
         {mode === "bloub" && (
           <>
-            <div className="mx-botset-style-tabs" role="tablist" aria-label="头像风格">
-              {BOT_AVATAR_STYLE_GROUPS.map((group) => (
-                <button
-                  key={group.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={styleGroup === group.id}
-                  className="mx-botset-style-tab"
-                  data-on={styleGroup === group.id}
-                  onClick={() => setStyleGroup(group.id)}
-                >
-                  {group.label}
-                </button>
-              ))}
-            </div>
+            {BOT_AVATAR_STYLE_GROUPS.length > 1 && (
+              <div className="mx-botset-style-tabs" role="tablist" aria-label="头像风格">
+                {BOT_AVATAR_STYLE_GROUPS.map((group) => (
+                  <button
+                    key={group.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={styleGroup === group.id}
+                    className="mx-botset-style-tab"
+                    data-on={styleGroup === group.id}
+                    onClick={() => setStyleGroup(group.id)}
+                  >
+                    {group.label}
+                  </button>
+                ))}
+              </div>
+            )}
 
             <div
               className="mx-botset-shapes"
-              data-cols={activeStyleDef.variants.length === 6 ? "6" : "5"}
+              data-cols={
+                activeStyleDef.variants.length === 6 || activeStyleDef.variants.length >= 11
+                  ? "6"
+                  : "5"
+              }
             >
               {activeStyleDef.variants.map((variant) => (
                 <button

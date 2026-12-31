@@ -194,6 +194,13 @@ export function MessengerList(props: {
   readonly onCreateAssistant: (environmentId?: EnvironmentId) => void;
   readonly onArchiveTask?: ((taskId: string, archived: boolean) => void) | undefined;
   readonly onArchiveTopic?: ((roomId: string, seq: number, archived: boolean) => void) | undefined;
+  readonly onSetChannelPrefs?:
+    | ((
+        roomId: string,
+        patch: { readonly pinned?: boolean; readonly muted?: boolean; readonly flagged?: boolean },
+        environmentId?: EnvironmentId,
+      ) => void)
+    | undefined;
   readonly onDeleteRoom: (room: MxRoom) => void;
 }) {
   const { space, now, machines, activeEnvironmentId } = props;
@@ -317,8 +324,28 @@ export function MessengerList(props: {
       : machine.environmentId === machines[0]?.environmentId;
   };
 
+  const useServerPrefs = props.onSetChannelPrefs !== undefined;
+  const isRoomPinned = (room: MxRoom, envId?: EnvironmentId) =>
+    useServerPrefs
+      ? room.pinned === true
+      : isRoomPinnedInState(ui, room.id, envId, { legacyFallback: isLegacyPinEnv(envId) });
+  const isRoomMuted = (room: MxRoom) =>
+    useServerPrefs ? room.muted === true : ui.mutedRoomIds.includes(room.id);
+  const isRoomFlagged = (room: MxRoom) =>
+    useServerPrefs ? room.flagged === true : ui.flaggedRoomIds.includes(room.id);
+
   const pinnedEntries: ReadonlyArray<PinnedTileEntry> = (() => {
     if (!hasMultiMachines) {
+      if (useServerPrefs) {
+        return space.rooms
+          .filter((room) => room.pinned === true)
+          .toSorted((a, b) => (a.pinnedAt ?? 0) - (b.pinnedAt ?? 0))
+          .map((room) => ({
+            key: room.id,
+            room,
+            space,
+          }));
+      }
       return ui.pinnedRoomIds
         .map((id) => space.rooms.find((room) => room.id === id))
         .filter((room): room is MxRoom => room !== undefined)
@@ -360,6 +387,27 @@ export function MessengerList(props: {
             },
           ]
         : [];
+
+    if (useServerPrefs) {
+      const serverPinned: Array<{
+        machine: MessengerMachineSpace;
+        idx: number;
+        room: MxRoom;
+      }> = [];
+      for (const { machine, idx } of candidateMachines) {
+        if (!machine.space) continue;
+        for (const room of machine.space.rooms) {
+          if (room.pinned === true) {
+            serverPinned.push({ machine, idx, room });
+          }
+        }
+      }
+      serverPinned.sort((a, b) => (a.room.pinnedAt ?? 0) - (b.room.pinnedAt ?? 0));
+      for (const item of serverPinned) {
+        addEntry(item.machine, item.idx, item.room);
+      }
+      return entries;
+    }
 
     for (const key of ui.pinnedRoomKeys) {
       for (const { machine, idx } of candidateMachines) {
@@ -427,9 +475,7 @@ export function MessengerList(props: {
   );
 
   const flaggedRooms = sortedRooms.filter(
-    (room) =>
-      ui.flaggedRoomIds.includes(room.id) &&
-      (matches(room.title) || matches(roomPreview(space, room))),
+    (room) => isRoomFlagged(room) && (matches(room.title) || matches(roomPreview(space, room))),
   );
 
   const mentionRooms = sortedRooms.filter(
@@ -580,8 +626,8 @@ export function MessengerList(props: {
       !hasMultiMachines || targetEnvId === undefined || targetEnvId === activeEnvironmentId;
     const isSelected = isSameEnv && room.id === props.roomId;
     const isSolved = ui.solvedRoomIds.includes(room.id);
-    const isFlagged = ui.flaggedRoomIds.includes(room.id);
-    const isMuted = ui.mutedRoomIds.includes(room.id);
+    const isFlagged = isRoomFlagged(room);
+    const isMuted = isRoomMuted(room);
     const isMarkedUnread = ui.markedUnreadRoomIds.includes(room.id);
     const unreadCount = room.unread > 0 ? room.unread : isMarkedUnread ? 1 : 0;
     const hasUnreadMentionMe = (room.unreadMentions ?? 0) > 0;
@@ -951,9 +997,7 @@ export function MessengerList(props: {
           (room.unread > 0 || ui.markedUnreadRoomIds.includes(room.id)),
       ).length +
       allMessageTopics.filter((topic) => ui.markedUnreadTopicKeys.includes(topic.key)).length,
-    waiting:
-      sortedRooms.filter((room) => ui.flaggedRoomIds.includes(room.id)).length +
-      allFlaggedTopics.length,
+    waiting: sortedRooms.filter((room) => isRoomFlagged(room)).length + allFlaggedTopics.length,
     mention: sortedRooms.filter(
       (room) => !ui.solvedRoomIds.includes(room.id) && (room.unreadMentions ?? 0) > 0,
     ).length,
@@ -1131,8 +1175,7 @@ export function MessengerList(props: {
                   ...mSortedRooms
                     .filter(
                       (r) =>
-                        ui.flaggedRoomIds.includes(r.id) &&
-                        (matches(r.title) || matches(roomPreview(mSpace, r))),
+                        isRoomFlagged(r) && (matches(r.title) || matches(roomPreview(mSpace, r))),
                     )
                     .map((room): MessageListRow => ({
                       kind: "room",
@@ -1945,12 +1988,10 @@ export function MessengerList(props: {
                   const ctxEnvId = contextMenu.environmentId;
                   const ctxSpace = contextMenu.space ?? space;
                   const useLegacyFallback = isLegacyPinEnv(ctxEnvId);
-                  const isPinned = isRoomPinnedInState(ui, r.id, ctxEnvId, {
-                    legacyFallback: useLegacyFallback,
-                  });
+                  const isPinned = isRoomPinned(r, ctxEnvId);
                   const isSolved = ui.solvedRoomIds.includes(r.id);
-                  const isFlagged = ui.flaggedRoomIds.includes(r.id);
-                  const isMuted = ui.mutedRoomIds.includes(r.id);
+                  const isFlagged = isRoomFlagged(r);
+                  const isMuted = isRoomMuted(r);
                   const isUnread = r.unread > 0 || ui.markedUnreadRoomIds.includes(r.id);
                   return (
                     <>
@@ -1958,9 +1999,13 @@ export function MessengerList(props: {
                         type="button"
                         className="mx-v2-ctx-item"
                         onClick={() => {
-                          togglePinRoom(r.id, ctxEnvId, {
-                            legacyFallback: useLegacyFallback,
-                          });
+                          if (props.onSetChannelPrefs) {
+                            props.onSetChannelPrefs(r.id, { pinned: !isPinned }, ctxEnvId);
+                          } else {
+                            togglePinRoom(r.id, ctxEnvId, {
+                              legacyFallback: useLegacyFallback,
+                            });
+                          }
                           setContextMenu(null);
                         }}
                       >
@@ -1975,7 +2020,11 @@ export function MessengerList(props: {
                         type="button"
                         className="mx-v2-ctx-item"
                         onClick={() => {
-                          toggleFlagRoom(r.id);
+                          if (props.onSetChannelPrefs) {
+                            props.onSetChannelPrefs(r.id, { flagged: !isFlagged }, ctxEnvId);
+                          } else {
+                            toggleFlagRoom(r.id);
+                          }
                           setContextMenu(null);
                         }}
                       >
@@ -2019,7 +2068,11 @@ export function MessengerList(props: {
                         type="button"
                         className="mx-v2-ctx-item"
                         onClick={() => {
-                          toggleMuteRoom(r.id);
+                          if (props.onSetChannelPrefs) {
+                            props.onSetChannelPrefs(r.id, { muted: !isMuted }, ctxEnvId);
+                          } else {
+                            toggleMuteRoom(r.id);
+                          }
                           setContextMenu(null);
                         }}
                       >

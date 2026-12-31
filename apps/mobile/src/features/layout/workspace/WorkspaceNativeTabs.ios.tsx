@@ -18,7 +18,7 @@ import { View, type NativeSyntheticEvent } from "react-native";
 import { Tabs, type TabSelectedEvent, type TabSelectionRejectedEvent } from "react-native-screens";
 
 import { WorkspaceTabsContext, useWorkspaceTabs } from "./WorkspaceTabsContext";
-import type { NavigationTab } from "./navigation-tab-order";
+import { PRIMARY_TAB_BAR_CAPACITY, type NavigationTab } from "./navigation-tab-order";
 import {
   NATIVE_WORKSPACE_TAB_SLOTS,
   pinnedWorkspaceTabsAtom,
@@ -38,6 +38,7 @@ import { WorkspaceTabDock } from "./WorkspaceTabDock";
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../AdaptiveWorkspaceLayout";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 
+const BOT_TAB_ICON = require("../../../../assets/icons/bot.png");
 const PULL_REQUEST_ICON = require("../../../../assets/icons/pull-request.png");
 const ISSUE_ICON = require("../../../../assets/icons/issue.png");
 
@@ -163,8 +164,11 @@ export function WorkspaceNativeTabs(props: {
   const m = useMessages();
   const workspace = useWorkspaceTabs()!;
   const order = useEnabledNavigationTabs();
-  const primaryTabs = order.slice(0, 4);
-  const overflow = order[4];
+  const primaryTabs = order.slice(0, PRIMARY_TAB_BAR_CAPACITY);
+  const selectedTab = workspace.state.selectedTab;
+  const overflow = !primaryTabs.includes(selectedTab)
+    ? selectedTab
+    : order[PRIMARY_TAB_BAR_CAPACITY];
   const selectTab = useSelectWorkspaceTab();
   const [provenance, setProvenance] = useState(0);
   const systemTabBar = useSystemWorkspaceTabBar();
@@ -179,7 +183,6 @@ export function WorkspaceNativeTabs(props: {
     workspaceUsesColumns(workspace.state.selectedTab, workspace.settingsOpen) &&
     !panes.primarySidebarVisible;
   const { colors } = useControlTheme();
-  const selectedTab = workspace.state.selectedTab;
   const selectedSlot = workspace.settingsOpen ? -1 : primaryTabs.indexOf(selectedTab);
   const selectedScreenKey =
     selectedSlot === -1 ? "settings" : NATIVE_WORKSPACE_TAB_SLOTS[selectedSlot]!;
@@ -221,7 +224,7 @@ export function WorkspaceNativeTabs(props: {
           ios={{
             tabBarControllerMode: "tabBar",
             tabBarMinimizeBehavior: "never",
-            tabBarTintColor: colors["--color-primary"],
+            tabBarTintColor: colors["--color-foreground"],
           }}
           onTabSelectionRejected={({
             nativeEvent,
@@ -253,25 +256,29 @@ export function WorkspaceNativeTabs(props: {
                   contentReady: mountedSlots.has(slot),
                   icon: settings
                     ? { type: "sfSymbol", name: "gearshape" }
-                    : tab === "pullRequests"
+                    : tab === "space"
                       ? {
                           type: "imageSource",
-                          imageSource: PULL_REQUEST_ICON,
+                          imageSource: BOT_TAB_ICON,
                           renderingMode: "template",
                         }
-                      : tab === "issues"
+                      : tab === "pullRequests"
                         ? {
                             type: "imageSource",
-                            imageSource: ISSUE_ICON,
+                            imageSource: PULL_REQUEST_ICON,
                             renderingMode: "template",
                           }
-                        : { type: "sfSymbol", name: NAVIGATION_TAB_ICONS[tab] },
+                        : tab === "issues"
+                          ? {
+                              type: "imageSource",
+                              imageSource: ISSUE_ICON,
+                              renderingMode: "template",
+                            }
+                          : { type: "sfSymbol", name: NAVIGATION_TAB_ICONS[tab] },
                   selectedIcon:
                     !settings && tab === "threads"
                       ? { type: "sfSymbol", name: "text.bubble.fill" }
-                      : !settings && tab === "space"
-                        ? { type: "sfSymbol", name: "bubble.left.and.bubble.right.fill" }
-                        : undefined,
+                      : undefined,
                   overrideScrollViewContentInsetAdjustmentBehavior: false,
                 }}
               >

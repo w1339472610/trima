@@ -34,6 +34,7 @@ import {
   CornerDownRightIcon,
   FileTextIcon,
   ForwardIcon,
+  GitForkIcon,
   ListChecksIcon,
   MessageSquareIcon,
   MoreHorizontalIcon,
@@ -2166,6 +2167,7 @@ function HoverBar(props: {
   readonly selecting?: boolean | undefined;
   readonly onStartSelect?: (() => void) | undefined;
   readonly onSelectUpToHere?: (() => void) | undefined;
+  readonly onForkFromHere?: (() => void) | undefined;
 }) {
   const { space, message, actions } = props;
   const flash = useFlash();
@@ -2263,6 +2265,17 @@ function HoverBar(props: {
           <MessageSquareIcon />
         </button>
       )}
+      {props.inThread && props.onForkFromHere !== undefined && (
+        <button
+          type="button"
+          aria-label="从此处分叉"
+          data-tip="从此处分叉"
+          data-tip-pos="below"
+          onClick={props.onForkFromHere}
+        >
+          <GitForkIcon />
+        </button>
+      )}
       {canOpenSession && (
         <button
           type="button"
@@ -2297,6 +2310,12 @@ function HoverBar(props: {
             <MenuItem onClick={props.onStartSelect}>
               <ListChecksIcon className="size-4" />
               <MenuItemLabel>多选</MenuItemLabel>
+            </MenuItem>
+          )}
+          {props.inThread && props.onForkFromHere !== undefined && (
+            <MenuItem onClick={props.onForkFromHere}>
+              <GitForkIcon className="size-4" />
+              <MenuItemLabel>从此处分叉</MenuItemLabel>
             </MenuItem>
           )}
           <MenuSeparator />
@@ -2828,6 +2847,7 @@ export interface MessageItemProps {
   readonly onToggleSelect?: (() => void) | undefined;
   readonly onStartSelect?: (() => void) | undefined;
   readonly onSelectUpToHere?: (() => void) | undefined;
+  readonly onForkFromHere?: (() => void) | undefined;
 }
 
 /** One line of a conversation, as Mira draws it: avatar, a small name row, a bubble. */
@@ -3438,6 +3458,7 @@ export function MessageItem(props: MessageItemProps) {
                 selecting={props.selecting}
                 onStartSelect={props.onStartSelect}
                 onSelectUpToHere={props.onSelectUpToHere}
+                onForkFromHere={props.onForkFromHere}
               />
             )}
           </div>

@@ -80,7 +80,7 @@ describe("workspace root navigation", () => {
   });
 
   it("retains separate queries and positions across tabs, and cancels only the current search", () => {
-    let state = initialWorkspaceTabsState();
+    let state = initialWorkspaceTabsState("threads");
     state = workspaceTabsReducer(state, { type: "scroll", tab: "threads", offset: 640 });
     state = workspaceTabsReducer(state, { type: "search" });
     state = workspaceTabsReducer(state, { type: "query", query: "keyboard" });
@@ -111,7 +111,7 @@ describe("workspace root navigation", () => {
   });
 
   it("clear keeps search active without losing the position cancel restores", () => {
-    let state = initialWorkspaceTabsState();
+    let state = initialWorkspaceTabsState("threads");
     state = workspaceTabsReducer(state, { type: "scroll", tab: "threads", offset: 500 });
     state = workspaceTabsReducer(state, { type: "search" });
     state = workspaceTabsReducer(state, { type: "query", query: "diff" });
@@ -162,7 +162,7 @@ describe("workspace root navigation", () => {
   });
 
   it("a blur from the previous native tab cannot open search in the selected tab", () => {
-    let state = workspaceTabsReducer(initialWorkspaceTabsState(), { type: "search" });
+    let state = workspaceTabsReducer(initialWorkspaceTabsState("threads"), { type: "search" });
     state = workspaceTabsReducer(state, { type: "query", query: "keyboard" });
     state = workspaceTabsReducer(state, { type: "select", tab: "pullRequests" });
     state = workspaceTabsReducer(state, { type: "expand", tab: "threads" });
@@ -172,7 +172,7 @@ describe("workspace root navigation", () => {
   });
 
   it("keeps an empty search closed after iOS closes it with only a blur", () => {
-    const opened = workspaceTabsReducer(initialWorkspaceTabsState(), { type: "search" });
+    const opened = workspaceTabsReducer(initialWorkspaceTabsState("threads"), { type: "search" });
     const closed = workspaceTabsReducer(opened, { type: "expand" });
     const filtered = workspaceTabsReducer(closed, { type: "query", query: "skia" });
 
@@ -180,7 +180,9 @@ describe("workspace root navigation", () => {
     expect(shouldRestoreNativeSearch(closed.tabs.threads, true)).toBe(true);
     expect(shouldRestoreNativeSearch(filtered.tabs.threads, false)).toBe(true);
     expect(shouldRestoreNativeSearch(opened.tabs.threads, false)).toBe(true);
-    expect(shouldRestoreNativeSearch(initialWorkspaceTabsState().tabs.threads, true)).toBe(false);
+    expect(shouldRestoreNativeSearch(initialWorkspaceTabsState("threads").tabs.threads, true)).toBe(
+      false,
+    );
   });
 
   it("returns from Usage without losing list state", () => {

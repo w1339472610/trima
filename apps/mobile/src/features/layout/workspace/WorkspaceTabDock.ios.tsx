@@ -72,7 +72,7 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
           workspace.settingsOpen,
           hidden,
         )}
-        selectedColor={colors["--color-primary"]}
+        selectedColor={colors["--color-foreground"]}
         appearance={colorScheme}
         showsCompose={onCompose !== undefined}
         compact={compact}

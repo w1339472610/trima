@@ -61,7 +61,8 @@ export const BotModelSelection = Schema.Struct({
 export type BotModelSelection = typeof BotModelSelection.Type;
 
 export const BotAvatarShape = Schema.Literals([
-  // Classic Bloub silhouettes
+  // Classic Bloub silhouettes (plus Trima logo)
+  "trima",
   "blob",
   "squircle",
   "capsule",
@@ -297,6 +298,14 @@ export const BotChannel = Schema.Struct({
   noticeUpdatedBy: Schema.optionalKey(Schema.String),
   /** Optional flag for temporary channels created via merge-forward. */
   temporary: Schema.optionalKey(Schema.Boolean),
+  /** Whether this channel or DM is pinned across devices. */
+  pinned: Schema.optionalKey(Schema.Boolean),
+  /** ISO timestamp when this channel or DM was pinned (for cross-device ordering). */
+  pinnedAt: Schema.optionalKey(IsoDateTime),
+  /** Whether this channel or DM is muted (do-not-disturb) across devices. */
+  muted: Schema.optionalKey(Schema.Boolean),
+  /** Whether this channel or DM is flagged/starred across devices. */
+  flagged: Schema.optionalKey(Schema.Boolean),
   createdAt: IsoDateTime,
 });
 export type BotChannel = typeof BotChannel.Type;
@@ -515,13 +524,31 @@ export const BotForwardedBundleItem = Schema.Struct({
 });
 export type BotForwardedBundleItem = typeof BotForwardedBundleItem.Type;
 
+export const BotForkSource = Schema.Struct({
+  /** Source T3 thread id for this assistant's native session fork. */
+  threadId: Schema.String,
+  /** Source T3 run id at this assistant's last reply within the forked prefix. */
+  runId: Schema.String,
+  /** Channel seq of that assistant's last reply; messages after this up to cutoffSeq are sent as delta. */
+  seenUpToSeq: Schema.Number,
+  /** Marked true once this assistant's session in the forked topic has forked from `threadId`. */
+  forked: Schema.optionalKey(Schema.Boolean),
+});
+export type BotForkSource = typeof BotForkSource.Type;
+
 export const BotForwardedBundle = Schema.Struct({
   title: TrimmedNonEmptyString,
   sourceChannelId: Schema.String,
   sourceThread: Schema.optionalKey(Schema.Number),
+  /** Distinguishes a topic fork ("fork") from a merge-forward ("forward"). */
+  kind: Schema.optionalKey(Schema.Literals(["forward", "fork"])),
+  /** Cutoff message seq in the source topic/room when `kind === "fork"`. */
+  cutoffSeq: Schema.optionalKey(Schema.Number),
   items: Schema.Array(BotForwardedBundleItem),
   /** True when the bundled items form a contiguous prefix of the source topic/room. */
   contiguousPrefix: Schema.optionalKey(Schema.Boolean),
+  /** Per-assistant fork anchors collected across the contiguous prefix, keyed by assistant id. */
+  forkSources: Schema.optionalKey(Schema.Record(Schema.String, BotForkSource)),
   /** Assistant id eligible for silent native session fork when mentioned in the new topic. */
   sourceAssistantId: Schema.optionalKey(BotParticipantId),
   /** Source T3 thread id for silent native session fork. */
@@ -581,6 +608,14 @@ export const BotMessage = Schema.Struct({
   clientRef: Schema.optionalKey(Schema.String),
   /** Optional flag for temporary channels created via merge-forward. */
   temporary: Schema.optionalKey(Schema.Boolean),
+  /** Whether this channel or DM is pinned across devices. */
+  pinned: Schema.optionalKey(Schema.Boolean),
+  /** ISO timestamp when this channel or DM was pinned (for cross-device ordering). */
+  pinnedAt: Schema.optionalKey(IsoDateTime),
+  /** Whether this channel or DM is muted (do-not-disturb) across devices. */
+  muted: Schema.optionalKey(Schema.Boolean),
+  /** Whether this channel or DM is flagged/starred across devices. */
+  flagged: Schema.optionalKey(Schema.Boolean),
   createdAt: IsoDateTime,
 });
 export type BotMessage = typeof BotMessage.Type;
@@ -988,6 +1023,13 @@ export const BotCommand = Schema.Union([
     seq: Schema.Number,
   }),
   Schema.Struct({
+    type: Schema.Literal("setChannelPrefs"),
+    channelId: Schema.String,
+    pinned: Schema.optionalKey(Schema.Boolean),
+    muted: Schema.optionalKey(Schema.Boolean),
+    flagged: Schema.optionalKey(Schema.Boolean),
+  }),
+  Schema.Struct({
     type: Schema.Literal("archiveTask"),
     taskId: Schema.String,
     archived: Schema.Boolean,
@@ -1165,6 +1207,20 @@ export const BotCommand = Schema.Union([
     /** Optional accompanying message posted alongside the forwarded bundle card. */
     note: Schema.optionalKey(Schema.String),
     /** Client-generated ref so the UI can jump directly into the newly created topic or channel. */
+    clientRef: Schema.optionalKey(Schema.String),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("forkTopic"),
+    channelId: Schema.String,
+    /** Root seq of the source topic being forked. */
+    threadSeq: Schema.Number,
+    /** Inclusive cutoff message seq within the topic (defaults to the latest message in the topic). */
+    cutoffSeq: Schema.optionalKey(Schema.Number),
+    /** Optional custom title for the forked topic. */
+    title: Schema.optionalKey(Schema.String),
+    /** Optional accompanying note posted on the forked topic root. */
+    note: Schema.optionalKey(Schema.String),
+    /** Client-generated ref so the UI can jump directly into the newly forked topic. */
     clientRef: Schema.optionalKey(Schema.String),
   }),
 ]);

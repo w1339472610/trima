@@ -82,6 +82,10 @@ export interface SpaceRoomItem {
   readonly hasDocs: boolean;
   readonly docCount: number;
   readonly temporary: boolean;
+  readonly pinned: boolean;
+  readonly pinnedAtMs: number;
+  readonly muted: boolean;
+  readonly flagged: boolean;
   readonly notice: string | null;
   readonly remotePeerId: string | null;
   readonly remotePeerLabel: string | null;
@@ -618,6 +622,10 @@ export function deriveSpaceRooms(snapshot: BotSnapshot, query = ""): SpaceRoomSh
       hasDocs: docCount > 0,
       docCount,
       temporary: channel.temporary === true,
+      pinned: channel.pinned === true,
+      pinnedAtMs: channel.pinnedAt ? Date.parse(channel.pinnedAt) || 0 : 0,
+      muted: channel.muted === true,
+      flagged: channel.flagged === true,
       notice: channel.notice?.trim() || null,
       remotePeerId,
       remotePeerLabel,

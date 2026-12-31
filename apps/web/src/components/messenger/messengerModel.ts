@@ -84,6 +84,10 @@ export interface MxRoom {
   noticeUpdatedAt?: number | undefined;
   noticeUpdatedBy?: string | undefined;
   temporary?: boolean;
+  pinned?: boolean;
+  pinnedAt?: number;
+  muted?: boolean;
+  flagged?: boolean;
   lastAt: number;
   unread: number;
   /** Unread messages in this room that explicitly `@` the user (`mentions.includes("user")`). */
@@ -387,6 +391,13 @@ export interface MxActions {
     readonly targetChannelId?: string;
     readonly title?: string;
     readonly memberIds?: ReadonlyArray<string>;
+    readonly note?: string;
+  }) => Promise<string | null>;
+  forkTopic?: (input: {
+    readonly channelId: string;
+    readonly threadSeq: number;
+    readonly cutoffSeq?: number;
+    readonly title?: string;
     readonly note?: string;
   }) => Promise<string | null>;
   /** Posts a message; resolves to why it was not posted, or null once it was. */

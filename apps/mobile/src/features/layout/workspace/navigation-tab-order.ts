@@ -7,6 +7,8 @@ export const NAVIGATION_TAB_ORDER = [
   "issues",
   "usage",
 ] as const;
+/** Primary bottom-bar tabs before Settings: Bot and Chats; PR, Issues, and Usage live in Settings. */
+export const PRIMARY_TAB_BAR_CAPACITY = 2;
 /** Built, but left out of the tab bar while workflows are a soft launch on web. */
 type UnlistedTab = "workflows";
 export type NavigationTab = (typeof NAVIGATION_TAB_ORDER)[number] | UnlistedTab;
@@ -48,7 +50,7 @@ export function navigationCustomizationAvailable(
 }
 
 export const NAVIGATION_TAB_LABELS: Readonly<Record<NavigationTab, string | Msg>> = {
-  space: msg({ context: "navigation tab, Trima assistant space" })`Space`,
+  space: msg({ context: "navigation tab, Trima assistant space" })`Bot`,
   threads: msg({ context: "navigation tab, list of chat threads" })`Threads`,
   pullRequests: msg({ context: "navigation tab, pull requests" })`Pulls`,
   issues: msg({ context: "navigation tab, issues from an issue tracker" })`Issues`,
@@ -99,13 +101,17 @@ export function enabledNavigationTabs(saved?: readonly unknown[], hidden?: reado
 export function visibleNavigationTabs(
   saved?: readonly unknown[],
   hidden?: readonly unknown[],
-  capacity = 4,
+  capacity = PRIMARY_TAB_BAR_CAPACITY,
 ) {
   return enabledNavigationTabs(saved, hidden).slice(0, capacity);
 }
 
-export function overflowNavigationTabs(saved?: readonly unknown[], hidden?: readonly unknown[]) {
-  return enabledNavigationTabs(saved, hidden).slice(4);
+export function overflowNavigationTabs(
+  saved?: readonly unknown[],
+  hidden?: readonly unknown[],
+  capacity = PRIMARY_TAB_BAR_CAPACITY,
+) {
+  return enabledNavigationTabs(saved, hidden).slice(capacity);
 }
 
 export function selectedNavigationTab(
@@ -113,7 +119,7 @@ export function selectedNavigationTab(
   selected: NavigationTab,
   settingsOpen: boolean,
   hidden?: readonly unknown[],
-  capacity = 4,
+  capacity = PRIMARY_TAB_BAR_CAPACITY,
 ): NavigationTab | "settings" {
   return settingsOpen || !visibleNavigationTabs(saved, hidden, capacity).includes(selected)
     ? "settings"

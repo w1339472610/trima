@@ -108,24 +108,24 @@ final class T3SidebarTabBarView: ExpoView, UITabBarDelegate {
 
   private func prepareItems() {
     let iconBundle = Bundle(for: Self.self).url(forResource: "T3NativeControlIcons", withExtension: "bundle").flatMap(Bundle.init(url:))
+    let botIcon = UIImage(named: "bot", in: iconBundle, compatibleWith: nil)?.withRenderingMode(.alwaysTemplate)
     let pullRequestIcon = UIImage(named: "pull-request", in: iconBundle, compatibleWith: nil)?.withRenderingMode(.alwaysTemplate)
     let labels = [
-      "space": "Space", "threads": "Chats", "pullRequests": "PRs", "issues": "Issues",
+      "space": "Bot", "threads": "Chats", "pullRequests": "PRs", "issues": "Issues",
       "workflows": "Workflows", "usage": "Usage", "settings": "Settings",
     ]
     let issueIcon = UIImage(named: "issue", in: iconBundle, compatibleWith: nil)?.withRenderingMode(.alwaysTemplate)
     let symbols = [
-      "space": "bubble.left.and.bubble.right",
+      "space": "face.smiling",
       "threads": "text.bubble", "workflows": "point.3.connected.trianglepath.dotted",
       "usage": "chart.bar.xaxis", "settings": "gearshape",
     ]
     for (tab, label) in labels {
-      let icon = tab == "pullRequests" ? pullRequestIcon : tab == "issues" ? issueIcon : UIImage(systemName: symbols[tab] ?? "circle")
+      let icon = tab == "space" ? (botIcon ?? UIImage(systemName: symbols[tab] ?? "face.smiling")) : tab == "pullRequests" ? pullRequestIcon : tab == "issues" ? issueIcon : UIImage(systemName: symbols[tab] ?? "circle")
       let item = UITabBarItem(title: nil, image: tabIcon(icon), tag: 0)
       item.accessibilityLabel = label
       item.accessibilityIdentifier = "workspace-tab-\(tab)"
       if tab == "threads" { item.selectedImage = tabIcon(UIImage(systemName: "text.bubble.fill")) }
-      if tab == "space" { item.selectedImage = tabIcon(UIImage(systemName: "bubble.left.and.bubble.right.fill")) }
       itemsByTab[tab] = item
     }
   }

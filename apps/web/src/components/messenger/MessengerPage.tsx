@@ -1115,6 +1115,89 @@ export function MessengerPage(props: {
       }
       return null;
     },
+    async forkTopic(input) {
+      const clientRef = `fork-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      if (isMock) {
+        let createdSeq = 0;
+        updateMockSpace((current) => {
+          const scope = current.messages
+            .filter(
+              (message) =>
+                message.roomId === input.channelId &&
+                (message.seq === input.threadSeq || message.thread === input.threadSeq),
+            )
+            .sort((left, right) => left.seq - right.seq);
+          const cutoffSeq = input.cutoffSeq ?? scope.at(-1)?.seq ?? input.threadSeq;
+          const selected = scope.filter((message) => message.seq <= cutoffSeq);
+          const sourceRoot = scope.find((message) => message.seq === input.threadSeq);
+          const baseTitle =
+            sourceRoot?.task?.title ??
+            sourceRoot?.forwardedBundle?.title ??
+            (sourceRoot?.text.trim().slice(0, 24) || "话题");
+          const forkedTitle = input.title?.trim() || `${baseTitle} (分支)`;
+          const maxSeq = current.messages
+            .filter((message) => message.roomId === input.channelId)
+            .reduce((max, message) => Math.max(max, message.seq), 0);
+          createdSeq = maxSeq + 1;
+          return {
+            ...current,
+            messages: [
+              ...current.messages,
+              {
+                seq: createdSeq,
+                roomId: input.channelId,
+                by: ME,
+                at: Date.now(),
+                text: input.note?.trim() ?? "",
+                kind: "text",
+                forwardedBundle: {
+                  title: forkedTitle as NonNullable<MxMessage["forwardedBundle"]>["title"],
+                  sourceChannelId: input.channelId,
+                  sourceThread: input.threadSeq,
+                  kind: "fork",
+                  cutoffSeq,
+                  contiguousPrefix: true,
+                  items: selected.map((message) => ({
+                    seq: message.seq,
+                    by: message.by === ME ? "user" : message.by,
+                    text: message.text,
+                    createdAt: new Date(message.at).toISOString() as NonNullable<
+                      MxMessage["forwardedBundle"]
+                    >["items"][number]["createdAt"],
+                  })),
+                },
+              },
+            ],
+          };
+        });
+        go({ channel: input.channelId, thread: createdSeq }, { replace: false });
+        flash("已分叉出新话题");
+        return null;
+      }
+      const commandInput = {
+        type: "forkTopic" as const,
+        channelId: input.channelId,
+        threadSeq: input.threadSeq,
+        ...(input.cutoffSeq === undefined ? {} : { cutoffSeq: input.cutoffSeq }),
+        ...(input.title === undefined ? {} : { title: input.title }),
+        ...(input.note === undefined ? {} : { note: input.note }),
+        clientRef,
+      };
+      const result =
+        botSpace.commandWithSnapshot !== undefined
+          ? await botSpace.commandWithSnapshot(commandInput)
+          : { snapshot: null, error: await botSpace.command(commandInput) };
+      if (result.error !== null) {
+        flash(result.error);
+        return result.error;
+      }
+      const created = result.snapshot?.messages.find((message) => message.clientRef === clientRef);
+      if (created !== undefined) {
+        go({ channel: created.channelId, thread: created.seq }, { replace: false });
+        flash("已分叉出新话题");
+      }
+      return null;
+    },
     async send(roomId, text, thread, attachments, delivery, explicitReplyToSeq) {
       const targetReplySeq =
         explicitReplyToSeq ??

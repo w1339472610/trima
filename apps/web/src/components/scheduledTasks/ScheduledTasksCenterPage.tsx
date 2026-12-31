@@ -1369,7 +1369,7 @@ function ScheduledTasksCenterContent(props: {
           if (!open) setSelectedTaskKey(null);
         }}
       >
-        <SheetPopup side="right">
+        <SheetPopup side="right" layerClassName="z-[60]">
           <div className="flex h-full flex-col">
             <SheetHeader>
               <SheetTitle>{title}</SheetTitle>

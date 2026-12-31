@@ -55,9 +55,9 @@ describe("navigation tab order", () => {
       "threads",
       "pullRequests",
     );
-    expect(visibleNavigationTabs(undefined, hidden)).toEqual(["space", "threads", "issues"]);
+    expect(visibleNavigationTabs(undefined, hidden, 4)).toEqual(["space", "threads", "issues"]);
     const activeHidden = effectiveHiddenNavigationTabs(["issues"], "issues", "issues");
-    expect(visibleNavigationTabs(undefined, activeHidden)).toEqual([
+    expect(visibleNavigationTabs(undefined, activeHidden, 4)).toEqual([
       "space",
       "threads",
       "pullRequests",
@@ -67,23 +67,21 @@ describe("navigation tab order", () => {
       visibleNavigationTabs(
         undefined,
         effectiveHiddenNavigationTabs(["issues", "pullRequests"], "threads", "issues"),
+        4,
       ),
     ).toEqual(["space", "threads", "usage"]);
     expect(
-      visibleNavigationTabs(undefined, effectiveHiddenNavigationTabs([], "threads", "issues")),
+      visibleNavigationTabs(undefined, effectiveHiddenNavigationTabs([], "threads", "issues"), 4),
     ).toEqual(["space", "threads", "issues", "usage"]);
   });
 
-  it("shows every real section without overflow and keeps Settings selected during editing", () => {
-    // Pull requests and issues share a place, so the bar is always given one of them as hidden.
-    const absent = ["issues"];
-    expect(visibleNavigationTabs(undefined, absent)).toEqual(
-      NAVIGATION_TAB_ORDER.filter((tab) => tab !== "issues"),
-    );
-    expect(overflowNavigationTabs(undefined, absent)).toEqual([]);
+  it("keeps Bot and Chats on the primary bar and overflows PR, Issues, and Usage into Settings", () => {
+    expect(visibleNavigationTabs(undefined, [])).toEqual(["space", "threads"]);
+    expect(overflowNavigationTabs(undefined, [])).toEqual(["pullRequests", "issues", "usage"]);
     expect(selectedNavigationTab(undefined, "threads", true)).toBe("settings");
-    expect(selectedNavigationTab(undefined, "usage", false, absent)).toBe("usage");
-    expect(selectedNavigationTab(undefined, "usage", false, absent, 2)).toBe("settings");
+    expect(selectedNavigationTab(undefined, "space", false)).toBe("space");
+    expect(selectedNavigationTab(undefined, "usage", false)).toBe("settings");
+    expect(selectedNavigationTab(undefined, "pullRequests", false)).toBe("settings");
   });
 
   it("removes hidden sections from navigation and restores their saved positions", () => {

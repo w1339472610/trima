@@ -41,6 +41,7 @@ export function SpaceTopicRouteScreen({ route }: StaticScreenProps<SpaceTopicPar
 
   const [renaming, setRenaming] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
+  const [forking, setForking] = useState(false);
 
   const channel = space.snapshot?.channels.find((item) => item.id === channelId) ?? null;
   const isDm = channel ? resolveChannelKind(channel) === "dm" : false;
@@ -127,7 +128,30 @@ export function SpaceTopicRouteScreen({ route }: StaticScreenProps<SpaceTopicPar
     setRenaming(true);
   };
 
+  const forkCurrentTopic = async () => {
+    if (forking) return;
+    setForking(true);
+    void Haptics.selectionAsync();
+    const err = await space.command({
+      type: "forkTopic",
+      channelId,
+      threadSeq: rootSeq,
+    });
+    setForking(false);
+    if (err !== null) {
+      Alert.alert(gt`Could not fork topic`, err);
+      return;
+    }
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    navigation.goBack();
+  };
+
   const actions: AppBarAction[] = [
+    {
+      accessibilityLabel: gt`Fork topic`,
+      icon: "arrow.triangle.branch",
+      onPress: () => void forkCurrentTopic(),
+    },
     {
       accessibilityLabel:
         topic?.subscribed !== false ? gt`Mute topic notifications` : gt`Subscribe to topic`,

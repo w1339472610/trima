@@ -1,6 +1,7 @@
 import type { BotAvatarShape } from "@t3tools/contracts";
 
 export const ALL_MOBILE_BOT_SHAPES: ReadonlyArray<BotAvatarShape> = [
+  "trima",
   "blob",
   "squircle",
   "capsule",
@@ -74,6 +75,7 @@ export const BLOUB_PALETTE = [
 ] as const;
 
 const BLOUB_VARIANTS: ReadonlyArray<BotAvatarShape> = [
+  "trima",
   "blob",
   "squircle",
   "capsule",

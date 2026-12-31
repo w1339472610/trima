@@ -12,6 +12,7 @@ import type { SpaceGroupFace, SpaceRoomAvatar } from "./spaceModel";
 
 /** Where the eyes sit in the 40×40 view box, per classic silhouette. */
 const EYE_CY: Readonly<Partial<Record<BotAvatarShape, number>>> = {
+  trima: 19.6,
   blob: 19.5,
   squircle: 18.5,
   capsule: 20.5,
@@ -30,6 +31,13 @@ type Rgb = readonly [number, number, number];
 function BloubBody(props: { readonly variant: BotAvatarShape; readonly fill: string }) {
   const fill = props.fill;
   switch (props.variant) {
+    case "trima":
+      return (
+        <Path
+          d="M18.82 4.5C24.59 4.5 28.36 7.28 29.16 11.65C29.35 12.65 29.95 13.04 31.14 13.44C34.52 14.44 36.51 16.62 36.11 19.8C35.81 21.99 34.32 23.38 32.14 23.97C35.12 24.97 36.71 27.15 36.11 30.33C35.51 33.91 31.34 35.5 23.99 35.5C14.25 35.5 8.89 32.92 8.29 25.96C8.09 23.78 7.5 22.98 6.3 22.38C4.12 21.39 3.32 19.4 3.72 17.02C4.12 14.63 6.1 13.24 8.29 12.85C9.68 12.65 10.28 11.85 10.68 10.46C11.67 6.69 14.45 4.5 18.82 4.5Z"
+          fill={fill}
+        />
+      );
     case "blob":
       return (
         <Path
@@ -345,11 +353,13 @@ function SpaceFace(props: { readonly face: SpaceGroupFace; readonly size: number
   return (
     <Svg width={size} height={size} viewBox="0 0 40 40" fill="none">
       <BloubBody variant={look.variant} fill={look.ink} />
-      <BloubEyes
-        eyes={face.avatarEyes ?? "dots"}
-        cy={EYE_CY[look.variant] ?? 19.5}
-        ink={colors["--color-screen"]}
-      />
+      <G transform={look.variant === "trima" ? "translate(-2.8, 0)" : undefined}>
+        <BloubEyes
+          eyes={face.avatarEyes ?? "dots"}
+          cy={EYE_CY[look.variant] ?? 19.5}
+          ink={colors["--color-screen"]}
+        />
+      </G>
     </Svg>
   );
 }

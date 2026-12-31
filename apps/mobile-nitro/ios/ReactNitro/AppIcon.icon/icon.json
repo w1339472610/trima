@@ -26,21 +26,23 @@
     {
       "layers": [
         {
+          "glass": false,
           "image-name": "text.svg",
           "name": "Text",
           "position": {
-            "scale": 8.5,
-            "translation-in-points": [0, -40]
+            "scale": 11.5,
+            "translation-in-points": [0, -28]
           }
         }
       ],
       "shadow": {
-        "kind": "neutral",
-        "opacity": 0.5
+        "kind": "none",
+        "opacity": 0
       },
+      "specular": false,
       "translucency": {
-        "enabled": true,
-        "value": 0.5
+        "enabled": false,
+        "value": 0
       }
     }
   ],

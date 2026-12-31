@@ -50,6 +50,7 @@ import { SpaceRoomInspectorSheet } from "./features/space/SpaceRoomInspectorShee
 import { SpaceForwardedBundleSheet } from "./features/space/SpaceForwardedBundleCard";
 import { SpaceForwardPickerSheet } from "./features/space/SpaceForwardPickerSheet";
 import { SpaceNewConversationSheet } from "./features/space/SpaceNewConversationSheet";
+import { SpaceEnvironmentsSheet, SpaceGroupsSheet } from "./features/space/SpaceGroupDrawer";
 import { SettingsSpaceRouteScreen } from "./features/space/SettingsSpaceRouteScreen";
 import { SettingsSpaceAssistantRouteScreen } from "./features/space/SettingsSpaceAssistantRouteScreen";
 import {
@@ -715,6 +716,14 @@ const RootStackConfig = createWorkspaceStackNavigator({
     SpaceNewConversation: createNativeStackScreen({
       screen: SpaceNewConversationSheet,
       options: sheetRoute({ detent: 0.68, maxDetent: 0.92 }),
+    }),
+    SpaceGroups: createNativeStackScreen({
+      screen: SpaceGroupsSheet,
+      options: sheetRoute({ detent: 0.68, maxDetent: 0.92 }),
+    }),
+    SpaceEnvironments: createNativeStackScreen({
+      screen: SpaceEnvironmentsSheet,
+      options: sheetRoute({ detent: 0.5, maxDetent: 0.85 }),
     }),
     Thread: createNativeStackScreen({
       screen: ThreadRouteScreen,

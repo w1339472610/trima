@@ -316,7 +316,7 @@ function SpaceMessageRow(props: {
 
   const quotePill = item.replyTo ? (
     <View className="flex-row items-center gap-1.5 rounded-[10px] bg-grouped-card/80 px-2.5 py-1.5">
-      <View className="h-3 w-0.5 rounded-full bg-primary" />
+      <View className="h-3 w-0.5 rounded-full bg-foreground-tertiary" />
       <Text className="shrink text-[12px] text-foreground-muted" numberOfLines={1}>
         <Text className="font-t3-bold text-foreground-secondary">{`${item.replyTo.senderName}: `}</Text>
         {item.replyTo.excerpt}
@@ -351,7 +351,7 @@ function SpaceMessageRow(props: {
             ))}
           </View>
         ) : null}
-        <Text className="max-w-[200px] text-[12px] font-t3-bold text-primary" numberOfLines={1}>
+        <Text className="max-w-[200px] text-[12px] font-t3-bold text-foreground" numberOfLines={1}>
           {item.topic.replyCount > 0
             ? gt`${plural(
                 { count: item.topic.replyCount },
@@ -363,9 +363,17 @@ function SpaceMessageRow(props: {
             : item.topic.title}
         </Text>
         {item.topic.forked ? (
-          <SymbolView name="bolt.circle" size={12} tintColor={colors["--color-primary"]} />
+          <SymbolView
+            name="bolt.circle"
+            size={12}
+            tintColor={colors["--color-foreground-secondary"]}
+          />
         ) : null}
-        <SymbolView name="chevron.right" size={10} tintColor={colors["--color-primary"]} />
+        <SymbolView
+          name="chevron.right"
+          size={10}
+          tintColor={colors["--color-foreground-tertiary"]}
+        />
       </Pressable>
     ) : null;
 
@@ -378,9 +386,9 @@ function SpaceMessageRow(props: {
             accessibilityRole="button"
             disabled={props.selecting}
             onPress={() => props.onToggleReaction(item.seq, reaction.word)}
-            className="flex-row items-center gap-1 rounded-full bg-primary/10 px-2.5 py-0.5 active:opacity-75"
+            className="flex-row items-center gap-1 rounded-full border border-border bg-grouped-card px-2.5 py-0.5 active:opacity-75"
           >
-            <Text className="text-[12px] text-primary">
+            <Text className="text-[12px] text-foreground-secondary">
               {`${reaction.word} ${reaction.who.length}`}
             </Text>
           </Pressable>
@@ -414,8 +422,8 @@ function SpaceMessageRow(props: {
             />
           ) : null}
           {item.text.trim().length > 0 ? (
-            <View className="max-w-[84%] rounded-[20px] rounded-br-[6px] border border-primary/20 bg-primary/15 px-3.5 py-2.5">
-              <Text className="text-[14.5px] leading-[21px] text-foreground">{item.text}</Text>
+            <View className="max-w-[84%] rounded-[20px] rounded-br-[6px] bg-foreground px-3.5 py-2.5">
+              <Text className="text-[14.5px] leading-[21px] text-screen">{item.text}</Text>
             </View>
           ) : null}
           {item.attachments.length > 0 ? (
@@ -713,9 +721,9 @@ function SpaceMessageRow(props: {
                     accessibilityRole="button"
                     disabled={props.selecting}
                     onPress={() => props.onResolveAssistantProposal(item.seq, "confirm")}
-                    className="rounded-full bg-primary px-3.5 py-2 active:opacity-75"
+                    className="rounded-full bg-foreground px-3.5 py-2 active:opacity-80"
                   >
-                    <Text className="text-[12.5px] font-t3-bold text-primary-foreground">
+                    <Text className="text-[12.5px] font-t3-bold text-screen">
                       {item.assistantProposal.assistants.length > 1
                         ? gt`Add ${{ count: item.assistantProposal.assistants.length }} assistants`
                         : gt`Confirm & add`}
@@ -749,7 +757,7 @@ function SpaceMessageRow(props: {
                   {item.choice.title}
                 </Text>
               ) : null}
-              <View className="flex-row flex-wrap gap-2">
+              <View className="gap-2">
                 {item.choice.options.map((option, index) => {
                   const answerValue = option.value ?? option.label;
                   const prominent = option.recommended === true || index === 0;
@@ -761,15 +769,15 @@ function SpaceMessageRow(props: {
                       onPress={() => props.onAnswerChoice(item.seq, answerValue)}
                       className={
                         prominent
-                          ? "rounded-full border border-primary/30 bg-primary/15 px-3.5 py-2 active:opacity-75"
-                          : "rounded-full bg-grouped-card px-3.5 py-2 active:opacity-75"
+                          ? "min-h-[44px] w-full flex-row items-center justify-between rounded-[12px] bg-foreground px-3.5 py-2.5 active:opacity-80"
+                          : "min-h-[44px] w-full flex-row items-center justify-between rounded-[12px] border border-border bg-grouped-card px-3.5 py-2.5 active:opacity-75"
                       }
                     >
                       <Text
                         className={
                           prominent
-                            ? "text-[12.5px] font-t3-bold text-primary"
-                            : "text-[12.5px] font-t3-medium text-foreground"
+                            ? "flex-1 text-[13.5px] font-t3-bold text-screen"
+                            : "flex-1 text-[13.5px] font-t3-medium text-foreground"
                         }
                       >
                         {option.label}
@@ -853,14 +861,18 @@ export function SpaceMessageList(props: {
   const handleSend = async () => {
     const trimmed = draft.trim();
     if (!trimmed || sending) return;
-    setSending(true);
+    const savedReplyTo = replyToTarget;
+    setDraft("");
+    setReplyToTarget(null);
     setActionError(null);
     setMentionsOpen(false);
+    setSending(true);
+    setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 40);
     const err = await space.command({
       type: "postMessage",
       channelId,
       text: trimmed,
-      ...(replyToTarget ? { replyTo: replyToTarget.seq } : {}),
+      ...(savedReplyTo ? { replyTo: savedReplyTo.seq } : {}),
       ...(threadRootSeq !== undefined ? { thread: threadRootSeq } : {}),
       ...(isBusy ? { delivery: deliveryMode } : {}),
       clientRef: uuidv4(),
@@ -868,10 +880,10 @@ export function SpaceMessageList(props: {
     setSending(false);
     if (err !== null) {
       setActionError(err);
+      setDraft((current) => (current.length === 0 ? trimmed : current));
+      setReplyToTarget((current) => current ?? savedReplyTo);
       return;
     }
-    setDraft("");
-    setReplyToTarget(null);
     setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 60);
   };
 
@@ -1451,7 +1463,7 @@ export function SpaceMessageList(props: {
                 onPress={() => void handleSend()}
                 className={
                   draft.trim().length > 0 && !sending
-                    ? "h-8 w-8 items-center justify-center rounded-full bg-primary active:opacity-80"
+                    ? "h-8 w-8 items-center justify-center rounded-full bg-foreground active:opacity-80"
                     : "h-8 w-8 items-center justify-center rounded-full bg-grouped-card opacity-50"
                 }
               >
@@ -1463,7 +1475,7 @@ export function SpaceMessageList(props: {
                     size={15}
                     tintColor={
                       draft.trim().length > 0
-                        ? colors["--color-primary-foreground"]
+                        ? colors["--color-screen"]
                         : colors["--color-foreground-tertiary"]
                     }
                   />

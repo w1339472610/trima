@@ -6,12 +6,12 @@
     {
       "layers": [
         {
-          "glass": true,
+          "glass": false,
           "image-name": "text.svg",
           "name": "Text",
           "position": {
-            "scale": 8.5,
-            "translation-in-points": [0, 0]
+            "scale": 12.5,
+            "translation-in-points": [0, 12]
           }
         },
         {

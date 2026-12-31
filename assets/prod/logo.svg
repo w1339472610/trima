@@ -1,29 +1,12 @@
 <svg width="128" height="128" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg">
   <defs>
-    <linearGradient id="trima-bg" x1="64" y1="0" x2="64" y2="128" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#1E2028"/>
-      <stop offset="100%" stop-color="#09090C"/>
-    </linearGradient>
-    <radialGradient id="trima-glow" cx="50%" cy="0%" r="75%">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.12"/>
-      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="trima-wing-left" x1="26" y1="30" x2="78" y2="50" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="100%" stop-color="#E4E4E7"/>
-    </linearGradient>
-    <linearGradient id="trima-wing-right" x1="74" y1="30" x2="102" y2="50" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#A1A1AA"/>
-      <stop offset="100%" stop-color="#71717A"/>
-    </linearGradient>
-    <linearGradient id="trima-stem" x1="64" y1="56" x2="64" y2="98" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="100%" stop-color="#D4D4D8"/>
+    <linearGradient id="trima-bg" x1="0.15" y1="0" x2="0.85" y2="1">
+      <stop offset="0%" stop-color="#191B23"/>
+      <stop offset="100%" stop-color="#0B0C11"/>
     </linearGradient>
   </defs>
   <rect width="128" height="128" rx="28" fill="url(#trima-bg)"/>
-  <rect width="128" height="128" rx="28" fill="url(#trima-glow)"/>
-  <path d="M32 30H75.2C77.9 30 79.2 33.2 77.3 35.1L63.8 48.6C62.9 49.5 61.7 50 60.4 50H32C28.7 50 26 47.3 26 44V36C26 32.7 28.7 30 32 30Z" fill="url(#trima-wing-left)"/>
-  <path d="M92.6 30H96C99.3 30 102 32.7 102 36V44C102 47.3 99.3 50 96 50H76.8C74.1 50 72.8 46.8 74.7 44.9L87.5 32.1Q89.6 30 92.6 30Z" fill="url(#trima-wing-right)"/>
-  <rect x="54" y="56" width="20" height="42" rx="6" fill="url(#trima-stem)"/>
+  <g transform="translate(64 65.5) scale(1.56) translate(-64 -64)">
+    <path fill-rule="evenodd" clip-rule="evenodd" d="M61.42 30C74.06 30 82.34 36.1 84.08 45.69C84.52 47.87 85.83 48.74 88.44 49.62C95.85 51.79 100.21 56.59 99.34 63.56C98.69 68.36 95.42 71.41 90.62 72.72C97.16 74.9 100.65 79.69 99.34 86.67C98.03 94.51 88.88 98 72.75 98C51.39 98 39.62 92.33 38.31 77.08C37.88 72.28 36.57 70.54 33.96 69.23C29.16 67.05 27.42 62.69 28.29 57.46C29.16 52.23 33.52 49.18 38.31 48.31C41.37 47.87 42.67 46.13 43.55 43.08C45.73 34.79 51.83 30 61.42 30ZM49.65 55.72A3.92 3.92 0 0 1 53.58 59.64V66.18A3.92 3.92 0 0 1 49.65 70.1A3.92 3.92 0 0 1 45.73 66.18V59.64A3.92 3.92 0 0 1 49.65 55.72ZM64.69 55.72A4.14 4.14 0 0 1 68.83 59.86V66.4A4.14 4.14 0 0 1 64.69 70.54A4.14 4.14 0 0 1 60.55 66.4V59.86A4.14 4.14 0 0 1 64.69 55.72Z" fill="#F6F8FC"/>
+  </g>
 </svg>

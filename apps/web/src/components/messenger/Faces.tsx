@@ -24,6 +24,7 @@ export const BLOUB_PALETTE = [
 export type BloubVariant = BotAvatarShape;
 
 const CLASSIC_SEED_VARIANTS: ReadonlyArray<BloubVariant> = [
+  "trima",
   "blob",
   "squircle",
   "capsule",
@@ -208,6 +209,19 @@ export function BloubSvg(props: {
   const { variant, eyes = "dots", ink = "#9a74f7", size } = props;
   if (styleGroupOf(variant) !== "classic") {
     return <StyledBotAvatarSvg variant={variant} eyes={eyes} ink={ink} size={size} />;
+  }
+  if (variant === "trima") {
+    return (
+      <svg className="mx-bloub-svg" viewBox="0 0 40 40" width={size} height={size} aria-hidden>
+        <path
+          d="M18.82 4.5C24.59 4.5 28.36 7.28 29.16 11.65C29.35 12.65 29.95 13.04 31.14 13.44C34.52 14.44 36.51 16.62 36.11 19.8C35.81 21.99 34.32 23.38 32.14 23.97C35.12 24.97 36.71 27.15 36.11 30.33C35.51 33.91 31.34 35.5 23.99 35.5C14.25 35.5 8.89 32.92 8.29 25.96C8.09 23.78 7.5 22.98 6.3 22.38C4.12 21.39 3.32 19.4 3.72 17.02C4.12 14.63 6.1 13.24 8.29 12.85C9.68 12.65 10.28 11.85 10.68 10.46C11.67 6.69 14.45 4.5 18.82 4.5Z"
+          fill="currentColor"
+        />
+        <g transform="translate(-2.8 0)">
+          <BloubEyesSvg eyes={eyes} cy={19.6} />
+        </g>
+      </svg>
+    );
   }
   if (variant === "blob") {
     return (

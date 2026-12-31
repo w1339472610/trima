@@ -25,16 +25,17 @@ export type SettingsSpaceAssistantParams = {
 };
 
 const QUICK_SHAPES: readonly BotAvatarShape[] = [
+  "trima",
   "blob",
   "squircle",
+  "capsule",
+  "orb",
+  "pillow",
   "cat",
   "ghost",
   "bot",
   "star",
-  "pop-sq",
-  "keycap-cloud",
-  "snack-onigiri",
-  "pixel-cat",
+  "clover",
 ];
 
 const QUICK_EYES: readonly BotAvatarEyes[] = ["dots", "happy", "starry", "cool", "wink", "sleepy"];

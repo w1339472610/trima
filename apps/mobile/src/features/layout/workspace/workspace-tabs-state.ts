@@ -54,9 +54,7 @@ export function workspaceTabOf(routeName: string | undefined): WorkspaceTab {
   return routeName === "PullRequest" ? "pullRequests" : "threads";
 }
 
-export function initialWorkspaceTabsState(
-  selectedTab: WorkspaceTab = "threads",
-): WorkspaceTabsState {
+export function initialWorkspaceTabsState(selectedTab: WorkspaceTab = "space"): WorkspaceTabsState {
   return {
     selectedTab,
     selectionRevision: 0,

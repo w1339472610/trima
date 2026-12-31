@@ -29,6 +29,7 @@ import {
   type BotTopicSearchHit,
   type BotAssistantId,
   type BotFileRef,
+  type BotForkSource,
   type BotFormerAssistant,
   type BotForwardedBundle,
   type BotForwardedBundleItem,
@@ -325,7 +326,7 @@ interface TakeInput {
   readonly assistant: BotAssistant;
   readonly channelId: string;
   readonly requests: ReadonlyArray<number>;
-  readonly prompt: string;
+  readonly prompt: string | ((context: { readonly forkedFromSeenUpToSeq?: number }) => string);
   /** The uploads the turn carries, as the person's messages hold them. */
   readonly attachments?: ReadonlyArray<ChatAttachment>;
   /** The thread to speak in, when it is not the assistant's thread for the channel. */
@@ -2410,18 +2411,31 @@ const make = Effect.gen(function* () {
       .pipe(Effect.orElseSucceed(() => null));
     const preferredThreadId = existingDeterministic === null ? deterministicThreadId : undefined;
 
-    // Silent native session fork when a new topic was opened from a contiguous prefix and the user `@`s the original assistant.
+    // Silent native session fork when a new topic was opened/forked from a contiguous prefix and the assistant has a fork anchor.
     if (thread !== undefined) {
       const topicRoot = findMessage(state, channelId, thread);
       const bundle = topicRoot?.forwardedBundle;
-      if (
+      const perAssistantSource = bundle?.forkSources?.[assistant.id];
+      const legacySource =
+        perAssistantSource === undefined &&
         bundle !== undefined &&
         bundle.contiguousPrefix === true &&
         bundle.forked !== true &&
         bundle.sourceAssistantId === assistant.id &&
         bundle.sourceThreadId !== undefined &&
         bundle.sourceRunId !== undefined
-      ) {
+          ? {
+              threadId: bundle.sourceThreadId,
+              runId: bundle.sourceRunId,
+              seenUpToSeq: bundle.cutoffSeq ?? bundle.items.at(-1)?.seq ?? 0,
+              forked: false,
+            }
+          : undefined;
+      const forkAnchor =
+        perAssistantSource !== undefined && perAssistantSource.forked !== true
+          ? perAssistantSource
+          : legacySource;
+      if (bundle !== undefined && bundle.contiguousPrefix === true && forkAnchor !== undefined) {
         const forkTargetId =
           preferredThreadId ??
           `${BOT_THREAD_PREFIX}${channelId}:t${thread}:${assistant.id}:${(yield* uuid).slice(0, 6)}`;
@@ -2429,9 +2443,9 @@ const make = Effect.gen(function* () {
           .dispatch({
             type: "thread.fork",
             commandId: CommandId.make(`bot:fork:${yield* uuid}`),
-            sourceThreadId: ThreadId.make(bundle.sourceThreadId),
+            sourceThreadId: ThreadId.make(forkAnchor.threadId),
             targetThreadId: ThreadId.make(forkTargetId),
-            sourcePoint: { type: "run", runId: RunId.make(bundle.sourceRunId) },
+            sourcePoint: { type: "run", runId: RunId.make(forkAnchor.runId) },
             title: TrimmedNonEmptyString.make(title),
             createdBy: "user",
             creationSource: "server",
@@ -2466,14 +2480,31 @@ const make = Effect.gen(function* () {
             yield* mutate((latest) => [
               undefined,
               {
-                ...patchMessage(latest, channelId, thread, (message) =>
-                  message.forwardedBundle === undefined
-                    ? message
-                    : {
-                        ...message,
-                        forwardedBundle: { ...message.forwardedBundle, forked: true },
-                      },
-                ),
+                ...patchMessage(latest, channelId, thread, (message) => {
+                  if (message.forwardedBundle === undefined) return message;
+                  const nextForkSources =
+                    message.forwardedBundle.forkSources === undefined
+                      ? undefined
+                      : {
+                          ...message.forwardedBundle.forkSources,
+                          ...(message.forwardedBundle.forkSources[assistant.id] !== undefined
+                            ? {
+                                [assistant.id]: {
+                                  ...message.forwardedBundle.forkSources[assistant.id]!,
+                                  forked: true,
+                                },
+                              }
+                            : {}),
+                        };
+                  return {
+                    ...message,
+                    forwardedBundle: {
+                      ...message.forwardedBundle,
+                      forked: true,
+                      ...(nextForkSources === undefined ? {} : { forkSources: nextForkSources }),
+                    },
+                  };
+                }),
                 bindings: { ...latest.bindings, [key]: binding },
               },
             ]);
@@ -2481,6 +2512,7 @@ const make = Effect.gen(function* () {
               threadId: forkTargetId,
               projectId: forkedShell.projectId,
               modelSelection: forkedShell.modelSelection,
+              forkedFromSeenUpToSeq: forkAnchor.seenUpToSeq,
             };
           }
         }
@@ -2921,6 +2953,7 @@ const make = Effect.gen(function* () {
       readonly htmlRenders?: ReadonlyArray<BotHtmlRenderRef>;
       readonly attachments?: ReadonlyArray<ChatAttachment>;
       readonly skipAutoArchive?: boolean;
+      readonly sourceRunId?: string;
     },
   ): TurnEffect {
     const state = yield* Ref.get(stateRef);
@@ -2963,6 +2996,7 @@ const make = Effect.gen(function* () {
               text: fullText,
               mentions: mergeUserMention(message.mentions, fullText),
               ...artifactFields,
+              ...(meta?.sourceRunId !== undefined ? { sourceRunId: meta.sourceRunId } : {}),
               card: {
                 kind: "task-result",
                 state: outcome === "done" ? "done" : "failed",
@@ -2988,6 +3022,7 @@ const make = Effect.gen(function* () {
                 replyTo: task.answerSeq ?? task.recordSeq,
                 mentions: mergeUserMention([], fullText),
                 ...artifactFields,
+                ...(meta?.sourceRunId !== undefined ? { sourceRunId: meta.sourceRunId } : {}),
                 card: {
                   kind: "task-result",
                   state: outcome === "done" ? "done" : "failed",
@@ -3322,6 +3357,7 @@ const make = Effect.gen(function* () {
             text: fullText,
             mentions: mergeUserMention(message.mentions, fullText),
             ...artifactFields,
+            ...(ok && run !== null ? { sourceRunId: run.id } : {}),
             card: {
               kind: "task-result",
               state: ok ? "done" : "failed",
@@ -3359,6 +3395,7 @@ const make = Effect.gen(function* () {
         trail: finalTrail,
         process: finalProcess,
         liveCardSeq: lastSegment.cardSeq,
+        ...(ok && run !== null ? { sourceRunId: run.id } : {}),
         ...(turn.dispatchedAssistantIds.size > 0 ? { skipAutoArchive: true } : {}),
         ...artifactFields,
       });
@@ -4160,9 +4197,17 @@ const make = Effect.gen(function* () {
       .getThreadEventSequence(ThreadId.make(binding.threadId))
       .pipe(Effect.orElseSucceed(() => 0));
     const attachments = input.attachments ?? [];
+    const forkedFromSeenUpToSeq =
+      "forkedFromSeenUpToSeq" in binding && typeof binding.forkedFromSeenUpToSeq === "number"
+        ? binding.forkedFromSeenUpToSeq
+        : undefined;
+    const resolvedPrompt =
+      typeof input.prompt === "function"
+        ? input.prompt(forkedFromSeenUpToSeq === undefined ? {} : { forkedFromSeenUpToSeq })
+        : input.prompt;
     const sent = yield* send(
       binding,
-      input.prompt,
+      resolvedPrompt,
       modelSelection,
       attachments,
       input.queuedReply === true,
@@ -4815,26 +4860,53 @@ const make = Effect.gen(function* () {
       },
       ...(isFirstTurn ? { personaText } : {}),
       attachments: turnAttachments(messages, quoted ?? (isFirstTurn ? topicRoot : undefined)),
-      prompt: messageTurnPrompt({
-        assistant,
-        assistants: state.assistants,
-        channels: state.channels,
-        channelName,
-        channelKind,
-        earlier: unseenEarlier,
-        ...(outerEarlier.length > 0 ? { outerEarlier } : {}),
-        message: last,
-        batch: messages,
-        quoted,
-        ...(isFirstTurn ? { isFirstTurn: true } : {}),
-        ...(notes === undefined ? {} : { notesPath: notes.path }),
-        notesBlock,
-        roomsDir: store.roomsDir,
-        channelDocsDir: store.channelDocsDir(channelId),
-        ...(contextUpdates.length > 0 ? { contextUpdates } : {}),
-        references,
-        ...(options?.wakeText === undefined ? {} : { wakeText: options.wakeText }),
-      }),
+      prompt: ({ forkedFromSeenUpToSeq }) => {
+        const effectiveEarlier =
+          forkedFromSeenUpToSeq !== undefined && topicRoot?.forwardedBundle !== undefined
+            ? unseenEarlier.flatMap((item) => {
+                if (item.seq !== topicRoot.seq || item.forwardedBundle === undefined) {
+                  return [item];
+                }
+                const deltaItems = item.forwardedBundle.items.filter(
+                  (bundleItem) => bundleItem.seq > forkedFromSeenUpToSeq,
+                );
+                if (deltaItems.length === 0) {
+                  if (item.text.trim() === "") return [];
+                  const { forwardedBundle: _omitted, ...withoutBundle } = item;
+                  return [withoutBundle];
+                }
+                return [
+                  {
+                    ...item,
+                    forwardedBundle: {
+                      ...item.forwardedBundle,
+                      items: deltaItems,
+                    },
+                  },
+                ];
+              })
+            : unseenEarlier;
+        return messageTurnPrompt({
+          assistant,
+          assistants: state.assistants,
+          channels: state.channels,
+          channelName,
+          channelKind,
+          earlier: effectiveEarlier,
+          ...(outerEarlier.length > 0 ? { outerEarlier } : {}),
+          message: last,
+          batch: messages,
+          quoted,
+          ...(isFirstTurn ? { isFirstTurn: true } : {}),
+          ...(notes === undefined ? {} : { notesPath: notes.path }),
+          notesBlock,
+          roomsDir: store.roomsDir,
+          channelDocsDir: store.channelDocsDir(channelId),
+          ...(contextUpdates.length > 0 ? { contextUpdates } : {}),
+          references,
+          ...(options?.wakeText === undefined ? {} : { wakeText: options.wakeText }),
+        });
+      },
     });
     const latestState = yield* Ref.get(stateRef);
     const latestBinding = latestState.bindings[key];
@@ -8487,18 +8559,27 @@ ${unseenTopicHistory}
         })();
         const explicitTarget =
           mentionedAssistants[0] ?? mentionPool.find((assistant) => assistant.id === quoted?.by);
-        // Explicit `@` or quote wins; follow the last replying/mentioned bot, then task doer / channel default.
+        // Explicit `@` or quote wins; follow the last replying/mentioned bot, then fork source / task doer / channel default.
         const target = explicitTarget ?? lastChannelAssistant ?? defaultChannelAssistant;
         const isUnclaimedForwardedTopic =
           threadRoot?.forwardedBundle !== undefined &&
+          threadRoot.forwardedBundle.kind !== "fork" &&
           channel.kind !== "dm" &&
           explicitTarget === undefined &&
           lastTopicAssistant === undefined;
+        const forkSourceAssistant =
+          threadRoot?.forwardedBundle?.kind === "fork" &&
+          threadRoot.forwardedBundle.sourceAssistantId !== undefined
+            ? mentionPool.find(
+                (assistant) => assistant.id === threadRoot.forwardedBundle?.sourceAssistantId,
+              )
+            : undefined;
         const topicAssistant =
           input.thread === undefined || isUnclaimedForwardedTopic
             ? undefined
             : (explicitTarget ??
               lastTopicAssistant ??
+              forkSourceAssistant ??
               doer ??
               defaultChannelAssistant ??
               mentionPool.find((assistant) => assistant.id === threadRoot?.by));
@@ -9200,6 +9281,44 @@ ${unseenTopicHistory}
                     ? { ...candidate, readSeq: Math.max(candidate.readSeq ?? 0, input.seq) }
                     : candidate,
                 ),
+              },
+            ] as const,
+        );
+        return yield* current;
+      }
+      case "setChannelPrefs": {
+        const state = yield* Ref.get(stateRef);
+        const channel = state.channels.find((candidate) => candidate.id === input.channelId);
+        if (channel === undefined) return yield* fail("这个频道不在了。");
+        const pinnedNow =
+          input.pinned === true && channel.pinned !== true ? yield* now() : undefined;
+        yield* mutate(
+          (latest) =>
+            [
+              undefined,
+              {
+                ...latest,
+                channels: latest.channels.map((candidate) => {
+                  if (candidate.id !== input.channelId) return candidate;
+                  const {
+                    pinned: prevPinned,
+                    pinnedAt: prevPinnedAt,
+                    muted: prevMuted,
+                    flagged: prevFlagged,
+                    ...rest
+                  } = candidate;
+                  const nextPinned =
+                    input.pinned !== undefined ? input.pinned : prevPinned === true;
+                  const nextMuted = input.muted !== undefined ? input.muted : prevMuted === true;
+                  const nextFlagged =
+                    input.flagged !== undefined ? input.flagged : prevFlagged === true;
+                  return {
+                    ...rest,
+                    ...(nextPinned ? { pinned: true, pinnedAt: pinnedNow ?? prevPinnedAt } : {}),
+                    ...(nextMuted ? { muted: true } : {}),
+                    ...(nextFlagged ? { flagged: true } : {}),
+                  };
+                }),
               },
             ] as const,
         );
@@ -10348,6 +10467,7 @@ ${unseenTopicHistory}
         const contiguousPrefix =
           selectedMessages.length <= scopeMessages.length &&
           selectedMessages.every((message, index) => scopeMessages[index]?.seq === message.seq);
+        const forkSources: Record<string, BotForkSource> = {};
         let sourceAssistantId: BotParticipantId | undefined;
         let sourceThreadId: string | undefined;
         let sourceRunId: string | undefined;
@@ -10357,7 +10477,8 @@ ${unseenTopicHistory}
             if (
               candidate.by !== "user" &&
               candidate.by !== "host" &&
-              candidate.sourceRunId !== undefined
+              candidate.sourceRunId !== undefined &&
+              forkSources[candidate.by] === undefined
             ) {
               const candidateBinding =
                 state.bindings[bindingKey(input.sourceChannelId, candidate.by, input.sourceThread)];
@@ -10374,10 +10495,16 @@ ${unseenTopicHistory}
               const resolvedThreadId =
                 candidateBinding?.threadId ?? candidateTask?.threadId ?? undefined;
               if (resolvedThreadId !== undefined) {
-                sourceAssistantId = candidate.by as BotParticipantId;
-                sourceThreadId = resolvedThreadId;
-                sourceRunId = candidate.sourceRunId;
-                break;
+                forkSources[candidate.by] = {
+                  threadId: resolvedThreadId,
+                  runId: candidate.sourceRunId,
+                  seenUpToSeq: candidate.seq,
+                };
+                if (sourceAssistantId === undefined) {
+                  sourceAssistantId = candidate.by as BotParticipantId;
+                  sourceThreadId = resolvedThreadId;
+                  sourceRunId = candidate.sourceRunId;
+                }
               }
             }
           }
@@ -10406,12 +10533,15 @@ ${unseenTopicHistory}
           text: message.text || messageWords(message, " "),
           createdAt: message.createdAt,
         }));
+        const hasForkSources = Object.keys(forkSources).length > 0;
         const forwardedBundle: BotForwardedBundle = {
           title: TrimmedNonEmptyString.make(bundleTitle),
           sourceChannelId: input.sourceChannelId,
           ...(input.sourceThread === undefined ? {} : { sourceThread: input.sourceThread }),
+          kind: "forward",
           items: bundleItems,
           ...(contiguousPrefix ? { contiguousPrefix: true } : {}),
+          ...(hasForkSources ? { forkSources } : {}),
           ...(sourceAssistantId !== undefined ? { sourceAssistantId } : {}),
           ...(sourceThreadId !== undefined ? { sourceThreadId } : {}),
           ...(sourceRunId !== undefined ? { sourceRunId } : {}),
@@ -10505,6 +10635,170 @@ ${unseenTopicHistory}
         if (replyTarget !== undefined) {
           yield* answer(sent, replyTarget).pipe(Effect.forkDetach);
         }
+        return yield* current;
+      }
+      case "forkTopic": {
+        const state = yield* Ref.get(stateRef);
+        const sourceChannel = state.channels.find((candidate) => candidate.id === input.channelId);
+        if (sourceChannel === undefined) return yield* fail("来源频道不在了。");
+        const sourceRoot = findMessage(state, input.channelId, input.threadSeq);
+        if (sourceRoot === undefined) return yield* fail("来源话题已经不在了。");
+
+        const scopeMessages = state.messages
+          .filter(
+            (candidate) =>
+              candidate.channelId === input.channelId &&
+              (candidate.seq === input.threadSeq || candidate.thread === input.threadSeq),
+          )
+          .sort((left, right) => left.seq - right.seq);
+        const cutoffSeq = input.cutoffSeq ?? scopeMessages.at(-1)?.seq ?? input.threadSeq;
+        const selectedMessages = scopeMessages.filter((message) => message.seq <= cutoffSeq);
+        if (selectedMessages.length === 0) return yield* fail("分叉点消息已经不在了。");
+
+        const forkSources: Record<string, BotForkSource> = {};
+        let sourceAssistantId: BotParticipantId | undefined;
+        let sourceThreadId: string | undefined;
+        let sourceRunId: string | undefined;
+        for (let index = selectedMessages.length - 1; index >= 0; index -= 1) {
+          const candidate = selectedMessages[index]!;
+          if (
+            candidate.by !== "user" &&
+            candidate.by !== "host" &&
+            candidate.sourceRunId !== undefined &&
+            forkSources[candidate.by] === undefined
+          ) {
+            const candidateBinding =
+              state.bindings[bindingKey(input.channelId, candidate.by, input.threadSeq)];
+            const candidateTask = state.tasks.findLast(
+              (task) =>
+                task.channelId === input.channelId &&
+                task.recordSeq === input.threadSeq &&
+                task.doerId === candidate.by &&
+                task.threadId !== null,
+            );
+            const resolvedThreadId =
+              candidateBinding?.threadId ?? candidateTask?.threadId ?? undefined;
+            if (resolvedThreadId !== undefined) {
+              forkSources[candidate.by] = {
+                threadId: resolvedThreadId,
+                runId: candidate.sourceRunId,
+                seenUpToSeq: candidate.seq,
+              };
+              if (sourceAssistantId === undefined) {
+                sourceAssistantId = candidate.by as BotParticipantId;
+                sourceThreadId = resolvedThreadId;
+                sourceRunId = candidate.sourceRunId;
+              }
+            }
+          }
+        }
+        // Carry forward parent fork anchors for assistants who did not speak again in this topic.
+        if (sourceRoot.forwardedBundle?.forkSources !== undefined) {
+          for (const [assistantId, parentAnchor] of Object.entries(
+            sourceRoot.forwardedBundle.forkSources,
+          )) {
+            if (forkSources[assistantId] === undefined) {
+              forkSources[assistantId] = {
+                threadId: parentAnchor.threadId,
+                runId: parentAnchor.runId,
+                seenUpToSeq: parentAnchor.seenUpToSeq,
+              };
+              if (sourceAssistantId === undefined) {
+                sourceAssistantId = assistantId as BotParticipantId;
+                sourceThreadId = parentAnchor.threadId;
+                sourceRunId = parentAnchor.runId;
+              }
+            }
+          }
+        }
+
+        const sourceTask = state.tasks.find(
+          (task) => task.channelId === input.channelId && task.recordSeq === input.threadSeq,
+        );
+        const customTitle = state.topicTitles?.[`${input.channelId}:${input.threadSeq}`]?.trim();
+        const baseTitle =
+          customTitle ||
+          sourceTask?.title.trim() ||
+          sourceRoot.forwardedBundle?.title.trim() ||
+          brief(messageWords(sourceRoot, " "), 24) ||
+          sourceChannel.name;
+        const normalizedBase =
+          baseTitle.replace(/\s*\(分支(?:\s*\d+)?\)\s*$/, "").trim() || baseTitle;
+        const existingForkCount = state.messages.filter(
+          (candidate) =>
+            candidate.channelId === input.channelId &&
+            candidate.thread === undefined &&
+            candidate.forwardedBundle?.kind === "fork" &&
+            candidate.forwardedBundle.sourceChannelId === input.channelId &&
+            candidate.forwardedBundle.sourceThread === input.threadSeq,
+        ).length;
+        const defaultTitle =
+          existingForkCount === 0
+            ? `${normalizedBase} (分支)`
+            : `${normalizedBase} (分支 ${existingForkCount + 1})`;
+        const forkedTitle = input.title?.trim() || defaultTitle;
+
+        const inheritedItems: Array<BotForwardedBundleItem> =
+          sourceRoot.forwardedBundle !== undefined && sourceRoot.text.trim() === ""
+            ? [...sourceRoot.forwardedBundle.items]
+            : [];
+        const directItems: Array<BotForwardedBundleItem> = selectedMessages
+          .filter(
+            (message) =>
+              !(
+                message.seq === sourceRoot.seq &&
+                sourceRoot.forwardedBundle !== undefined &&
+                message.text.trim() === ""
+              ),
+          )
+          .map((message) => ({
+            seq: message.seq,
+            by: message.by,
+            ...(message.via === undefined ? {} : { via: message.via }),
+            text: message.text || messageWords(message, " "),
+            createdAt: message.createdAt,
+          }));
+        const bundleItems = [...inheritedItems, ...directItems];
+        const hasForkSources = Object.keys(forkSources).length > 0;
+        const forwardedBundle: BotForwardedBundle = {
+          title: TrimmedNonEmptyString.make(forkedTitle),
+          sourceChannelId: input.channelId,
+          sourceThread: input.threadSeq,
+          kind: "fork",
+          cutoffSeq,
+          items: bundleItems,
+          contiguousPrefix: true,
+          ...(hasForkSources ? { forkSources } : {}),
+          ...(sourceAssistantId !== undefined ? { sourceAssistantId } : {}),
+          ...(sourceThreadId !== undefined ? { sourceThreadId } : {}),
+          ...(sourceRunId !== undefined ? { sourceRunId } : {}),
+        };
+
+        const note = input.note?.trim() ?? "";
+        const createdAt = yield* now();
+        yield* mutate((latest) => {
+          const seq = nextSeq(latest, input.channelId);
+          const sent: BotMessage = {
+            seq,
+            channelId: input.channelId,
+            by: "user",
+            text: note,
+            mentions: [],
+            forwardedBundle,
+            ...(input.clientRef === undefined ? {} : { clientRef: input.clientRef }),
+            createdAt,
+          };
+          return [
+            undefined,
+            {
+              ...withMessages(latest, [sent]),
+              topicTitles: {
+                ...latest.topicTitles,
+                [`${input.channelId}:${seq}`]: forkedTitle,
+              },
+            },
+          ] as const;
+        });
         return yield* current;
       }
       case "tidyMemory": {

@@ -8936,6 +8936,202 @@ it.effect(
     }),
 );
 
+it.effect(
+  "forkTopic records per-assistant forkSources across multi-assistant topics and auto-routes without @mention",
+  () =>
+    Effect.gen(function* () {
+      const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
+      const layer = makeBotTestLayer(events);
+
+      yield* Effect.gen(function* () {
+        const bot = yield* Bot;
+        const waitFor = (
+          predicate: (snapshot: Effect.Success<Bot["Service"]["snapshot"]>) => boolean,
+        ) =>
+          Effect.gen(function* () {
+            const initial = yield* bot.snapshot;
+            if (predicate(initial)) return initial;
+            return yield* bot.streamChanges.pipe(
+              Stream.filter(predicate),
+              Stream.take(1),
+              Stream.runHead,
+              Effect.flatMap(Option.match({ onNone: () => bot.snapshot, onSome: Effect.succeed })),
+            );
+          });
+
+        const base = yield* bot.snapshot;
+        const assistantA = base.assistants[0]!;
+        const assistantB = base.assistants.find((a) => a.id !== assistantA.id)!;
+
+        // Start a topic in general and have assistantA reply, then assistantB reply, then assistantA reply again.
+        const rootPosted = yield* bot.command({
+          type: "postMessage",
+          channelId: "general",
+          text: "磁盘空间清理讨论",
+        });
+        const rootMsg = rootPosted.messages.find(
+          (m) => m.channelId === "general" && m.text === "磁盘空间清理讨论",
+        )!;
+
+        yield* bot.command({
+          type: "postMessage",
+          channelId: "general",
+          thread: rootMsg.seq,
+          text: `@${assistantA.name} 先看下占用`,
+        });
+        const postA1 = yield* waitFor(
+          (snapshot) =>
+            snapshot.bindings.some(
+              (b) =>
+                b.channelId === "general" &&
+                b.assistantId === assistantA.id &&
+                b.thread === rootMsg.seq,
+            ) &&
+            snapshot.messages.some(
+              (m) =>
+                m.channelId === "general" &&
+                m.thread === rootMsg.seq &&
+                m.by === assistantA.id &&
+                m.card?.kind === "answer",
+            ),
+        );
+        const bindingA = postA1.bindings.find(
+          (b) =>
+            b.channelId === "general" &&
+            b.assistantId === assistantA.id &&
+            b.thread === rootMsg.seq,
+        )!;
+        const threadA = ThreadId.make(bindingA.threadId);
+        const cardA1 = postA1.messages.find(
+          (m) =>
+            m.channelId === "general" &&
+            m.thread === rootMsg.seq &&
+            m.by === assistantA.id &&
+            m.card?.kind === "answer",
+        )!;
+        yield* Queue.offer(events.get(threadA)!, {
+          sequence: 1,
+          event: {
+            id: EventId.make("end:fork-a1"),
+            occurredAt: at,
+            threadId: threadA,
+            type: "run.updated",
+            payload: makeBotRun(threadA, MessageId.make("bot:fork-a1"), "completed"),
+          },
+        } as unknown as OrchestrationV2StoredEvent);
+        yield* waitFor(
+          (snapshot) =>
+            snapshot.messages.find((m) => m.channelId === "general" && m.seq === cardA1.seq)?.card
+              ?.state === "done",
+        );
+
+        yield* bot.command({
+          type: "postMessage",
+          channelId: "general",
+          thread: rootMsg.seq,
+          text: `@${assistantB.name} 补充清理建议`,
+        });
+        const postB1 = yield* waitFor(
+          (snapshot) =>
+            snapshot.bindings.some(
+              (b) =>
+                b.channelId === "general" &&
+                b.assistantId === assistantB.id &&
+                b.thread === rootMsg.seq,
+            ) &&
+            snapshot.messages.some(
+              (m) =>
+                m.channelId === "general" &&
+                m.thread === rootMsg.seq &&
+                m.by === assistantB.id &&
+                m.card?.kind === "answer",
+            ),
+        );
+        const bindingB = postB1.bindings.find(
+          (b) =>
+            b.channelId === "general" &&
+            b.assistantId === assistantB.id &&
+            b.thread === rootMsg.seq,
+        )!;
+        const threadB = ThreadId.make(bindingB.threadId);
+        const cardB1 = postB1.messages.find(
+          (m) =>
+            m.channelId === "general" &&
+            m.thread === rootMsg.seq &&
+            m.by === assistantB.id &&
+            m.card?.kind === "answer",
+        )!;
+        yield* Queue.offer(events.get(threadB)!, {
+          sequence: 1,
+          event: {
+            id: EventId.make("end:fork-b1"),
+            occurredAt: at,
+            threadId: threadB,
+            type: "run.updated",
+            payload: makeBotRun(threadB, MessageId.make("bot:fork-b1"), "completed"),
+          },
+        } as unknown as OrchestrationV2StoredEvent);
+        const afterB1 = yield* waitFor(
+          (snapshot) =>
+            snapshot.messages.find((m) => m.channelId === "general" && m.seq === cardB1.seq)?.card
+              ?.state === "done",
+        );
+        const settledA1 = afterB1.messages.find(
+          (m) => m.channelId === "general" && m.seq === cardA1.seq,
+        )!;
+        const settledB1 = afterB1.messages.find(
+          (m) => m.channelId === "general" && m.seq === cardB1.seq,
+        )!;
+
+        // Fork the topic at cardB1.
+        const afterFork = yield* bot.command({
+          type: "forkTopic",
+          channelId: "general",
+          threadSeq: rootMsg.seq,
+          cutoffSeq: settledB1.seq,
+          clientRef: "fork-topic-ref-1",
+        });
+        const forkedRoot = afterFork.messages.find(
+          (m) => m.channelId === "general" && m.clientRef === "fork-topic-ref-1",
+        )!;
+        expect(forkedRoot).toBeDefined();
+        expect(forkedRoot.forwardedBundle?.kind).toBe("fork");
+        expect(forkedRoot.forwardedBundle?.sourceThread).toBe(rootMsg.seq);
+        expect(forkedRoot.forwardedBundle?.cutoffSeq).toBe(settledB1.seq);
+        expect(forkedRoot.forwardedBundle?.sourceAssistantId).toBe(assistantB.id);
+        expect(forkedRoot.forwardedBundle?.forkSources?.[assistantB.id]).toEqual({
+          threadId: bindingB.threadId,
+          runId: settledB1.sourceRunId,
+          seenUpToSeq: settledB1.seq,
+        });
+        expect(forkedRoot.forwardedBundle?.forkSources?.[assistantA.id]).toEqual({
+          threadId: bindingA.threadId,
+          runId: settledA1.sourceRunId,
+          seenUpToSeq: settledA1.seq,
+        });
+
+        // Replying in the forked topic without @mention auto-routes to assistantB.
+        yield* bot.command({
+          type: "postMessage",
+          channelId: "general",
+          thread: forkedRoot.seq,
+          text: "沿着这个分支继续",
+        });
+        const afterAutoReply = yield* waitFor((snapshot) =>
+          snapshot.messages.some(
+            (m) =>
+              m.channelId === "general" && m.thread === forkedRoot.seq && m.card?.kind === "answer",
+          ),
+        );
+        const autoAnswer = afterAutoReply.messages.find(
+          (m) =>
+            m.channelId === "general" && m.thread === forkedRoot.seq && m.card?.kind === "answer",
+        );
+        expect(autoAnswer?.by).toBe(assistantB.id);
+      }).pipe(Effect.provide(layer));
+    }),
+);
+
 it("preserves full forwarded topic content and speaker names in topic context, quotes, and messageWords", () => {
   const lead: BotAssistant = {
     id: "lead",

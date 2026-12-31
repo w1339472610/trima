@@ -326,9 +326,18 @@ describe("ScheduledTasksCenterPage", () => {
     await userEvent.click(page.getByRole("button", { name: "CI-构建监控", exact: true }));
     await expect.element(page.getByText("工作日研发早报")).toBeVisible();
     await userEvent.click(page.getByText("工作日研发早报"));
-    await expect
-      .element(page.getByText("汇总昨日合并的 PR、阻塞中的任务与待拍板事项，整理成 3 条以内要点。"))
-      .toBeVisible();
+    const promptEl = page.getByText(
+      "汇总昨日合并的 PR、阻塞中的任务与待拍板事项，整理成 3 条以内要点。",
+    );
+    await expect.element(promptEl).toBeVisible();
+    const sheetBackdrop = document.querySelector<HTMLElement>('[data-slot="sheet-backdrop"]');
+    const sheetViewport = document.querySelector<HTMLElement>('[data-slot="sheet-viewport"]');
+    const sheetPopup = document.querySelector<HTMLElement>('[data-slot="sheet-popup"]');
+    expect(sheetBackdrop).not.toBeNull();
+    expect(sheetViewport).not.toBeNull();
+    expect(sheetPopup).not.toBeNull();
+    expect(Number(getComputedStyle(sheetBackdrop!).zIndex)).toBeGreaterThan(50);
+    expect(Number(getComputedStyle(sheetViewport!).zIndex)).toBeGreaterThan(50);
     await userEvent.click(page.getByRole("button", { name: "Edit" }));
     await expect.element(page.getByText("Send result to")).toBeVisible();
     await userEvent.click(page.getByRole("button", { name: "Back" }));

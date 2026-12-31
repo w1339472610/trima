@@ -15,7 +15,7 @@ type IconVariant = "dev" | "nightly" | "prod";
 
 const ADAPTIVE_CANVAS = 432;
 const TEXT = { x: 26, y: 30, width: 76, height: 68 };
-const WORDMARK_FRACTION = 0.48;
+const WORDMARK_FRACTION = 0.56;
 const COMPOSER_CANVAS_PT = 1024;
 const SVG_DENSITY = 300;
 const OUTPUT_DIRECTORY = "apps/mobile/assets";

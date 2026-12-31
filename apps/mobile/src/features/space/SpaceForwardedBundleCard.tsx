@@ -83,7 +83,7 @@ export function SpaceForwardedBundleCard(props: {
   const { heading, origin } = resolveBundleTitleParts(
     props.snapshot,
     props.bundle,
-    gt`Topic transcript`,
+    props.bundle.kind === "fork" ? gt`Forked topic` : gt`Topic transcript`,
     gt`Chat transcript`,
   );
   const participantIds = uniqueParticipantIds(props.bundle);

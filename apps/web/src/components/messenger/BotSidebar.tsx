@@ -149,6 +149,42 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
     }
   }, [space, ui.solvedRoomIds]);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- one-time migration of legacy local pin/mute/flag preferences to the connected server
+  useEffect(() => {
+    if (isMock || activeEnvironmentId === null || botSpace.snapshot === null) return;
+    const migrationKey = `t3code:messenger:channel-prefs-migrated:v1:${activeEnvironmentId}`;
+    try {
+      if (window.localStorage.getItem(migrationKey) === "1") return;
+      window.localStorage.setItem(migrationKey, "1");
+    } catch {
+      return;
+    }
+    const currentUi = getMessengerUiState();
+    const isLocal = activeEnvironmentId === localEnvironmentId;
+    const envPrefix = `${activeEnvironmentId}::`;
+    const localPinned = new Set<string>([
+      ...currentUi.pinnedRoomKeys
+        .filter((k) => k.startsWith(envPrefix))
+        .map((k) => k.slice(envPrefix.length)),
+      ...(isLocal ? currentUi.pinnedRoomIds : []),
+    ]);
+    const localMuted = new Set<string>(isLocal ? currentUi.mutedRoomIds : []);
+    const localFlagged = new Set<string>(isLocal ? currentUi.flaggedRoomIds : []);
+    for (const ch of botSpace.snapshot.channels) {
+      const wantPinned = localPinned.has(ch.id) && ch.pinned !== true;
+      const wantMuted = localMuted.has(ch.id) && ch.muted !== true;
+      const wantFlagged = localFlagged.has(ch.id) && ch.flagged !== true;
+      if (!wantPinned && !wantMuted && !wantFlagged) continue;
+      void botSpace.command({
+        type: "setChannelPrefs",
+        channelId: ch.id,
+        ...(wantPinned ? { pinned: true } : {}),
+        ...(wantMuted ? { muted: true } : {}),
+        ...(wantFlagged ? { flagged: true } : {}),
+      });
+    }
+  }, [activeEnvironmentId, botSpace, isMock, localEnvironmentId]);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- binds Cmd+1/Cmd+2 mode switch shortcuts while in Bot mode
   useEffect(() => {
     if (hidden) return;
@@ -421,6 +457,41 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
       });
   };
 
+  const handleSetChannelPrefs = (
+    roomId: string,
+    patch: { readonly pinned?: boolean; readonly muted?: boolean; readonly flagged?: boolean },
+    envId?: EnvironmentId,
+  ) => {
+    if (isMock) {
+      updateMockSpace((current) => ({
+        ...current,
+        rooms: current.rooms.map((room) =>
+          room.id === roomId
+            ? {
+                ...room,
+                ...(patch.pinned !== undefined
+                  ? { pinned: patch.pinned, ...(patch.pinned ? { pinnedAt: Date.now() } : {}) }
+                  : {}),
+                ...(patch.muted !== undefined ? { muted: patch.muted } : {}),
+                ...(patch.flagged !== undefined ? { flagged: patch.flagged } : {}),
+              }
+            : room,
+        ),
+      }));
+      return;
+    }
+    if (envId !== undefined && envId !== activeEnvironmentId) {
+      void runBotCommandOnEnv({
+        environmentId: envId,
+        input: { type: "setChannelPrefs", channelId: roomId, ...patch },
+      });
+      return;
+    }
+    void botSpace.command({ type: "setChannelPrefs", channelId: roomId, ...patch }).then((err) => {
+      if (err !== null) showUndoToast(err);
+    });
+  };
+
   const handleDeleteRoom = (room: MxRoom) => {
     if (room.kind === "dm" && room.assistantId) {
       if (isMock) {
@@ -517,6 +588,7 @@ export function BotSidebar(props: { readonly isElectron: boolean; readonly hidde
           onCreateAssistant={handleCreateAssistant}
           onArchiveTask={handleArchiveTask}
           onArchiveTopic={handleArchiveTopic}
+          onSetChannelPrefs={handleSetChannelPrefs}
           onDeleteRoom={handleDeleteRoom}
         />
       )}

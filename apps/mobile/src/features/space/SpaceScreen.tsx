@@ -17,7 +17,6 @@ import { GlassSurface } from "../../components/ui/GlassSurface";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { RowPressable } from "../../components/ui/RowPressable";
 import { ScreenContent } from "../../components/ui/ScreenContent";
-import { useContentTopInset } from "../../components/ui/useBarInset";
 import { useControlTheme } from "../../components/ui/useControlTheme";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -26,7 +25,8 @@ import {
   useWorkspaceTabsSelector,
 } from "../layout/workspace/WorkspaceTabsContext";
 import { BotFaceIcon, SpaceRoomAvatarView } from "./BotFaceIcon";
-import { resolveSpaceGroupLabel, SpaceGroupDrawer, type SpaceGroupScope } from "./SpaceGroupDrawer";
+import { resolveSpaceGroupLabel } from "./SpaceGroupDrawer";
+import { setSpaceScope, useSpaceFilter } from "./spaceFilterStore";
 import {
   deriveSpaceAllTopics,
   deriveSpaceRooms,
@@ -39,7 +39,6 @@ import { useSpaceRoomPrefs } from "./spaceRoomPrefs";
 import { useBotSpace } from "./useBotSpace";
 
 const UNDO_TIMEOUT_MS = 4500;
-const PRIMARY_CAPSULES: readonly SpaceGroupScope[] = ["all", "unread", "waiting"];
 
 type ListEntry =
   | { readonly kind: "room"; readonly room: SpaceRoomItem; readonly sortAtMs: number }
@@ -52,10 +51,10 @@ function AvatarUnreadBadge(props: { readonly count: number; readonly muted?: boo
       className={
         props.muted
           ? "absolute -right-1 -top-1 min-w-[18px] items-center justify-center rounded-full border-2 border-screen bg-foreground-tertiary px-1 py-0.5"
-          : "absolute -right-1 -top-1 min-w-[18px] items-center justify-center rounded-full border-2 border-screen bg-primary px-1 py-0.5"
+          : "absolute -right-1 -top-1 min-w-[18px] items-center justify-center rounded-full border-2 border-screen bg-danger-foreground px-1 py-0.5"
       }
     >
-      <Text className="text-[10px] font-t3-bold text-primary-foreground">
+      <Text className="text-[10px] font-t3-bold text-screen">
         {props.count > 99 ? "99+" : props.count}
       </Text>
     </View>
@@ -98,14 +97,14 @@ function SpaceRoomRow(props: {
           void Haptics.selectionAsync();
           props.onTogglePin();
         }}
-        className="h-14 w-[62px] items-center justify-center gap-1 rounded-l-[14px] bg-primary/15 active:opacity-75"
+        className="h-14 w-[62px] items-center justify-center gap-1 rounded-l-[14px] bg-grouped-card active:opacity-75"
       >
         <SymbolView
           name={props.pinned ? "pin.slash" : "pin"}
           size={15}
-          tintColor={colors["--color-primary"]}
+          tintColor={colors["--color-foreground"]}
         />
-        <Text className="text-[10.5px] font-t3-bold text-primary">{pinLabel}</Text>
+        <Text className="text-[10.5px] font-t3-bold text-foreground">{pinLabel}</Text>
       </Pressable>
       <Pressable
         accessibilityRole="button"
@@ -214,8 +213,8 @@ function SpaceRoomRow(props: {
                     </Text>
                   </View>
                 ) : room.temporary ? (
-                  <View className="rounded-[5px] bg-primary/15 px-1.5 py-0.5">
-                    <Text className="text-[10px] font-t3-medium text-primary">
+                  <View className="rounded-[5px] bg-grouped-card px-1.5 py-0.5">
+                    <Text className="text-[10px] font-t3-medium text-foreground-secondary">
                       {gt({ context: "short badge for temporary merge-forward channel" })`Temp`}
                     </Text>
                   </View>
@@ -309,20 +308,8 @@ function SpaceTopicRow(props: {
               <Text className="shrink text-[15px] font-t3-bold text-foreground" numberOfLines={1}>
                 {topic.title}
               </Text>
-              <View
-                className={
-                  topic.archived
-                    ? "rounded-[5px] bg-grouped-card px-1.5 py-0.5"
-                    : "rounded-[5px] bg-primary/15 px-1.5 py-0.5"
-                }
-              >
-                <Text
-                  className={
-                    topic.archived
-                      ? "text-[10px] font-t3-medium text-foreground-muted"
-                      : "text-[10px] font-t3-bold text-primary"
-                  }
-                >
+              <View className="rounded-[5px] bg-grouped-card px-1.5 py-0.5">
+                <Text className="text-[10px] font-t3-medium text-foreground-secondary">
                   {topic.archived ? gt`Settled` : gt`Topic`}
                 </Text>
               </View>
@@ -362,18 +349,17 @@ export function SpaceScreen() {
   const gt = useGT();
   const m = useMessages();
   const navigation = useNavigation();
-  const topInset = useContentTopInset();
   const insets = useSafeAreaInsets();
   const { colors } = useControlTheme();
   const workspace = useWorkspaceTabControls();
   const selectDetail = useSelectWorkspaceDetail();
   const query = useWorkspaceTabsSelector((state) => state.tabs.space.query) ?? "";
-  const space = useBotSpace();
+  const { scope, environmentId: selectedEnvironmentId } = useSpaceFilter();
+  const space = useBotSpace(selectedEnvironmentId);
   const prefs = useSpaceRoomPrefs(space.environmentId);
 
-  const [scope, setScope] = useState<SpaceGroupScope>("all");
-  const [drawerOpen, setDrawerOpen] = useState(false);
   const [pinnedExpanded, setPinnedExpanded] = useState(false);
+  const [manualRefreshing, setManualRefreshing] = useState(false);
   const [undoBanner, setUndoBanner] = useState<{
     readonly roomId: string;
     readonly title: string;
@@ -428,10 +414,17 @@ export function SpaceScreen() {
     );
   };
 
+  const setRoomPrefs = (
+    room: SpaceRoomItem,
+    patch: { readonly pinned?: boolean; readonly muted?: boolean; readonly flagged?: boolean },
+  ) => {
+    void space.command({ type: "setChannelPrefs", channelId: room.id, ...patch });
+  };
+
   const openRoomLongPressMenu = (room: SpaceRoomItem, effectiveUnread: number) => {
-    const pinned = prefs.isPinned(room.id);
-    const flagged = prefs.isFlagged(room.id);
-    const muted = prefs.isMuted(room.id);
+    const pinned = room.pinned;
+    const flagged = room.flagged;
+    const muted = room.muted;
     const solved = prefs.isSolved(room.id);
 
     const actions: Array<{
@@ -455,15 +448,15 @@ export function SpaceScreen() {
       },
       {
         label: pinned ? gt`Unpin` : gt`Pin`,
-        onPress: () => prefs.togglePinned(room.id),
+        onPress: () => setRoomPrefs(room, { pinned: !pinned }),
       },
       {
         label: flagged ? gt`Unflag` : gt({ context: "verb, flag a conversation" })`Flag`,
-        onPress: () => prefs.toggleFlagged(room.id),
+        onPress: () => setRoomPrefs(room, { flagged: !flagged }),
       },
       {
         label: muted ? gt`Unmute` : gt`Mute`,
-        onPress: () => prefs.toggleMuted(room.id),
+        onPress: () => setRoomPrefs(room, { muted: !muted }),
       },
       {
         label: solved ? gt`Reopen conversation` : gt`Mark as completed`,
@@ -515,34 +508,6 @@ export function SpaceScreen() {
   const openTopics = allTopics.filter((topic) => !topic.archived);
   const settledTopics = allTopics.filter((topic) => topic.archived);
 
-  const counts: Record<string, number> = {
-    all: activeRooms.reduce(
-      (sum, room) => sum + (prefs.isMuted(room.id) ? 0 : effectiveUnreadOf(room)),
-      0,
-    ),
-    muted: activeRooms.filter((room) => prefs.isMuted(room.id)).length,
-    unread:
-      activeRooms.filter((room) => effectiveUnreadOf(room) > 0).length +
-      openTopics.filter((topic) => topic.subscribed && topic.unreadCount > 0).length,
-    waiting:
-      activeRooms.filter((room) => prefs.isFlagged(room.id) || room.needsYouCount > 0).length +
-      openTopics.filter((topic) => topic.needsYou).length,
-    mention:
-      activeRooms.filter((room) => room.unreadMentions > 0).length +
-      openTopics.filter((topic) => topic.mentionsUser).length,
-    dm: activeRooms.filter((room) => room.kind === "dm" && !room.assistantDeparted).length,
-    channel: activeRooms.filter((room) => room.kind === "channel").length,
-    docs: activeRooms.filter((room) => room.hasDocs).length,
-    topic: openTopics.length,
-    settled: solvedRooms.length + settledTopics.length,
-  };
-  for (const peer of peers) {
-    const peerKey = `peer:${peer.environmentId}`;
-    counts[peerKey] = activeRooms.filter(
-      (room) => room.remotePeerId === String(peer.environmentId),
-    ).length;
-  }
-
   const baseVisibleRooms =
     query.trim().length > 0 ? activeRooms : activeRooms.filter((room) => !isDismissed(room));
 
@@ -571,9 +536,9 @@ export function SpaceScreen() {
 
     const filteredRooms = baseVisibleRooms.filter((room) => {
       if (scope === "all") return true;
-      if (scope === "muted") return prefs.isMuted(room.id);
+      if (scope === "muted") return room.muted;
       if (scope === "unread") return effectiveUnreadOf(room) > 0;
-      if (scope === "waiting") return prefs.isFlagged(room.id) || room.needsYouCount > 0;
+      if (scope === "waiting") return room.flagged || room.needsYouCount > 0;
       if (scope === "mention") return room.unreadMentions > 0;
       if (scope === "dm") return room.kind === "dm" && !room.assistantDeparted;
       if (scope === "channel") return room.kind === "channel";
@@ -610,12 +575,14 @@ export function SpaceScreen() {
   const pinnedRooms =
     query.trim().length > 0 || scope !== "all"
       ? []
-      : activeRooms.filter((room) => prefs.isPinned(room.id));
+      : activeRooms
+          .filter((room) => room.pinned)
+          .sort((left, right) => left.pinnedAtMs - right.pinnedAtMs);
   const hasMorePinned = pinnedRooms.length > 5;
   const displayedPinnedRooms =
     hasMorePinned && !pinnedExpanded ? pinnedRooms.slice(0, 4) : pinnedRooms;
 
-  const isSecondaryScope = !PRIMARY_CAPSULES.includes(scope);
+  const isFilteredScope = scope !== "all";
   const activeScopeLabel = resolveSpaceGroupLabel(scope, peers, m);
 
   return (
@@ -623,16 +590,20 @@ export function SpaceScreen() {
       <View className="flex-1 bg-screen">
         <NativeScrollView
           className="flex-1 bg-screen"
-          contentInsetAdjustmentBehavior={Platform.OS === "ios" ? "never" : undefined}
+          contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={{
-            paddingTop: topInset + 6,
+            paddingTop: 4,
             paddingBottom: bottomPadding,
             flexGrow: 1,
           }}
           refreshControl={
             <RefreshControl
-              refreshing={space.isPending && space.snapshot !== null}
-              onRefresh={space.refresh}
+              refreshing={manualRefreshing}
+              onRefresh={() => {
+                setManualRefreshing(true);
+                space.refresh();
+                setTimeout(() => setManualRefreshing(false), 500);
+              }}
             />
           }
           onScrollBeginDrag={() => openSwipeRef.current?.close()}
@@ -673,10 +644,7 @@ export function SpaceScreen() {
                     >
                       <View className="relative h-[44px] w-[44px] items-center justify-center">
                         <SpaceRoomAvatarView avatar={room.avatar} size={42} />
-                        <AvatarUnreadBadge
-                          count={effectiveUnreadOf(room)}
-                          muted={prefs.isMuted(room.id)}
-                        />
+                        <AvatarUnreadBadge count={effectiveUnreadOf(room)} muted={room.muted} />
                       </View>
                       <Text
                         className="max-w-[60px] text-center text-[11px] text-foreground-muted"
@@ -718,7 +686,7 @@ export function SpaceScreen() {
                     accessibilityLabel={gt`Open groups`}
                     onPress={() => {
                       void Haptics.selectionAsync();
-                      setDrawerOpen(true);
+                      navigation.dispatch(StackActions.push("SpaceGroups"));
                     }}
                     className="relative h-8 w-8 items-center justify-center rounded-full bg-grouped-card active:opacity-75"
                   >
@@ -726,87 +694,55 @@ export function SpaceScreen() {
                       name="line.3.horizontal"
                       size={15}
                       tintColor={
-                        isSecondaryScope
-                          ? colors["--color-primary"]
+                        isFilteredScope
+                          ? colors["--color-foreground"]
                           : colors["--color-foreground-muted"]
                       }
                     />
-                    {isSecondaryScope ? (
-                      <View className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-primary" />
+                    {isFilteredScope ? (
+                      <View className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-foreground" />
                     ) : null}
                   </Pressable>
 
-                  <View className="flex-row items-center rounded-full bg-grouped-card p-0.5">
-                    {PRIMARY_CAPSULES.map((capsule) => {
-                      const active = scope === capsule;
-                      const label =
-                        capsule === "all"
-                          ? gt({ context: "Space capsule filter" })`Messages`
-                          : capsule === "unread"
-                            ? gt({ context: "Space capsule filter" })`Unread`
-                            : gt({ context: "Space capsule filter" })`Flagged`;
-                      const badgeCount =
-                        capsule === "unread"
-                          ? (counts.unread ?? 0)
-                          : capsule === "waiting"
-                            ? (counts.waiting ?? 0)
-                            : 0;
-                      return (
-                        <Pressable
-                          key={capsule}
-                          accessibilityRole="button"
-                          onPress={() => {
-                            void Haptics.selectionAsync();
-                            setScope(capsule);
-                          }}
-                          className={
-                            active
-                              ? "h-[27px] flex-row items-center justify-center gap-1 rounded-full bg-card px-3"
-                              : "h-[27px] flex-row items-center justify-center gap-1 rounded-full px-3"
-                          }
-                        >
-                          <Text
-                            className={
-                              active
-                                ? "text-[12px] font-t3-bold text-foreground"
-                                : "text-[12px] font-t3-medium text-foreground-muted"
-                            }
-                          >
-                            {label}
-                          </Text>
-                          {badgeCount > 0 ? (
-                            <Text
-                              className={
-                                active
-                                  ? "text-[11px] font-t3-bold text-primary"
-                                  : "text-[11px] font-t3-medium text-foreground-tertiary"
-                              }
-                            >
-                              {badgeCount > 99 ? "99+" : badgeCount}
-                            </Text>
-                          ) : null}
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-
-                  {isSecondaryScope ? (
+                  {isFilteredScope ? (
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={gt`Clear group filter`}
                       onPress={() => {
                         void Haptics.selectionAsync();
-                        setScope("all");
+                        setSpaceScope("all");
                       }}
-                      className="h-[29px] shrink flex-row items-center gap-1 rounded-full border border-primary/30 bg-primary/15 pl-2.5 pr-2 active:opacity-75"
+                      className="h-[29px] shrink flex-row items-center gap-1.5 rounded-full bg-foreground pl-3 pr-2.5 active:opacity-80"
                     >
                       <Text
-                        className="shrink text-[12px] font-t3-bold text-primary"
+                        className="shrink text-[12px] font-t3-bold text-screen"
                         numberOfLines={1}
                       >
                         {activeScopeLabel}
                       </Text>
-                      <SymbolView name="xmark" size={11} tintColor={colors["--color-primary"]} />
+                      <SymbolView name="xmark" size={11} tintColor={colors["--color-screen"]} />
+                    </Pressable>
+                  ) : space.environmentLabel ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={gt`Switch environment`}
+                      onPress={() => {
+                        void Haptics.selectionAsync();
+                        navigation.dispatch(StackActions.push("SpaceEnvironments"));
+                      }}
+                      className="shrink flex-row items-center gap-1.5 py-1 active:opacity-75"
+                    >
+                      <Text
+                        className="shrink text-[14px] font-t3-bold text-foreground"
+                        numberOfLines={1}
+                      >
+                        {space.environmentLabel}
+                      </Text>
+                      <SymbolView
+                        name="chevron.down"
+                        size={11}
+                        tintColor={colors["--color-foreground-tertiary"]}
+                      />
                     </Pressable>
                   ) : null}
                 </View>
@@ -820,11 +756,7 @@ export function SpaceScreen() {
                   }}
                   className="h-8 w-8 items-center justify-center rounded-full bg-grouped-card active:opacity-75"
                 >
-                  <SymbolView
-                    name="plus"
-                    size={15}
-                    tintColor={colors["--color-foreground-secondary"]}
-                  />
+                  <SymbolView name="plus" size={15} tintColor={colors["--color-foreground"]} />
                 </Pressable>
               </View>
 
@@ -857,18 +789,20 @@ export function SpaceScreen() {
                       key={`room:${entry.room.id}`}
                       room={entry.room}
                       effectiveUnread={effectiveUnreadOf(entry.room)}
-                      pinned={prefs.isPinned(entry.room.id)}
-                      flagged={prefs.isFlagged(entry.room.id)}
-                      muted={prefs.isMuted(entry.room.id)}
+                      pinned={entry.room.pinned}
+                      flagged={entry.room.flagged}
+                      muted={entry.room.muted}
                       solved={prefs.isSolved(entry.room.id)}
                       showSeparator={index > 0}
                       onPress={() => openRoom(entry.room.id)}
                       onLongPress={() =>
                         openRoomLongPressMenu(entry.room, effectiveUnreadOf(entry.room))
                       }
-                      onTogglePin={() => prefs.togglePinned(entry.room.id)}
-                      onToggleFlag={() => prefs.toggleFlagged(entry.room.id)}
-                      onToggleMute={() => prefs.toggleMuted(entry.room.id)}
+                      onTogglePin={() => setRoomPrefs(entry.room, { pinned: !entry.room.pinned })}
+                      onToggleFlag={() =>
+                        setRoomPrefs(entry.room, { flagged: !entry.room.flagged })
+                      }
+                      onToggleMute={() => setRoomPrefs(entry.room, { muted: !entry.room.muted })}
                       onCollapse={() => collapseRoom(entry.room)}
                       onWillOpen={(methods) => {
                         if (openSwipeRef.current && openSwipeRef.current !== methods) {
@@ -912,25 +846,13 @@ export function SpaceScreen() {
                   prefs.restore(undoBanner.roomId);
                   setUndoBanner(null);
                 }}
-                className="rounded-full bg-primary/15 px-3 py-1 active:opacity-75"
+                className="rounded-full bg-foreground px-3 py-1 active:opacity-80"
               >
-                <Text className="text-[13px] font-t3-bold text-primary">{gt`Undo`}</Text>
+                <Text className="text-[13px] font-t3-bold text-screen">{gt`Undo`}</Text>
               </Pressable>
             </GlassSurface>
           </View>
         ) : null}
-
-        <SpaceGroupDrawer
-          open={drawerOpen}
-          scope={scope}
-          counts={counts}
-          peers={peers}
-          hiddenGroups={prefs.hiddenGroups}
-          onOpen={() => setDrawerOpen(true)}
-          onClose={() => setDrawerOpen(false)}
-          onSelectScope={setScope}
-          onToggleGroupVisibility={prefs.toggleGroupVisibility}
-        />
       </View>
     </ScreenContent>
   );

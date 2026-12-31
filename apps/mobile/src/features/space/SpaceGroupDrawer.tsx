@@ -1,22 +1,22 @@
+import { useNavigation } from "@react-navigation/native";
 import type { BotRemotePeer } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
 import { msg, useGT, useMessages, type Msg } from "gt-react-native";
-import { useEffect, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, View, type LayoutChangeEvent } from "react-native";
-import { Gesture, GestureDetector } from "react-native-gesture-handler";
-import Animated, {
-  Extrapolation,
-  interpolate,
-  runOnJS,
-  useAnimatedStyle,
-  useSharedValue,
-  withTiming,
-} from "react-native-reanimated";
+import { useState } from "react";
+import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { ScreenContent } from "../../components/ui/ScreenContent";
+import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useControlTheme } from "../../components/ui/useControlTheme";
+import { useEnvironments } from "../../state/environments";
+import { openSettings } from "../settings/settings-navigation";
+import { setSpaceEnvironmentId, setSpaceScope, useSpaceFilter } from "./spaceFilterStore";
+import { deriveSpaceAllTopics, deriveSpaceRooms } from "./spaceModel";
+import { useSpaceRoomPrefs } from "./spaceRoomPrefs";
+import { useBotSpace } from "./useBotSpace";
 
 export type SpaceGroupScope =
   | "all"
@@ -111,124 +111,64 @@ export function resolveSpaceGroupLabel(
   return entry ? resolve(entry.label) : scope;
 }
 
-function makePanGesture() {
-  return Gesture.Pan();
-}
-
-export function SpaceGroupDrawer(props: {
-  readonly open: boolean;
-  readonly scope: SpaceGroupScope;
-  readonly counts: Readonly<Record<string, number>>;
-  readonly peers: readonly BotRemotePeer[];
-  readonly hiddenGroups: ReadonlySet<string>;
-  readonly onOpen: () => void;
-  readonly onClose: () => void;
-  readonly onSelectScope: (scope: SpaceGroupScope) => void;
-  readonly onToggleGroupVisibility: (groupKey: string) => void;
-}) {
+export function SpaceGroupsSheet() {
   const gt = useGT();
   const m = useMessages();
+  const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const { colors } = useControlTheme();
-  const [containerWidth, setContainerWidth] = useState(360);
+  const { scope, environmentId: selectedEnvironmentId } = useSpaceFilter();
+  const space = useBotSpace(selectedEnvironmentId);
+  const prefs = useSpaceRoomPrefs(space.environmentId);
   const [peersExpanded, setPeersExpanded] = useState(true);
   const [customizing, setCustomizing] = useState(false);
 
-  const drawerWidth = Math.min(320, Math.round(containerWidth * 0.79));
-  const progress = useSharedValue(props.open ? 1 : 0);
-  const dragStartProgress = useSharedValue(0);
+  const shelves = space.snapshot ? deriveSpaceRooms(space.snapshot) : null;
+  const allRooms = shelves ? [...shelves.active, ...shelves.all] : [];
+  const allTopics = space.snapshot ? deriveSpaceAllTopics(space.snapshot) : [];
+  const peers = space.snapshot?.remotePeers ?? [];
 
-  const onContainerLayout = (event: LayoutChangeEvent) => {
-    const width = event.nativeEvent.layout.width;
-    if (width > 0 && Math.abs(width - containerWidth) > 1) {
-      setContainerWidth(width);
-    }
+  const activeRooms = allRooms.filter((room) => !prefs.isSolved(room.id));
+  const solvedRooms = allRooms.filter((room) => prefs.isSolved(room.id));
+  const openTopics = allTopics.filter((topic) => !topic.archived);
+  const settledTopics = allTopics.filter((topic) => topic.archived);
+
+  const effectiveUnreadOf = (roomId: string, unread: number) =>
+    unread > 0 ? unread : prefs.isMarkedUnread(roomId) ? 1 : 0;
+
+  const counts: Record<string, number> = {
+    all: activeRooms.reduce(
+      (sum, room) => sum + (room.muted ? 0 : effectiveUnreadOf(room.id, room.unread)),
+      0,
+    ),
+    muted: activeRooms.filter((room) => room.muted).length,
+    unread:
+      activeRooms.filter((room) => effectiveUnreadOf(room.id, room.unread) > 0).length +
+      openTopics.filter((topic) => topic.subscribed && topic.unreadCount > 0).length,
+    waiting:
+      activeRooms.filter((room) => room.flagged || room.needsYouCount > 0).length +
+      openTopics.filter((topic) => topic.needsYou).length,
+    mention:
+      activeRooms.filter((room) => room.unreadMentions > 0).length +
+      openTopics.filter((topic) => topic.mentionsUser).length,
+    dm: activeRooms.filter((room) => room.kind === "dm" && !room.assistantDeparted).length,
+    channel: activeRooms.filter((room) => room.kind === "channel").length,
+    docs: activeRooms.filter((room) => room.hasDocs).length,
+    topic: openTopics.length,
+    settled: solvedRooms.length + settledTopics.length,
   };
-
-  const finishOpen = () => {
-    void Haptics.selectionAsync();
-    props.onOpen();
-  };
-
-  const finishClose = () => {
-    setCustomizing(false);
-    props.onClose();
-  };
-
-  const edgeOpenGesture = makePanGesture()
-    .activeOffsetX([14, 999])
-    .failOffsetY([-14, 14])
-    .onStart(() => {
-      dragStartProgress.set(progress.get());
-    })
-    .onUpdate((event) => {
-      const next = Math.max(
-        0,
-        Math.min(1, dragStartProgress.get() + event.translationX / drawerWidth),
-      );
-      progress.set(next);
-    })
-    .onEnd((event) => {
-      const shouldOpen = progress.get() > 0.35 || event.velocityX > 420;
-      progress.set(withTiming(shouldOpen ? 1 : 0, { duration: 180 }));
-      if (shouldOpen) {
-        runOnJS(finishOpen)();
-      } else {
-        runOnJS(finishClose)();
-      }
-    });
-
-  const openDragGesture = makePanGesture()
-    .enabled(props.open)
-    .activeOffsetX([-999, -10])
-    .failOffsetY([-18, 18])
-    .onStart(() => {
-      dragStartProgress.set(progress.get());
-    })
-    .onUpdate((event) => {
-      const next = Math.max(
-        0,
-        Math.min(1, dragStartProgress.get() + event.translationX / drawerWidth),
-      );
-      progress.set(next);
-    })
-    .onEnd((event) => {
-      const shouldClose = progress.get() < 0.68 || event.velocityX < -380;
-      progress.set(withTiming(shouldClose ? 0 : 1, { duration: 180 }));
-      if (shouldClose) {
-        runOnJS(finishClose)();
-      }
-    });
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- animates the Reanimated shared value whenever the drawer open state toggles
-  useEffect(() => {
-    progress.set(withTiming(props.open ? 1 : 0, { duration: 220 }));
-  }, [progress, props.open]);
-
-  const isCustomizing = props.open && customizing;
-
-  const backdropStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(progress.value, [0, 1], [0, 1], Extrapolation.CLAMP),
-  }));
-
-  const drawerStyle = useAnimatedStyle(() => ({
-    transform: [
-      {
-        translateX: interpolate(
-          progress.value,
-          [0, 1],
-          [-drawerWidth - 12, 0],
-          Extrapolation.CLAMP,
-        ),
-      },
-    ],
-  }));
+  for (const peer of peers) {
+    const peerKey = `peer:${peer.environmentId}`;
+    counts[peerKey] = activeRooms.filter(
+      (room) => room.remotePeerId === String(peer.environmentId),
+    ).length;
+  }
 
   const renderGroupRow = (entry: SpaceGroupDefinition) => {
-    const isHidden = !entry.fixed && props.hiddenGroups.has(entry.key);
-    if (isHidden && !isCustomizing) return null;
-    const selected = !isCustomizing && props.scope === entry.key;
-    const count = props.counts[entry.key] ?? 0;
+    const isHidden = !entry.fixed && prefs.hiddenGroups.has(entry.key);
+    if (isHidden && !customizing) return null;
+    const selected = !customizing && scope === entry.key;
+    const count = counts[entry.key] ?? 0;
 
     return (
       <Pressable
@@ -236,36 +176,36 @@ export function SpaceGroupDrawer(props: {
         accessibilityRole="button"
         onPress={() => {
           void Haptics.selectionAsync();
-          if (isCustomizing) {
-            if (!entry.fixed) props.onToggleGroupVisibility(entry.key);
+          if (customizing) {
+            if (!entry.fixed) prefs.toggleGroupVisibility(entry.key);
             return;
           }
-          props.onSelectScope(entry.key);
-          finishClose();
+          setSpaceScope(entry.key);
+          navigation.goBack();
         }}
         className={
           selected
-            ? "min-h-[43px] flex-row items-center gap-3 rounded-[12px] bg-primary/15 px-3"
-            : "min-h-[43px] flex-row items-center gap-3 rounded-[12px] px-3 active:bg-row-hover"
+            ? "min-h-[44px] flex-row items-center gap-3 rounded-[13px] bg-foreground px-3.5"
+            : "min-h-[44px] flex-row items-center gap-3 rounded-[13px] px-3.5 active:bg-row-hover"
         }
-        style={isHidden ? { opacity: 0.48 } : undefined}
+        style={isHidden ? { opacity: 0.45 } : undefined}
       >
         <SymbolView
           name={entry.icon}
-          size={18}
-          tintColor={selected ? colors["--color-primary"] : colors["--color-foreground-muted"]}
+          size={17}
+          tintColor={selected ? colors["--color-screen"] : colors["--color-foreground-muted"]}
         />
         <Text
           className={
             selected
-              ? "flex-1 text-[14.5px] font-t3-bold text-primary"
+              ? "flex-1 text-[14.5px] font-t3-bold text-screen"
               : "flex-1 text-[14.5px] font-t3-medium text-foreground"
           }
           numberOfLines={1}
         >
           {m(entry.label)}
         </Text>
-        {isCustomizing ? (
+        {customizing ? (
           entry.fixed ? (
             <Text className="text-[11px] text-foreground-tertiary">{gt`Default`}</Text>
           ) : (
@@ -273,14 +213,14 @@ export function SpaceGroupDrawer(props: {
               className={
                 isHidden
                   ? "rounded-md bg-grouped-card px-2 py-0.5"
-                  : "rounded-md bg-primary/15 px-2 py-0.5"
+                  : "rounded-md bg-foreground px-2 py-0.5"
               }
             >
               <Text
                 className={
                   isHidden
                     ? "text-[11px] text-foreground-muted"
-                    : "text-[11px] font-t3-bold text-primary"
+                    : "text-[11px] font-t3-bold text-screen"
                 }
               >
                 {isHidden ? gt({ context: "group visibility state" })`Hidden` : gt`Shown`}
@@ -291,7 +231,7 @@ export function SpaceGroupDrawer(props: {
           <Text
             className={
               selected
-                ? "text-[13px] font-t3-bold text-primary"
+                ? "text-[13px] font-t3-bold text-screen/80"
                 : "text-[13px] text-foreground-muted"
             }
           >
@@ -303,172 +243,218 @@ export function SpaceGroupDrawer(props: {
   };
 
   return (
-    <View pointerEvents="box-none" style={StyleSheet.absoluteFill} onLayout={onContainerLayout}>
-      {!props.open ? (
-        <GestureDetector gesture={edgeOpenGesture}>
-          <View
-            style={{
-              position: "absolute",
-              left: 0,
-              top: 56,
-              bottom: 88,
-              width: 22,
-              zIndex: 20,
-            }}
-          />
-        </GestureDetector>
-      ) : null}
-
-      <Animated.View
-        pointerEvents={props.open ? "auto" : "none"}
-        style={[
-          StyleSheet.absoluteFill,
-          { backgroundColor: "rgba(0, 0, 0, 0.48)", zIndex: 30 },
-          backdropStyle,
-        ]}
-      >
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={gt`Close groups`}
-          style={StyleSheet.absoluteFill}
-          onPress={finishClose}
-        />
-      </Animated.View>
-
-      <GestureDetector gesture={openDragGesture}>
-        <Animated.View
-          pointerEvents={props.open ? "auto" : "none"}
-          className="border-r border-border bg-drawer"
-          style={[
-            {
-              position: "absolute",
-              left: 0,
-              top: 0,
-              bottom: 0,
-              width: drawerWidth,
-              paddingTop: Math.max(insets.top + 8, 20),
-              paddingBottom: Math.max(insets.bottom + 16, 20),
-              paddingHorizontal: 12,
-              zIndex: 31,
-              shadowColor: "#000000",
-              shadowOpacity: 0.25,
-              shadowRadius: 24,
-              shadowOffset: { width: 10, height: 0 },
-              elevation: 16,
+    <View collapsable={false} className="flex-1 bg-sheet">
+      <SheetHeader
+        title={customizing ? gt`Visible groups` : gt`Groups`}
+        onClose={() => navigation.goBack()}
+        actions={[
+          {
+            accessibilityLabel: gt`Customize groups`,
+            icon: "slider.horizontal.3",
+            onPress: () => {
+              void Haptics.selectionAsync();
+              setCustomizing((current) => !current);
             },
-            drawerStyle,
-          ]}
+          },
+        ]}
+      />
+      <ScreenContent>
+        <ScrollView
+          nestedScrollEnabled
+          showsVerticalScrollIndicator={false}
+          className="flex-1"
+          contentInsetAdjustmentBehavior="automatic"
+          contentContainerClassName="gap-1 px-4 pt-2"
+          contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 16 }}
         >
-          <View className="flex-row items-center justify-between px-2 pb-3 pt-1">
-            <Text className="text-[19px] font-t3-bold text-foreground">
-              {isCustomizing ? gt`Visible groups` : gt`Groups`}
-            </Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt`Customize groups`}
-              onPress={() => {
-                void Haptics.selectionAsync();
-                setCustomizing((current) => !current);
-              }}
-              className={
-                isCustomizing
-                  ? "h-8 w-8 items-center justify-center rounded-[10px] bg-primary/15"
-                  : "h-8 w-8 items-center justify-center rounded-[10px] active:bg-row-hover"
-              }
-            >
-              <SymbolView
-                name="slider.horizontal.3"
-                size={17}
-                tintColor={
-                  isCustomizing ? colors["--color-primary"] : colors["--color-foreground-muted"]
-                }
-              />
-            </Pressable>
-          </View>
+          {STATUS_GROUPS.map(renderGroupRow)}
 
-          <ScrollView showsVerticalScrollIndicator={false} contentContainerClassName="gap-0.5 pb-6">
-            {STATUS_GROUPS.map(renderGroupRow)}
+          <View className="mx-2 my-2 h-px bg-separator" />
 
-            <View className="mx-2.5 my-2 h-px bg-separator" />
-
-            {props.peers.length > 0 && !isCustomizing ? (
-              <View className="mb-1">
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => setPeersExpanded((open) => !open)}
-                  className="min-h-[40px] flex-row items-center gap-3 rounded-[12px] px-3 active:bg-row-hover"
-                >
-                  <SymbolView
-                    name={peersExpanded ? "chevron.down" : "chevron.right"}
-                    size={14}
-                    tintColor={colors["--color-foreground-muted"]}
-                  />
-                  <Text className="flex-1 text-[14px] font-t3-medium text-foreground">
-                    {gt`Linked machines`}
-                  </Text>
-                  <Text className="text-[12.5px] text-foreground-tertiary">
-                    {props.peers.length}
-                  </Text>
-                </Pressable>
-                {peersExpanded
-                  ? props.peers.map((peer) => {
-                      const peerScope: SpaceGroupScope = `peer:${peer.environmentId}`;
-                      const selected = props.scope === peerScope;
-                      const count = props.counts[peerScope] ?? 0;
-                      const reachable = peer.status === "reachable";
-                      return (
-                        <Pressable
-                          key={peerScope}
-                          accessibilityRole="button"
-                          onPress={() => {
-                            void Haptics.selectionAsync();
-                            props.onSelectScope(peerScope);
-                            props.onClose();
+          {peers.length > 0 && !customizing ? (
+            <View className="mb-1">
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setPeersExpanded((open) => !open)}
+                className="min-h-[40px] flex-row items-center gap-3 rounded-[12px] px-3.5 active:bg-row-hover"
+              >
+                <SymbolView
+                  name={peersExpanded ? "chevron.down" : "chevron.right"}
+                  size={13}
+                  tintColor={colors["--color-foreground-muted"]}
+                />
+                <Text className="flex-1 text-[13.5px] font-t3-medium text-foreground-secondary">
+                  {gt`Linked machines`}
+                </Text>
+                <Text className="text-[12px] text-foreground-tertiary">{peers.length}</Text>
+              </Pressable>
+              {peersExpanded
+                ? peers.map((peer) => {
+                    const peerScope: SpaceGroupScope = `peer:${peer.environmentId}`;
+                    const selected = scope === peerScope;
+                    const count = counts[peerScope] ?? 0;
+                    const reachable = peer.status === "reachable";
+                    return (
+                      <Pressable
+                        key={peerScope}
+                        accessibilityRole="button"
+                        onPress={() => {
+                          void Haptics.selectionAsync();
+                          setSpaceScope(peerScope);
+                          navigation.goBack();
+                        }}
+                        className={
+                          selected
+                            ? "min-h-[40px] flex-row items-center gap-2.5 rounded-[12px] bg-foreground pl-8 pr-3.5"
+                            : "min-h-[40px] flex-row items-center gap-2.5 rounded-[12px] pl-8 pr-3.5 active:bg-row-hover"
+                        }
+                      >
+                        <View
+                          className="h-2 w-2 rounded-full"
+                          style={{
+                            backgroundColor: reachable ? "#30a46c" : "#a1a1aa",
                           }}
+                        />
+                        <Text
                           className={
                             selected
-                              ? "min-h-[38px] flex-row items-center gap-2.5 rounded-[11px] bg-primary/15 pl-8 pr-3"
-                              : "min-h-[38px] flex-row items-center gap-2.5 rounded-[11px] pl-8 pr-3 active:bg-row-hover"
+                              ? "flex-1 text-[14px] font-t3-bold text-screen"
+                              : "flex-1 text-[14px] text-foreground"
                           }
+                          numberOfLines={1}
                         >
-                          <View
-                            className="h-2 w-2 rounded-full"
-                            style={{
-                              backgroundColor: reachable ? "#30a46c" : "#a1a1aa",
-                            }}
-                          />
+                          {peer.label}
+                        </Text>
+                        {count > 0 ? (
                           <Text
                             className={
                               selected
-                                ? "flex-1 text-[13.5px] font-t3-bold text-primary"
-                                : "flex-1 text-[13.5px] text-foreground"
+                                ? "text-[12.5px] font-t3-bold text-screen/80"
+                                : "text-[12.5px] text-foreground-muted"
                             }
-                            numberOfLines={1}
                           >
-                            {peer.label}
+                            {count}
                           </Text>
-                          {count > 0 ? (
-                            <Text
-                              className={
-                                selected
-                                  ? "text-[12.5px] font-t3-bold text-primary"
-                                  : "text-[12.5px] text-foreground-muted"
-                              }
-                            >
-                              {count}
-                            </Text>
-                          ) : null}
-                        </Pressable>
-                      );
-                    })
-                  : null}
-              </View>
-            ) : null}
+                        ) : null}
+                      </Pressable>
+                    );
+                  })
+                : null}
+            </View>
+          ) : null}
 
-            {CATEGORY_GROUPS.map(renderGroupRow)}
-          </ScrollView>
-        </Animated.View>
-      </GestureDetector>
+          {CATEGORY_GROUPS.map(renderGroupRow)}
+        </ScrollView>
+      </ScreenContent>
+    </View>
+  );
+}
+
+export function SpaceEnvironmentsSheet() {
+  const gt = useGT();
+  const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
+  const { colors } = useControlTheme();
+  const { environments } = useEnvironments();
+  const { environmentId: selectedEnvironmentId } = useSpaceFilter();
+  const space = useBotSpace(selectedEnvironmentId);
+
+  return (
+    <View collapsable={false} className="flex-1 bg-sheet">
+      <SheetHeader title={gt`Environments`} onClose={() => navigation.goBack()} />
+      <ScreenContent>
+        <ScrollView
+          nestedScrollEnabled
+          showsVerticalScrollIndicator={false}
+          className="flex-1"
+          contentInsetAdjustmentBehavior="automatic"
+          contentContainerClassName="gap-2 px-4 pt-2"
+          contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 16 }}
+        >
+          {environments.map((env) => {
+            const active = env.environmentId === space.environmentId;
+            const connected = env.connection.phase === "connected";
+            return (
+              <Pressable
+                key={env.environmentId}
+                accessibilityRole="button"
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  setSpaceEnvironmentId(env.environmentId);
+                  navigation.goBack();
+                }}
+                className={
+                  active
+                    ? "min-h-[54px] flex-row items-center gap-3 rounded-[14px] bg-foreground px-3.5 py-2.5"
+                    : "min-h-[54px] flex-row items-center gap-3 rounded-[14px] bg-grouped-card px-3.5 py-2.5 active:opacity-80"
+                }
+              >
+                <View
+                  className="h-2.5 w-2.5 rounded-full"
+                  style={{
+                    backgroundColor: connected ? "#30a46c" : "#a1a1aa",
+                  }}
+                />
+                <View className="min-w-0 flex-1 gap-0.5">
+                  <Text
+                    className={
+                      active
+                        ? "text-[14.5px] font-t3-bold text-screen"
+                        : "text-[14.5px] font-t3-bold text-foreground"
+                    }
+                    numberOfLines={1}
+                  >
+                    {env.label}
+                  </Text>
+                  {env.displayUrl ? (
+                    <Text
+                      className={
+                        active
+                          ? "text-[11.5px] text-screen/75"
+                          : "text-[11.5px] text-foreground-muted"
+                      }
+                      numberOfLines={1}
+                    >
+                      {env.displayUrl}
+                    </Text>
+                  ) : null}
+                </View>
+                {active ? (
+                  <SymbolView name="checkmark" size={15} tintColor={colors["--color-screen"]} />
+                ) : null}
+              </Pressable>
+            );
+          })}
+
+          <View className="my-1 h-px bg-separator" />
+
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              void Haptics.selectionAsync();
+              navigation.goBack();
+              openSettings(navigation, "SettingsEnvironments");
+            }}
+            className="min-h-[46px] flex-row items-center justify-between rounded-[14px] bg-grouped-card px-3.5 active:opacity-80"
+          >
+            <View className="flex-row items-center gap-2.5">
+              <SymbolView
+                name="plus"
+                size={16}
+                tintColor={colors["--color-foreground-secondary"]}
+              />
+              <Text className="text-[14px] font-t3-medium text-foreground">
+                {gt`Manage environments`}
+              </Text>
+            </View>
+            <SymbolView
+              name="chevron.right"
+              size={13}
+              tintColor={colors["--color-foreground-tertiary"]}
+            />
+          </Pressable>
+        </ScrollView>
+      </ScreenContent>
     </View>
   );
 }

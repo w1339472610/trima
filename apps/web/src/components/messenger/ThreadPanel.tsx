@@ -5,6 +5,7 @@ import {
   ArrowUpRightIcon,
   ChevronLeftIcon,
   CircleCheckIcon,
+  GitForkIcon,
   Maximize2Icon,
   Minimize2Icon,
   PanelRightIcon,
@@ -77,6 +78,7 @@ export function ThreadPanel(props: {
   const [replySeq, setReplySeq] = useState<number | null>(null);
   const [forwardOpen, setForwardOpen] = useState(false);
   const [forwarding, setForwarding] = useState(false);
+  const [forking, setForking] = useState(false);
   const currentTopicKey = `${props.room.id}:${root.seq}`;
   const selecting = selectingTopicKey === currentTopicKey;
   const activeSelectedSeqs = selecting ? selectedSeqs : [];
@@ -223,7 +225,13 @@ export function ThreadPanel(props: {
         ? assistantOf(space, props.room.autoReplyAssistantId)
         : undefined;
   const requester = task === undefined ? undefined : assistantOf(space, task.requesterId);
+  const forkBundle = root.forwardedBundle?.kind === "fork" ? root.forwardedBundle : undefined;
+  const forkSourceAssistant =
+    forkBundle?.sourceAssistantId !== undefined
+      ? mentionPool.find((assistant) => assistant.id === forkBundle.sourceAssistantId)
+      : undefined;
   const baseTopicAssistant =
+    forkSourceAssistant ??
     selectableDoer ??
     defaultRoomAssistant ??
     requester ??
@@ -391,6 +399,36 @@ export function ThreadPanel(props: {
         },
       );
   };
+  const canForkTopic = actions.forkTopic !== undefined;
+  const handleForkFrom = (cutoffSeq?: number) => {
+    if (actions.forkTopic === undefined || forking) return;
+    setForking(true);
+    void actions
+      .forkTopic({
+        channelId: props.room.id,
+        threadSeq: root.seq,
+        ...(cutoffSeq === undefined ? {} : { cutoffSeq }),
+      })
+      .finally(() => {
+        setForking(false);
+      });
+  };
+  const forkSourceRoot =
+    forkBundle?.sourceThread !== undefined
+      ? space.messages.find(
+          (candidate) =>
+            candidate.roomId === forkBundle.sourceChannelId &&
+            candidate.seq === forkBundle.sourceThread,
+        )
+      : undefined;
+  const forkSourceTopicTitle =
+    forkBundle?.sourceThread !== undefined
+      ? resolveTopicTitle(space, forkBundle.sourceChannelId, forkBundle.sourceThread, {
+          root: forkSourceRoot,
+          task: forkSourceRoot?.task,
+          fallback: originLabel,
+        })
+      : undefined;
 
   let status: ReactNode = null;
   if (live && topicStatus !== "waiting") {
@@ -550,18 +588,48 @@ export function ThreadPanel(props: {
               {!renaming && status}
             </div>
             <div className="mx-thread-origin">
-              <span className="mx-thread-origin-prefix">来自：</span>
-              <button
-                type="button"
-                className="mx-thread-room mx-thread-origin-link"
-                onClick={() => actions.openRoom(props.room.id)}
-              >
-                {originLabel}
-              </button>
+              {forkBundle?.sourceThread !== undefined ? (
+                <>
+                  <span className="mx-thread-origin-prefix">分叉自：</span>
+                  <button
+                    type="button"
+                    className="mx-thread-room mx-thread-origin-link"
+                    onClick={() =>
+                      actions.openThread(forkBundle.sourceChannelId, forkBundle.sourceThread!)
+                    }
+                  >
+                    {forkSourceTopicTitle}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <span className="mx-thread-origin-prefix">来自：</span>
+                  <button
+                    type="button"
+                    className="mx-thread-room mx-thread-origin-link"
+                    onClick={() => actions.openRoom(props.room.id)}
+                  >
+                    {originLabel}
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>
         <div className="mx-thread-head-acts">
+          {canForkTopic && (
+            <button
+              type="button"
+              className="mx-icon-btn"
+              aria-label="分叉话题"
+              data-tip="分叉话题"
+              data-tip-pos="below"
+              disabled={forking}
+              onClick={() => handleForkFrom()}
+            >
+              <GitForkIcon className="size-4" />
+            </button>
+          )}
           <Menu>
             <MenuTrigger
               render={
@@ -673,6 +741,7 @@ export function ThreadPanel(props: {
               onToggleSelect={() => toggleSelectSeq(root.seq)}
               onStartSelect={canMultiSelect ? () => startSelectWith(root.seq) : undefined}
               onSelectUpToHere={canMultiSelect ? () => selectUpToSeq(root.seq) : undefined}
+              onForkFromHere={canForkTopic ? () => handleForkFrom(root.seq) : undefined}
             />
             {(live || replies.length > 0) && (
               <div className="mx-new">
@@ -684,9 +753,13 @@ export function ThreadPanel(props: {
                 <span>
                   {live
                     ? `${name} 正在做`
-                    : root.forwardedBundle !== undefined
-                      ? "已带入聊天记录，直接 @ 任意助手即可接力"
-                      : "还没有回复"}
+                    : forkBundle !== undefined
+                      ? forkSourceAssistant !== undefined
+                        ? `已从原话题分叉，直接继续说即可复用 ${forkSourceAssistant.name} 的原会话上下文`
+                        : "已带入原话题上下文，直接继续说或 @ 任意助手即可接力"
+                      : root.forwardedBundle !== undefined
+                        ? "已带入聊天记录，直接 @ 任意助手即可接力"
+                        : "还没有回复"}
                 </span>
               </div>
             )}
@@ -713,6 +786,7 @@ export function ThreadPanel(props: {
                 onToggleSelect={() => toggleSelectSeq(reply.seq)}
                 onStartSelect={canMultiSelect ? () => startSelectWith(reply.seq) : undefined}
                 onSelectUpToHere={canMultiSelect ? () => selectUpToSeq(reply.seq) : undefined}
+                onForkFromHere={canForkTopic ? () => handleForkFrom(reply.seq) : undefined}
               />
             ))}
           </div>
