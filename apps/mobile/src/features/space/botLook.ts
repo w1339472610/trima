@@ -8,6 +8,7 @@ export const ALL_MOBILE_BOT_SHAPES: ReadonlyArray<BotAvatarShape> = [
   "orb",
   "pillow",
   "cat",
+  "bear",
   "ghost",
   "bot",
   "star",
@@ -59,7 +60,8 @@ export const ALL_MOBILE_BOT_SHAPES: ReadonlyArray<BotAvatarShape> = [
   "bite-05",
 ];
 
-export const BLOUB_PALETTE = [
+// Preserve existing generated identities when the picker palette changes.
+const SEED_PALETTE = [
   "#9a74f7",
   "#36c78c",
   "#f08324",
@@ -72,6 +74,22 @@ export const BLOUB_PALETTE = [
   "#38bdf8",
   "#fb7185",
   "#a3e635",
+] as const;
+
+export const BLOUB_PALETTE = [
+  "#9a74f7",
+  "#c084fc",
+  "#60a5fa",
+  "#38bdf8",
+  "#36c78c",
+  "#a3e635",
+  "#fbbf24",
+  "#f08324",
+  "#fb7185",
+  "#e64a94",
+  "#f4f4f5",
+  "#94a3b8",
+  "#27272a",
 ] as const;
 
 const BLOUB_VARIANTS: ReadonlyArray<BotAvatarShape> = [
@@ -134,7 +152,7 @@ export function resolveBotLook(
   const preset = SEED_PRESETS[seed];
   const hash = hashSeed(seed);
   const customInk = color && color.trim() !== "" ? color.trim() : undefined;
-  const ink = customInk ?? preset?.ink ?? BLOUB_PALETTE[hash % BLOUB_PALETTE.length]!;
+  const ink = customInk ?? preset?.ink ?? SEED_PALETTE[hash % SEED_PALETTE.length]!;
   const variant = isBloubVariant(shape)
     ? shape
     : (preset?.variant ?? BLOUB_VARIANTS[(hash >>> 3) % BLOUB_VARIANTS.length] ?? "pillow");
@@ -143,7 +161,7 @@ export function resolveBotLook(
 
 /** A channel tile that names no ink gets a palette colour, picked the way desktop picks it. */
 export function defaultChannelInk(seed: string): string {
-  return BLOUB_PALETTE[hashSeed(seed) % BLOUB_PALETTE.length]!;
+  return SEED_PALETTE[hashSeed(seed) % SEED_PALETTE.length]!;
 }
 
 /** The two ends of a letter tile's gradient, for a channel that names no ink of its own. */

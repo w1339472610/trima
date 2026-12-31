@@ -69,6 +69,7 @@ export const BotAvatarShape = Schema.Literals([
   "orb",
   "pillow",
   "cat",
+  "bear",
   "ghost",
   "bot",
   "star",
@@ -130,14 +131,18 @@ export const BotAvatarShape = Schema.Literals([
 export type BotAvatarShape = typeof BotAvatarShape.Type;
 
 export const BotAvatarEyes = Schema.Literals([
+  "trima",
   "dots",
+  "glossy",
   "happy",
-  "starry",
-  "cool",
   "wink",
-  "sleepy",
+  "calm",
+  "side",
   "googly",
   "bigsmall",
+  "starry",
+  "cool",
+  "sleepy",
 ]);
 export type BotAvatarEyes = typeof BotAvatarEyes.Type;
 

@@ -13690,5 +13690,14 @@
   "1ab119761e56e578": "Définit les apparences claire et sombre",
   "24acaf6376f08666": ["Thème ", ["theme"]],
   "fc81bc22e1922b68": ["Apparence ", ["mode"]],
-  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours."
+  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
+  "83cbb60cf92de992": "Classique",
+  "c35e712cb8fccb26": "Gel souple",
+  "003808e1ba6b0160": "Blocs",
+  "0d4b590567701c6a": "Stickers",
+  "f57c0b757a7de6f0": "Pixel",
+  "499b8bc5c50c742a": "Image trop grande. Choisissez une autre image.",
+  "106113f90524563f": "Image illisible. Choisissez une autre image.",
+  "86f7b672bb43d84c": "Graphisme",
+  "1d448c24b9cd71a3": "Image personnalisée"
 }

@@ -31,11 +31,46 @@ export const BOT_AVATAR_STYLE_GROUPS: ReadonlyArray<BotAvatarStyleGroupDef> = [
       "orb",
       "pillow",
       "cat",
+      "bear",
       "ghost",
       "bot",
       "star",
       "clover",
     ],
+  },
+  {
+    id: "keycap",
+    label: "软胶",
+    variants: [
+      "keycap-dome",
+      "keycap-pebble",
+      "keycap-bun",
+      "keycap-pill",
+      "keycap-arch",
+      "keycap-cloud",
+    ],
+  },
+  {
+    id: "pop",
+    label: "积木",
+    variants: ["pop-sq", "pop-tri", "pop-hex", "pop-pill", "pop-drop", "pop-circ"],
+  },
+  {
+    id: "sticker",
+    label: "贴纸",
+    variants: [
+      "sticker-cat",
+      "sticker-toast",
+      "sticker-mochi",
+      "sticker-star",
+      "sticker-bear",
+      "sticker-ghost",
+    ],
+  },
+  {
+    id: "pixel",
+    label: "像素",
+    variants: ["pixel-cat", "pixel-bot", "pixel-frog", "pixel-chick", "pixel-bunny", "pixel-octo"],
   },
 ];
 
@@ -48,6 +83,7 @@ export const ALL_BOT_AVATAR_SHAPES: ReadonlyArray<BotAvatarShape> = [
   "orb",
   "pillow",
   "cat",
+  "bear",
   "ghost",
   "bot",
   "star",
@@ -136,14 +172,28 @@ function shadeHex(hex: string, amount: number): string {
   );
 }
 
-function isDarkHex(hex: string): boolean {
+export function isDarkHex(hex: string): boolean {
   const rgb = parseHex(hex);
   if (!rgb) return false;
   return (rgb[0] * 299 + rgb[1] * 587 + rgb[2] * 114) / 1000 < 95;
 }
 
+export function isVeryLightHex(hex: string): boolean {
+  const rgb = parseHex(hex);
+  if (!rgb) return false;
+  return (rgb[0] * 299 + rgb[1] * 587 + rgb[2] * 114) / 1000 > 225;
+}
+
 /** Expressive eyes on a 64×64 canvas, used by pop-blocks, keycaps, snacks, and stickers. */
-function StyledEyes64(props: {
+function StyledEyes64(props: Parameters<typeof StyledEyes64Art>[0]) {
+  return (
+    <g className="mx-avatar-eyes">
+      <StyledEyes64Art {...props} />
+    </g>
+  );
+}
+
+function StyledEyes64Art(props: {
   readonly eyes: BotAvatarEyes;
   readonly cy: number;
   readonly ink?: string;
@@ -154,6 +204,69 @@ function StyledEyes64(props: {
   const { eyes, cy, ink = "#18181b", dx = 0, dy = 0, scale = 1 } = props;
   const cx1 = 32 - 7.5 * scale;
   const cx2 = 32 + 7.5 * scale;
+
+  if (eyes === "trima") {
+    return (
+      <g fill={ink}>
+        <rect
+          x={cx1 - 3.3 * scale}
+          y={cy - 6.1 * scale}
+          width={6.6 * scale}
+          height={12.2 * scale}
+          rx={3.3 * scale}
+        />
+        <rect
+          x={cx2 - 3.5 * scale}
+          y={cy - 6.1 * scale}
+          width={7.0 * scale}
+          height={12.6 * scale}
+          rx={3.5 * scale}
+        />
+      </g>
+    );
+  }
+  if (eyes === "glossy") {
+    const glint = ink === "#f8fafc" ? "#18181b" : "#ffffff";
+    return (
+      <g>
+        <ellipse cx={cx1} cy={cy} rx={4.4 * scale} ry={5.5 * scale} fill={ink} />
+        <ellipse cx={cx2} cy={cy} rx={4.4 * scale} ry={5.5 * scale} fill={ink} />
+        <circle cx={cx1 - 1.4 * scale} cy={cy - 1.9 * scale} r={1.8 * scale} fill={glint} />
+        <circle cx={cx2 - 1.4 * scale} cy={cy - 1.9 * scale} r={1.8 * scale} fill={glint} />
+        <circle cx={cx1 + 1.6 * scale} cy={cy + 1.8 * scale} r={0.9 * scale} fill={glint} />
+        <circle cx={cx2 + 1.6 * scale} cy={cy + 1.8 * scale} r={0.9 * scale} fill={glint} />
+      </g>
+    );
+  }
+  if (eyes === "calm") {
+    return (
+      <g fill="none" stroke={ink} strokeWidth={3 * scale} strokeLinecap="round">
+        <path
+          d={`M${cx1 - 4.6 * scale} ${cy - 1.2 * scale} Q${cx1} ${cy + 4.4 * scale} ${cx1 + 4.6 * scale} ${cy - 1.2 * scale}`}
+        />
+        <path
+          d={`M${cx2 - 4.6 * scale} ${cy - 1.2 * scale} Q${cx2} ${cy + 4.4 * scale} ${cx2 + 4.6 * scale} ${cy - 1.2 * scale}`}
+        />
+      </g>
+    );
+  }
+  if (eyes === "side") {
+    const glint = ink === "#f8fafc" ? "#18181b" : "#ffffff";
+    return (
+      <g>
+        <path
+          d={`M${cx1 - 5.2 * scale} ${cy - 2.2 * scale} H${cx1 + 5.2 * scale} V${cy + 0.6 * scale} A${5.2 * scale} ${4.4 * scale} 0 0 1 ${cx1 - 5.2 * scale} ${cy + 0.6 * scale} Z`}
+          fill={ink}
+        />
+        <path
+          d={`M${cx2 - 5.2 * scale} ${cy - 2.2 * scale} H${cx2 + 5.2 * scale} V${cy + 0.6 * scale} A${5.2 * scale} ${4.4 * scale} 0 0 1 ${cx2 - 5.2 * scale} ${cy + 0.6 * scale} Z`}
+          fill={ink}
+        />
+        <circle cx={cx1 + 2 * scale} cy={cy + 0.4 * scale} r={1.4 * scale} fill={glint} />
+        <circle cx={cx2 + 2 * scale} cy={cy + 0.4 * scale} r={1.4 * scale} fill={glint} />
+      </g>
+    );
+  }
 
   if (eyes === "googly") {
     return (
@@ -782,12 +895,62 @@ function StickerSvg(props: {
 }
 
 /** Pixel eyes on a 16×16 grid. */
-function PixelEyes16(props: {
+function PixelEyes16(props: Parameters<typeof PixelEyes16Art>[0]) {
+  return (
+    <g className="mx-avatar-eyes">
+      <PixelEyes16Art {...props} />
+    </g>
+  );
+}
+
+function PixelEyes16Art(props: {
   readonly eyes: BotAvatarEyes;
   readonly y: number;
   readonly ink?: string;
 }) {
   const { eyes, y, ink = "#18181b" } = props;
+  if (eyes === "trima") {
+    return (
+      <g fill={ink}>
+        <rect x="4" y={y - 1} width="2" height="4" />
+        <rect x="10" y={y - 1} width="2" height="4" />
+      </g>
+    );
+  }
+  if (eyes === "glossy") {
+    return (
+      <g>
+        <rect x="4" y={y} width="3" height="3" fill={ink} />
+        <rect x="9" y={y} width="3" height="3" fill={ink} />
+        <rect x="4" y={y} width="1" height="1" fill="#ffffff" />
+        <rect x="9" y={y} width="1" height="1" fill="#ffffff" />
+        <rect x="6" y={y + 2} width="1" height="1" fill="#ffffff" />
+        <rect x="11" y={y + 2} width="1" height="1" fill="#ffffff" />
+      </g>
+    );
+  }
+  if (eyes === "calm") {
+    return (
+      <g fill={ink}>
+        <rect x="4" y={y} width="1" height="1" />
+        <rect x="5" y={y + 1} width="1" height="1" />
+        <rect x="6" y={y} width="1" height="1" />
+        <rect x="9" y={y} width="1" height="1" />
+        <rect x="10" y={y + 1} width="1" height="1" />
+        <rect x="11" y={y} width="1" height="1" />
+      </g>
+    );
+  }
+  if (eyes === "side") {
+    return (
+      <g>
+        <rect x="4" y={y + 1} width="3" height="2" fill={ink} />
+        <rect x="9" y={y + 1} width="3" height="2" fill={ink} />
+        <rect x="6" y={y + 1} width="1" height="1" fill="#ffffff" />
+        <rect x="11" y={y + 1} width="1" height="1" fill="#ffffff" />
+      </g>
+    );
+  }
   if (eyes === "happy") {
     return (
       <g fill={ink}>
@@ -1029,6 +1192,22 @@ function PeekStudyEyes(props: {
   readonly dy: number;
 }) {
   const { eyes, dx, dy } = props;
+  if (eyes === "trima") {
+    return (
+      <g fill="#fffef9">
+        <rect x={-19.5} y={-14} width={13} height={27} rx={6.5} />
+        <rect x={6.5} y={-14} width={14} height={28} rx={7} />
+      </g>
+    );
+  }
+  if (eyes === "calm") {
+    return (
+      <g fill="none" stroke="#fffef9" strokeWidth={5.2} strokeLinecap="round">
+        <path d="M-22 -3 Q-12.5 10 -3 -3" />
+        <path d="M3 -3 Q12.5 10 22 -3" />
+      </g>
+    );
+  }
   if (eyes === "happy") {
     return (
       <g fill="none" stroke="#fffef9" strokeWidth={5.2} strokeLinecap="round">
@@ -1177,6 +1356,22 @@ function PeekStudySvg(props: {
 /** 7. Loop (绕绕) */
 function LoopStudyEyes(props: { readonly eyes: BotAvatarEyes; readonly eyeInk: string }) {
   const { eyes, eyeInk } = props;
+  if (eyes === "trima") {
+    return (
+      <g fill={eyeInk}>
+        <rect x={-15.5} y={-12} width={11.5} height={23} rx={5.75} />
+        <rect x={4.5} y={-12} width={12} height={24} rx={6} />
+      </g>
+    );
+  }
+  if (eyes === "calm") {
+    return (
+      <g fill="none" stroke={eyeInk} strokeWidth={5.2} strokeLinecap="round">
+        <path d="M-16 -2 Q-9 9 -2 -2" />
+        <path d="M2 -2 Q9 9 16 -2" />
+      </g>
+    );
+  }
   if (eyes === "googly") {
     return (
       <g>
@@ -1304,6 +1499,22 @@ function LoopStudySvg(props: {
 /** 8. Bite (缺一口) */
 function BiteStudyEyes(props: { readonly eyes: BotAvatarEyes }) {
   const { eyes } = props;
+  if (eyes === "trima") {
+    return (
+      <g fill="#fffef9">
+        <rect x={-13} y={-8.5} width={9.5} height={17} rx={4.75} />
+        <rect x={3.5} y={-8.5} width={10} height={17.5} rx={5} />
+      </g>
+    );
+  }
+  if (eyes === "calm") {
+    return (
+      <g fill="none" stroke="#fffef9" strokeWidth={4.4} strokeLinecap="round">
+        <path d="M-13.5 -1.5 Q-8 6 -2.5 -1.5" />
+        <path d="M2.5 -1.5 Q8 6 13.5 -1.5" />
+      </g>
+    );
+  }
   if (eyes === "googly") {
     return (
       <g>

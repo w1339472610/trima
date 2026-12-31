@@ -127,6 +127,8 @@ export function SettingsSpaceRouteScreen() {
                     shape={assistant.avatarShape}
                     color={assistant.avatarInk}
                     eyes={assistant.avatarEyes}
+                    image={assistant.avatarImage}
+                    emoji={assistant.avatarEmoji}
                     size={34}
                   />
                   <View className="min-w-0 flex-1">

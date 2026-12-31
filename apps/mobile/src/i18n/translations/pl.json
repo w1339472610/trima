@@ -14678,5 +14678,14 @@
   "1ab119761e56e578": "Ustawia zarówno jasny, jak i ciemny wygląd",
   "24acaf6376f08666": ["Motyw ", ["theme"]],
   "fc81bc22e1922b68": ["Wygląd ", ["mode"]],
-  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne."
+  "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne.",
+  "83cbb60cf92de992": "Klasyczne",
+  "c35e712cb8fccb26": "Miękki żel",
+  "003808e1ba6b0160": "Klocki",
+  "0d4b590567701c6a": "Naklejki",
+  "f57c0b757a7de6f0": "Piksele",
+  "499b8bc5c50c742a": "Obraz jest za duży. Wybierz inny.",
+  "106113f90524563f": "Nie można odczytać obrazu. Wybierz inny.",
+  "86f7b672bb43d84c": "Grafika",
+  "1d448c24b9cd71a3": "Własny obraz"
 }

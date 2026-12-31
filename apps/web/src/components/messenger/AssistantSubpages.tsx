@@ -26,33 +26,78 @@ import {
   UploadIcon,
   XIcon,
 } from "lucide-react";
-import { useId, useState } from "react";
+import { type CSSProperties, useId, useState } from "react";
 
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { BOT_AVATAR_STYLE_GROUPS, type BotAvatarStyleGroup, styleGroupOf } from "./BotAvatarStyles";
 import { type ArcTabItem, CurvedTabBar } from "./CurvedTabBar";
-import { BLOUB_EYES, BLOUB_PALETTE, BloubSvg, BotFace, botLook, resizeAvatarFile } from "./Faces";
+import {
+  BLOUB_EYES,
+  BLOUB_PALETTE,
+  BloubEyePreviewSvg,
+  BloubSvg,
+  BotFace,
+  botLook,
+  resizeAvatarFile,
+  resolveBotEyes,
+} from "./Faces";
 
-const PRESET_EMOJIS = [
-  "🤖",
-  "🦊",
-  "🧭",
-  "⚡",
-  "🛠️",
-  "🔭",
-  "🎨",
-  "🦉",
-  "🚀",
-  "🐙",
-  "🧠",
-  "✨",
-  "🎯",
-  "🐱",
-  "🦾",
-  "🛡️",
-] as const;
+const EYE_META: Readonly<Record<BotAvatarEyes, { readonly short: string; readonly name: string }>> =
+  {
+    trima: { short: "Logo", name: "Logo 胶囊" },
+    dots: { short: "豆眼", name: "经典豆眼" },
+    glossy: { short: "亮眼", name: "星光萌眼" },
+    happy: { short: "笑眼", name: "弯弯笑眼" },
+    wink: { short: "眨眼", name: "俏皮眨眼" },
+    calm: { short: "闭眼", name: "温柔闭眼" },
+    side: { short: "斜睨", name: "斜睨机灵" },
+    googly: { short: "大眼", name: "机灵大眼" },
+    bigsmall: { short: "大小", name: "大小逗眼" },
+    starry: { short: "星眼", name: "闪亮星眼" },
+    cool: { short: "墨镜", name: "酷炫墨镜" },
+    sleepy: { short: "淡定", name: "淡定眯眼" },
+  };
 
-type AvatarMode = "bloub" | "emoji" | "image";
+const SHAPE_LABELS: Readonly<Partial<Record<BotAvatarShape, string>>> = {
+  trima: "Trima",
+  blob: "云团",
+  squircle: "方圆",
+  capsule: "胶囊",
+  orb: "圆球",
+  pillow: "软枕",
+  cat: "猫咪",
+  bear: "小熊",
+  ghost: "幽灵",
+  bot: "机械",
+  star: "星芒",
+  clover: "四叶",
+  "keycap-dome": "穹顶",
+  "keycap-pebble": "鹅卵石",
+  "keycap-bun": "小团子",
+  "keycap-pill": "软胶囊",
+  "keycap-arch": "拱门",
+  "keycap-cloud": "云朵",
+  "pop-sq": "方块",
+  "pop-tri": "三角",
+  "pop-hex": "六边",
+  "pop-pill": "提手",
+  "pop-drop": "水滴",
+  "pop-circ": "圆盘",
+  "sticker-cat": "贴纸猫",
+  "sticker-toast": "闪电吐司",
+  "sticker-mochi": "嫩芽团子",
+  "sticker-star": "星星",
+  "sticker-bear": "小熊",
+  "sticker-ghost": "幽灵",
+  "pixel-cat": "像素猫",
+  "pixel-bot": "像素机",
+  "pixel-frog": "像素蛙",
+  "pixel-chick": "像素鸡",
+  "pixel-bunny": "像素兔",
+  "pixel-octo": "像素章鱼",
+};
+
+type AvatarMode = "bloub" | "image";
 
 function pickRandom<T>(items: ReadonlyArray<T>, fallback: T): T {
   return items[Math.floor(Math.random() * items.length)] ?? fallback;
@@ -85,32 +130,34 @@ export function ProfileSubpage(props: {
   const look = botLook(draft.id, draft.avatarInk, draft.avatarShape);
   const hasImage = Boolean(draft.avatarImage && draft.avatarImage.trim() !== "");
   const hasEmoji = !hasImage && Boolean(draft.avatarEmoji && draft.avatarEmoji.trim() !== "");
-  const [mode, setMode] = useState<AvatarMode>(() =>
-    hasImage ? "image" : hasEmoji ? "emoji" : "bloub",
-  );
-  const [styleGroup, setStyleGroup] = useState<BotAvatarStyleGroup>(() =>
-    styleGroupOf(look.variant),
-  );
+  const [mode, setMode] = useState<AvatarMode>(() => (hasImage ? "image" : "bloub"));
+  const [styleGroup, setStyleGroup] = useState<BotAvatarStyleGroup>(() => {
+    const group = styleGroupOf(look.variant);
+    return BOT_AVATAR_STYLE_GROUPS.some((item) => item.id === group) ? group : "classic";
+  });
+  const [remixTick, setRemixTick] = useState(0);
   const activeStyleDef =
     BOT_AVATAR_STYLE_GROUPS.find((group) => group.id === styleGroup) ?? BOT_AVATAR_STYLE_GROUPS[0]!;
-  const currentEyes: BotAvatarEyes = draft.avatarEyes ?? "dots";
+  const selectedShapeGroup =
+    BOT_AVATAR_STYLE_GROUPS.find((group) => group.id === styleGroupOf(look.variant)) ??
+    BOT_AVATAR_STYLE_GROUPS[0]!;
+  const currentEyes: BotAvatarEyes = resolveBotEyes(look.variant, draft.avatarEyes);
+  const shapeLabel = SHAPE_LABELS[look.variant] ?? look.variant;
 
   const switchMode = (next: AvatarMode) => {
     setMode(next);
     if (next === "bloub") {
       set("avatarImage", undefined);
       set("avatarEmoji", undefined);
-    } else if (next === "emoji") {
-      set("avatarImage", undefined);
-      if (!draft.avatarEmoji || draft.avatarEmoji.trim() === "") {
-        set("avatarEmoji", PRESET_EMOJIS[0]);
-      }
     }
   };
 
   const pickShape = (shape: BotAvatarShape) => {
     setMode("bloub");
-    setStyleGroup(styleGroupOf(shape));
+    const group = styleGroupOf(shape);
+    if (BOT_AVATAR_STYLE_GROUPS.some((item) => item.id === group)) {
+      setStyleGroup(group);
+    }
     set("avatarImage", undefined);
     set("avatarEmoji", undefined);
     set("avatarShape", shape);
@@ -127,26 +174,15 @@ export function ProfileSubpage(props: {
     if (mode === "image") setMode("bloub");
     const opts = debounce ? { debounce: true } : undefined;
     set("avatarImage", undefined, opts);
+    set("avatarEmoji", undefined, opts);
     set("avatarInk", ink, opts);
   };
 
-  const pickEmoji = (emoji: string) => {
-    setMode("emoji");
-    set("avatarImage", undefined);
-    set("avatarEmoji", emoji);
-  };
-
   const randomize = () => {
+    setRemixTick((n) => n + 1);
     const ink = pickRandom(BLOUB_PALETTE, "#9a74f7");
-    if (mode === "emoji") {
-      const emoji = pickRandom(PRESET_EMOJIS, "🤖");
-      set("avatarImage", undefined);
-      set("avatarInk", ink);
-      set("avatarEmoji", emoji);
-      return;
-    }
     const shape = pickRandom(activeStyleDef.variants, "trima");
-    const eyes = pickRandom(BLOUB_EYES, "dots");
+    const eyes = pickRandom(BLOUB_EYES, "trima");
     setMode("bloub");
     set("avatarImage", undefined);
     set("avatarEmoji", undefined);
@@ -167,24 +203,92 @@ export function ProfileSubpage(props: {
     }
   };
 
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      <div className="mx-botset-subtitle">{isNew ? "新建助手" : "外观与身份"}</div>
-      <div className="mx-botset-card" style={{ alignItems: "center" }}>
-        <BotFace
-          seed={draft.id}
-          ink={draft.avatarInk}
-          shape={draft.avatarShape}
-          eyes={draft.avatarEyes}
-          emoji={draft.avatarEmoji}
-          image={draft.avatarImage}
-          size={64}
-        />
+  const displayName = draft.name.trim() || "未命名助手";
+  const displayTagline = draft.tagline.trim();
+  const stageStyle = { "--av-ink": look.ink } as CSSProperties;
 
-        <div className="mx-botset-pills" style={{ marginBottom: 2 }}>
+  return (
+    <div className="mx-subpage mx-av-page" style={stageStyle}>
+      <div className="mx-subpage-head">
+        <div>
+          <div className="mx-botset-subtitle">{isNew ? "新建助手" : "外观与身份"}</div>
+          <div className="mx-subpage-desc">定制形象轮廓、眼睛表情与专属配色</div>
+        </div>
+      </div>
+
+      <div className="mx-av-stage">
+        <div className="mx-av-stage-canvas">
+          {mode !== "image" && (
+            <button
+              type="button"
+              className="mx-av-rand-btn"
+              onClick={randomize}
+              aria-label="随机灵感"
+            >
+              <ShuffleIcon className="size-3" />
+              <span>随机灵感</span>
+            </button>
+          )}
+
+          <div key={remixTick} className={remixTick > 0 ? "mx-av-hero mx-av-pop" : "mx-av-hero"}>
+            <div className="mx-av-hero-aura" aria-hidden />
+            <BotFace
+              seed={draft.id}
+              ink={draft.avatarInk}
+              shape={draft.avatarShape}
+              eyes={currentEyes}
+              emoji={draft.avatarEmoji}
+              image={draft.avatarImage}
+              size={76}
+            />
+          </div>
+
+          <div className="mx-av-live-pill" aria-label="小尺寸预览">
+            <BotFace
+              seed={draft.id}
+              ink={draft.avatarInk}
+              shape={draft.avatarShape}
+              eyes={currentEyes}
+              emoji={draft.avatarEmoji}
+              image={draft.avatarImage}
+              size={18}
+            />
+            <span className="mx-av-live-name">{displayName}</span>
+            {displayTagline !== "" && <span className="mx-av-live-tag">{displayTagline}</span>}
+          </div>
+        </div>
+
+        {mode === "bloub" && (
+          <div className="mx-av-presets">
+            {(
+              [
+                ["Logo 同款白", "trima", "trima", "#f4f4f5"],
+                ["紫色主管", "trima", "trima", "#9a74f7"],
+                ["曜石黑反白", "trima", "trima", "#18181b"],
+                ["软胶 · 亮眼", "keycap-dome", "glossy", "#58a6ff"],
+              ] as const
+            ).map(([label, shape, eyes, ink]) => (
+              <button
+                key={label}
+                type="button"
+                className="mx-av-mode"
+                onClick={() => {
+                  pickShape(shape);
+                  set("avatarEyes", eyes);
+                  set("avatarInk", ink);
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="mx-av-modes" role="tablist" aria-label="头像类型">
           <button
             type="button"
-            className="mx-botset-pill"
+            role="tab"
+            aria-selected={mode === "bloub"}
+            className="mx-av-mode"
             data-on={mode === "bloub"}
             onClick={() => switchMode("bloub")}
           >
@@ -192,214 +296,220 @@ export function ProfileSubpage(props: {
           </button>
           <button
             type="button"
-            className="mx-botset-pill"
-            data-on={mode === "emoji"}
-            onClick={() => switchMode("emoji")}
-          >
-            Emoji
-          </button>
-          <button
-            type="button"
-            className="mx-botset-pill"
+            role="tab"
+            aria-selected={mode === "image"}
+            className="mx-av-mode"
             data-on={mode === "image"}
             onClick={() => switchMode("image")}
           >
-            图片
+            自定义图片
           </button>
         </div>
+      </div>
 
+      <div className="mx-botset-blocks">
         {mode === "bloub" && (
           <>
-            {BOT_AVATAR_STYLE_GROUPS.length > 1 && (
-              <div className="mx-botset-style-tabs" role="tablist" aria-label="头像风格">
-                {BOT_AVATAR_STYLE_GROUPS.map((group) => (
-                  <button
-                    key={group.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={styleGroup === group.id}
-                    className="mx-botset-style-tab"
-                    data-on={styleGroup === group.id}
-                    onClick={() => setStyleGroup(group.id)}
-                  >
-                    {group.label}
-                  </button>
-                ))}
+            <div className="mx-botset-block mx-av-block">
+              <div className="mx-botset-block-head">
+                <span className="mx-botset-block-title">眼睛表情</span>
+                <span className="mx-av-meta">{EYE_META[currentEyes].name}</span>
               </div>
-            )}
-
-            <div
-              className="mx-botset-shapes"
-              data-cols={
-                activeStyleDef.variants.length === 6 || activeStyleDef.variants.length >= 11
-                  ? "6"
-                  : "5"
-              }
-            >
-              {activeStyleDef.variants.map((variant) => (
-                <button
-                  key={variant}
-                  type="button"
-                  className="mx-botset-shape"
-                  data-on={!hasImage && !hasEmoji && look.variant === variant}
-                  onClick={() => pickShape(variant)}
-                  aria-label={`头像造型 ${variant}`}
-                >
-                  <span style={{ color: look.ink, display: "grid", placeItems: "center" }}>
-                    <BloubSvg variant={variant} eyes={currentEyes} ink={look.ink} size={26} />
-                  </span>
-                </button>
-              ))}
+              <div className="mx-av-eyes-grid">
+                {BLOUB_EYES.map((eyes) => {
+                  const meta = EYE_META[eyes];
+                  const active = !hasImage && !hasEmoji && currentEyes === eyes;
+                  return (
+                    <button
+                      key={eyes}
+                      type="button"
+                      className="mx-av-eye-tile"
+                      data-on={active}
+                      onClick={() => pickEyes(eyes)}
+                      aria-label={`眼睛表情 ${meta.name}`}
+                      aria-pressed={active}
+                    >
+                      <BloubEyePreviewSvg eyes={eyes} ink={look.ink} />
+                      <span className="mx-av-eye-lbl">{meta.short}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
-            <div className="mx-botset-eyes">
-              {BLOUB_EYES.map((eyes) => (
-                <button
-                  key={eyes}
-                  type="button"
-                  className="mx-botset-eye"
-                  data-on={!hasImage && !hasEmoji && currentEyes === eyes}
-                  onClick={() => pickEyes(eyes)}
-                  aria-label={`头像表情 ${eyes}`}
-                >
-                  <span style={{ color: look.ink, display: "grid", placeItems: "center" }}>
-                    <BloubSvg variant={look.variant} eyes={eyes} ink={look.ink} size={22} />
-                  </span>
-                </button>
-              ))}
+            <div className="mx-botset-block mx-av-block">
+              <div className="mx-botset-block-head">
+                <span className="mx-botset-block-title">造型风格</span>
+                <span className="mx-av-meta">
+                  {selectedShapeGroup.label} · {shapeLabel}
+                </span>
+              </div>
+
+              {BOT_AVATAR_STYLE_GROUPS.length > 1 && (
+                <div className="mx-av-style-bar" role="tablist" aria-label="头像风格">
+                  {BOT_AVATAR_STYLE_GROUPS.map((group) => (
+                    <button
+                      key={group.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={styleGroup === group.id}
+                      className="mx-av-style-tab"
+                      data-on={styleGroup === group.id}
+                      onClick={() => setStyleGroup(group.id)}
+                    >
+                      {group.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className="mx-av-shapes-grid">
+                {activeStyleDef.variants.map((variant) => {
+                  const active = !hasImage && !hasEmoji && look.variant === variant;
+                  const label = SHAPE_LABELS[variant] ?? variant;
+                  return (
+                    <button
+                      key={variant}
+                      type="button"
+                      className="mx-av-shape-tile"
+                      data-on={active}
+                      onClick={() => pickShape(variant)}
+                      aria-label={`头像造型 ${label}`}
+                      aria-pressed={active}
+                    >
+                      <span className="mx-av-shape-icon" style={{ color: look.ink }}>
+                        <BloubSvg variant={variant} eyes={currentEyes} ink={look.ink} size={28} />
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </>
         )}
 
-        {mode === "emoji" && (
-          <div style={{ display: "flex", flexDirection: "column", gap: 8, width: "100%" }}>
-            <div className="mx-botset-emojis">
-              {PRESET_EMOJIS.map((emoji) => (
-                <button
-                  key={emoji}
-                  type="button"
-                  className="mx-botset-emoji"
-                  data-on={draft.avatarEmoji === emoji}
-                  onClick={() => pickEmoji(emoji)}
-                  aria-label={`选择表情 ${emoji}`}
-                >
-                  {emoji}
-                </button>
-              ))}
-            </div>
-            <input
-              className="h-8 rounded-md border border-border bg-card px-2.5 text-center text-xs"
-              value={draft.avatarEmoji ?? ""}
-              placeholder="或输入任意 Emoji / 单个字符"
-              maxLength={8}
-              onChange={(event) => {
-                const value = event.target.value;
-                set("avatarImage", undefined, { debounce: true });
-                set("avatarEmoji", value.trim() === "" ? undefined : value, { debounce: true });
-              }}
-            />
-          </div>
-        )}
-
         {mode !== "image" && (
-          <div className="mx-botset-colors">
-            {BLOUB_PALETTE.map((color) => (
-              <button
-                key={color}
-                type="button"
-                className="mx-botset-color"
-                style={{ background: color }}
-                data-on={look.ink.toLowerCase() === color.toLowerCase()}
-                onClick={() => pickInk(color)}
-                aria-label={`头像颜色 ${color}`}
-              />
-            ))}
-            <label className="mx-botset-color mx-botset-color-custom" aria-label="自定义颜色">
-              <input
-                type="color"
-                value={look.ink.startsWith("#") ? look.ink : "#9a74f7"}
-                style={{ opacity: 0, width: "100%", height: "100%", cursor: "pointer" }}
-                onChange={(event) => pickInk(event.target.value, true)}
-              />
-            </label>
+          <div className="mx-botset-block mx-av-block">
+            <div className="mx-botset-block-head">
+              <span className="mx-botset-block-title">专属配色</span>
+              <span className="mx-av-hex">{look.ink.toUpperCase()}</span>
+            </div>
+            <div className="mx-av-colors-grid">
+              {BLOUB_PALETTE.map((color) => {
+                const active = look.ink.toLowerCase() === color.toLowerCase();
+                return (
+                  <button
+                    key={color}
+                    type="button"
+                    className="mx-av-color-btn"
+                    data-on={active}
+                    onClick={() => pickInk(color)}
+                    aria-label={`头像颜色 ${color}`}
+                    aria-pressed={active}
+                  >
+                    <span className="mx-av-color-dot" style={{ background: color }} />
+                  </button>
+                );
+              })}
+              <label
+                className="mx-av-color-btn"
+                data-on={!BLOUB_PALETTE.some((c) => c.toLowerCase() === look.ink.toLowerCase())}
+                aria-label="自定义颜色"
+              >
+                <span className="mx-av-color-dot mx-av-color-custom" />
+                <input
+                  type="color"
+                  className="mx-av-color-input"
+                  value={look.ink.startsWith("#") ? look.ink : "#9a74f7"}
+                  onChange={(event) => pickInk(event.target.value, true)}
+                />
+              </label>
+            </div>
           </div>
         )}
 
         {mode === "image" && (
-          <div
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              gap: 8,
-              width: "100%",
-              padding: "4px 0",
-            }}
-          >
-            <div style={{ display: "flex", gap: 8 }}>
-              <label className="mx-head-btn" data-on style={{ cursor: "pointer" }}>
-                <UploadIcon style={{ width: 12, height: 12 }} />
-                {hasImage ? "更换图片" : "选择本地图片"}
-                <input
-                  type="file"
-                  accept="image/*"
-                  style={{ display: "none" }}
-                  onChange={(event) => {
-                    const file = event.target.files?.[0];
-                    event.target.value = "";
-                    void handleUpload(file);
-                  }}
-                />
+          <div className="mx-botset-block mx-av-block">
+            <div className="mx-botset-block-head">
+              <span className="mx-botset-block-title">自定义图片</span>
+            </div>
+            <div className="mx-av-upload-box">
+              <div className="mx-av-upload-actions">
+                <label className="mx-av-upload-primary">
+                  <UploadIcon className="size-3.5" />
+                  <span>{hasImage ? "更换图片" : "选择本地图片"}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    style={{ display: "none" }}
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      event.target.value = "";
+                      void handleUpload(file);
+                    }}
+                  />
+                </label>
+                {hasImage && (
+                  <button
+                    type="button"
+                    className="mx-av-upload-clear"
+                    onClick={() => switchMode("bloub")}
+                  >
+                    清除图片
+                  </button>
+                )}
+              </div>
+              <div className="mx-av-upload-hint">
+                支持 PNG / JPG / WebP，自动居中裁切为高清圆角头像
+              </div>
+            </div>
+          </div>
+        )}
+
+        <div className="mx-botset-block mx-av-block">
+          <div className="mx-botset-block-head">
+            <span className="mx-botset-block-title">身份信息</span>
+          </div>
+          <div className="mx-av-fields">
+            <div className="mx-av-field">
+              <label htmlFor="mx-profile-name" className="mx-av-field-lbl">
+                名字
               </label>
-              {hasImage && (
-                <button type="button" className="mx-head-btn" onClick={() => switchMode("bloub")}>
-                  清除图片
-                </button>
-              )}
+              <input
+                id="mx-profile-name"
+                className="mx-subpage-input"
+                value={draft.name}
+                placeholder="例如：调研员"
+                onChange={(event) => set("name", event.target.value, { debounce: true })}
+              />
             </div>
-            <div className="text-2xs text-muted-foreground">
-              支持 PNG / JPG / WebP，自动居中裁切为高清圆角头像
+            {isNew && (
+              <div className="mx-av-field">
+                <label htmlFor="mx-profile-id" className="mx-av-field-lbl">
+                  ID（字母、数字、-、_）
+                </label>
+                <input
+                  id="mx-profile-id"
+                  className="mx-subpage-input font-mono text-xs"
+                  value={draft.id}
+                  onChange={(event) => set("id", event.target.value)}
+                />
+              </div>
+            )}
+            <div className="mx-av-field">
+              <label htmlFor="mx-profile-tagline" className="mx-av-field-lbl">
+                一句话简介
+              </label>
+              <input
+                id="mx-profile-tagline"
+                className="mx-subpage-input"
+                value={draft.tagline}
+                placeholder="它会做什么"
+                onChange={(event) => set("tagline", event.target.value, { debounce: true })}
+              />
             </div>
           </div>
-        )}
-
-        {mode !== "image" && (
-          <div style={{ display: "flex", width: "100%", justifyContent: "flex-end" }}>
-            <button type="button" className="mx-head-btn" onClick={randomize}>
-              <ShuffleIcon style={{ width: 12, height: 12 }} />
-              随机灵感
-            </button>
-          </div>
-        )}
-      </div>
-
-      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-        <label className="text-xs text-muted-foreground">名字</label>
-        <input
-          className="h-8 rounded-md border border-border bg-background px-2.5 text-sm"
-          value={draft.name}
-          placeholder="例如：调研员"
-          onChange={(event) => set("name", event.target.value, { debounce: true })}
-        />
-      </div>
-      {isNew && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-          <label className="text-xs text-muted-foreground">ID（字母、数字、-、_）</label>
-          <input
-            className="h-8 rounded-md border border-border bg-background px-2.5 font-mono text-xs"
-            value={draft.id}
-            onChange={(event) => set("id", event.target.value)}
-          />
         </div>
-      )}
-      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-        <label className="text-xs text-muted-foreground">一句话简介</label>
-        <input
-          className="h-8 rounded-md border border-border bg-background px-2.5 text-xs"
-          value={draft.tagline}
-          placeholder="它会做什么"
-          onChange={(event) => set("tagline", event.target.value, { debounce: true })}
-        />
       </div>
     </div>
   );

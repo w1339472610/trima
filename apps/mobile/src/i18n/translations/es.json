@@ -13641,5 +13641,14 @@
   "1ab119761e56e578": "Define las apariencias clara y oscura",
   "24acaf6376f08666": ["Tema ", ["theme"]],
   "fc81bc22e1922b68": ["Apariencia ", ["mode"]],
-  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran."
+  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran.",
+  "83cbb60cf92de992": "Clásico",
+  "c35e712cb8fccb26": "Gel suave",
+  "003808e1ba6b0160": "Bloques",
+  "0d4b590567701c6a": "Pegatinas",
+  "f57c0b757a7de6f0": "Píxel",
+  "499b8bc5c50c742a": "Imagen demasiado grande. Elige otra.",
+  "106113f90524563f": "No se puede leer la imagen. Elige otra.",
+  "86f7b672bb43d84c": "Gráfico",
+  "1d448c24b9cd71a3": "Imagen personalizada"
 }

@@ -1,3 +1,4 @@
+import { PreviewEyes } from "./PreviewEyes";
 import type { BotAvatarEyes, BotAvatarShape } from "@t3tools/contracts";
 import { Image } from "expo-image";
 import { useId } from "react";
@@ -6,7 +7,7 @@ import Svg, { Circle, Defs, Ellipse, G, LinearGradient, Path, Rect, Stop } from 
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { useControlTheme } from "../../components/ui/useControlTheme";
-import { MobileStyledBotAvatarSvg, mobileStyleGroupOf } from "./BotAvatarStyles";
+import { isDarkHex, MobileStyledBotAvatarSvg, mobileStyleGroupOf } from "./BotAvatarStyles";
 import { channelTone, resolveBotLook } from "./botLook";
 import type { SpaceGroupFace, SpaceRoomAvatar } from "./spaceModel";
 
@@ -19,6 +20,7 @@ const EYE_CY: Readonly<Partial<Record<BotAvatarShape, number>>> = {
   orb: 20,
   pillow: 19.5,
   cat: 22.5,
+  bear: 22,
   ghost: 19,
   bot: 22.8,
   star: 21.5,
@@ -63,6 +65,14 @@ function BloubBody(props: { readonly variant: BotAvatarShape; readonly fill: str
           fill={fill}
         />
       );
+    case "bear":
+      return (
+        <G fill={fill}>
+          <Circle cx={10.4} cy={11.6} r={5.4} />
+          <Circle cx={29.6} cy={11.6} r={5.4} />
+          <Ellipse cx={20} cy={22.4} rx={14.2} ry={13} />
+        </G>
+      );
     case "ghost":
       return (
         <Path
@@ -103,17 +113,70 @@ function BloubBody(props: { readonly variant: BotAvatarShape; readonly fill: str
 }
 
 /** Eyes are holes: they take the colour behind the face, as on desktop. */
-function BloubEyes(props: {
+function BloubEyes(props: Parameters<typeof BloubEyesArt>[0]) {
+  return (
+    <PreviewEyes cy={props.cy} distance={1.2}>
+      <BloubEyesArt {...props} />
+    </PreviewEyes>
+  );
+}
+
+function BloubEyesArt(props: {
   readonly eyes: BotAvatarEyes;
   readonly cy: number;
   readonly ink: string;
+  readonly glintInk: string;
 }) {
-  const { eyes, cy, ink } = props;
+  const { eyes, cy, ink, glintInk } = props;
+  if (eyes === "trima") {
+    return (
+      <G fill={ink}>
+        <Rect x={14.78} y={cy - 3.38} width={3.58} height={6.56} rx={1.79} />
+        <Rect x={21.54} y={cy - 3.38} width={3.78} height={6.76} rx={1.89} />
+      </G>
+    );
+  }
+  if (eyes === "glossy") {
+    return (
+      <G>
+        <Ellipse cx={15.9} cy={cy} rx={2.55} ry={3.2} fill={ink} />
+        <Ellipse cx={24.1} cy={cy} rx={2.55} ry={3.2} fill={ink} />
+        <Circle cx={15.1} cy={cy - 1.1} r={1.05} fill={glintInk} />
+        <Circle cx={23.3} cy={cy - 1.1} r={1.05} fill={glintInk} />
+        <Circle cx={16.9} cy={cy + 1.1} r={0.52} fill={glintInk} />
+        <Circle cx={25.1} cy={cy + 1.1} r={0.52} fill={glintInk} />
+      </G>
+    );
+  }
   if (eyes === "happy") {
     return (
-      <G fill="none" stroke={ink} strokeWidth={2.2} strokeLinecap="round">
-        <Path d={`M13.5 ${cy + 1} Q16.2 ${cy - 3} 18.8 ${cy + 1}`} />
-        <Path d={`M21.2 ${cy + 1} Q23.8 ${cy - 3} 26.5 ${cy + 1}`} />
+      <G fill="none" stroke={ink} strokeWidth={2.3} strokeLinecap="round">
+        <Path d={`M12.4 ${cy + 1.1} Q15.0 ${cy - 3.0} 17.6 ${cy + 1.1}`} />
+        <Path d={`M22.4 ${cy + 1.1} Q25.0 ${cy - 3.0} 27.6 ${cy + 1.1}`} />
+      </G>
+    );
+  }
+  if (eyes === "calm") {
+    return (
+      <G fill="none" stroke={ink} strokeWidth={2.3} strokeLinecap="round">
+        <Path d={`M12.4 ${cy - 0.8} Q15.0 ${cy + 3.0} 17.6 ${cy - 0.8}`} />
+        <Path d={`M22.4 ${cy - 0.8} Q25.0 ${cy + 3.0} 27.6 ${cy - 0.8}`} />
+      </G>
+    );
+  }
+  if (eyes === "side") {
+    return (
+      <G>
+        <Path
+          d={`M12.9 ${cy - 1.3} H19.1 V${cy + 0.3} A3.1 2.7 0 0 1 12.9 ${cy + 0.3} Z`}
+          fill={ink}
+        />
+        <Path
+          d={`M20.9 ${cy - 1.3} H27.1 V${cy + 0.3} A3.1 2.7 0 0 1 20.9 ${cy + 0.3} Z`}
+          fill={ink}
+        />
+        <Circle cx={17.2} cy={cy + 0.3} r={0.85} fill={glintInk} />
+        <Circle cx={25.2} cy={cy + 0.3} r={0.85} fill={glintInk} />
       </G>
     );
   }
@@ -121,10 +184,10 @@ function BloubEyes(props: {
     return (
       <G fill={ink}>
         <Path
-          d={`M16.2 ${cy - 3.2} L17.1 ${cy - 0.9} L19.4 ${cy} L17.1 ${cy + 0.9} L16.2 ${cy + 3.2} L15.3 ${cy + 0.9} L13 ${cy} L15.3 ${cy - 0.9} Z`}
+          d={`M16 ${cy - 3.4} L16.95 ${cy - 0.95} L19.4 ${cy} L16.95 ${cy + 0.95} L16 ${cy + 3.4} L15.05 ${cy + 0.95} L12.6 ${cy} L15.05 ${cy - 0.95} Z`}
         />
         <Path
-          d={`M23.8 ${cy - 3.2} L24.7 ${cy - 0.9} L27 ${cy} L24.7 ${cy + 0.9} L23.8 ${cy + 3.2} L22.9 ${cy + 0.9} L20.6 ${cy} L22.9 ${cy - 0.9} Z`}
+          d={`M24 ${cy - 3.4} L24.95 ${cy - 0.95} L27.4 ${cy} L24.95 ${cy + 0.95} L24 ${cy + 3.4} L23.05 ${cy + 0.95} L20.6 ${cy} L23.05 ${cy - 0.95} Z`}
         />
       </G>
     );
@@ -132,58 +195,58 @@ function BloubEyes(props: {
   if (eyes === "cool") {
     return (
       <G fill={ink}>
-        <Rect x={11.5} y={cy - 2.6} width={7.2} height={5.2} rx={1.8} />
-        <Rect x={21.3} y={cy - 2.6} width={7.2} height={5.2} rx={1.8} />
-        <Rect x={18.3} y={cy - 1} width={3.4} height={1.6} rx={0.8} />
+        <Rect x={11.4} y={cy - 2.7} width={7.4} height={5.4} rx={2} />
+        <Rect x={21.2} y={cy - 2.7} width={7.4} height={5.4} rx={2} />
+        <Rect x={18.4} y={cy - 1} width={3.2} height={1.6} rx={0.8} />
       </G>
     );
   }
   if (eyes === "wink") {
     return (
       <G>
-        <Ellipse cx={16.2} cy={cy} rx={1.65} ry={2.4} fill={ink} />
         <Path
-          d={`M21.2 ${cy + 0.8} Q23.8 ${cy - 2.6} 26.5 ${cy + 0.8}`}
+          d={`M12.5 ${cy + 0.9} Q15.2 ${cy - 2.9} 17.9 ${cy + 0.9}`}
           fill="none"
           stroke={ink}
-          strokeWidth={2.2}
+          strokeWidth={2.35}
           strokeLinecap="round"
         />
+        <Rect x={21.9} y={cy - 3.2} width={3.5} height={6.4} rx={1.75} fill={ink} />
       </G>
     );
   }
   if (eyes === "sleepy") {
     return (
-      <G fill="none" stroke={ink} strokeWidth={2.2} strokeLinecap="round">
-        <Path d={`M13.8 ${cy + 0.5} L18.4 ${cy + 0.5}`} />
-        <Path d={`M21.6 ${cy + 0.5} L26.2 ${cy + 0.5}`} />
+      <G fill={ink}>
+        <Rect x={12.9} y={cy - 1.15} width={5.8} height={2.6} rx={1.3} />
+        <Rect x={21.3} y={cy - 1.15} width={5.8} height={2.6} rx={1.3} />
       </G>
     );
   }
   if (eyes === "googly") {
     return (
       <G>
-        <Circle cx={15.5} cy={cy} r={3.6} fill="#ffffff" />
-        <Circle cx={24.5} cy={cy} r={3.6} fill="#ffffff" />
-        <Circle cx={16.4} cy={cy} r={1.7} fill={ink} />
-        <Circle cx={25.4} cy={cy} r={1.7} fill={ink} />
+        <Circle cx={15.4} cy={cy} r={3.7} fill="#ffffff" />
+        <Circle cx={24.6} cy={cy} r={3.7} fill="#ffffff" />
+        <Circle cx={16.4} cy={cy} r={1.75} fill="#14121c" />
+        <Circle cx={25.6} cy={cy} r={1.75} fill="#14121c" />
       </G>
     );
   }
   if (eyes === "bigsmall") {
     return (
       <G>
-        <Circle cx={15.3} cy={cy} r={4} fill="#ffffff" />
-        <Circle cx={16.1} cy={cy} r={1.8} fill={ink} />
-        <Circle cx={24.7} cy={cy + 0.3} r={2.9} fill="#ffffff" />
-        <Circle cx={25.2} cy={cy + 0.3} r={1.4} fill={ink} />
+        <Circle cx={15.2} cy={cy} r={4.05} fill="#ffffff" />
+        <Circle cx={16.1} cy={cy} r={1.85} fill="#14121c" />
+        <Circle cx={24.8} cy={cy + 0.35} r={2.9} fill="#ffffff" />
+        <Circle cx={25.4} cy={cy + 0.35} r={1.4} fill="#14121c" />
       </G>
     );
   }
   return (
     <G fill={ink}>
-      <Ellipse cx={16.5} cy={cy} rx={1.65} ry={2.45} />
-      <Ellipse cx={23.5} cy={cy} rx={1.65} ry={2.45} />
+      <Ellipse cx={16.4} cy={cy} rx={1.65} ry={2.45} />
+      <Ellipse cx={23.6} cy={cy} rx={1.65} ry={2.45} />
     </G>
   );
 }
@@ -334,8 +397,9 @@ function GlyphTile(props: {
 
 function SpaceFace(props: { readonly face: SpaceGroupFace; readonly size: number }) {
   const { face, size } = props;
-  const { colors } = useControlTheme();
   const look = resolveBotLook(face.id, face.avatarInk, face.avatarShape);
+  const resolvedEyes: BotAvatarEyes =
+    face.avatarEyes ?? (look.variant === "trima" ? "trima" : "dots");
   if (face.avatarImage?.trim()) return <AvatarImage image={face.avatarImage} size={size} />;
   if (face.avatarEmoji?.trim()) {
     return <EmojiTile emoji={face.avatarEmoji} ink={look.ink} size={size} />;
@@ -344,20 +408,24 @@ function SpaceFace(props: { readonly face: SpaceGroupFace; readonly size: number
     return (
       <MobileStyledBotAvatarSvg
         variant={look.variant}
-        eyes={face.avatarEyes ?? "dots"}
+        eyes={resolvedEyes}
         ink={look.ink}
         size={size}
       />
     );
   }
+  const dark = isDarkHex(look.ink);
+  const eyeInk = dark ? "#f4f4f5" : "#14121c";
+  const glintInk = dark ? "#14121c" : "#ffffff";
   return (
     <Svg width={size} height={size} viewBox="0 0 40 40" fill="none">
       <BloubBody variant={look.variant} fill={look.ink} />
-      <G transform={look.variant === "trima" ? "translate(-2.8, 0)" : undefined}>
+      <G transform={look.variant === "trima" ? "translate(-3.12, 0)" : undefined}>
         <BloubEyes
-          eyes={face.avatarEyes ?? "dots"}
+          eyes={resolvedEyes}
           cy={EYE_CY[look.variant] ?? 19.5}
-          ink={colors["--color-screen"]}
+          ink={eyeInk}
+          glintInk={glintInk}
         />
       </G>
     </Svg>
@@ -366,6 +434,8 @@ function SpaceFace(props: { readonly face: SpaceGroupFace; readonly size: number
 
 /** One assistant's face, for message rows and anywhere the speaker is already known. */
 export function BotFaceIcon(props: {
+  readonly image?: string | null;
+  readonly emoji?: string | null;
   readonly seed?: string | null;
   readonly shape?: BotAvatarShape | null;
   readonly color?: string | null;
@@ -379,6 +449,8 @@ export function BotFaceIcon(props: {
         avatarShape: props.shape ?? null,
         avatarInk: props.color ?? null,
         avatarEyes: props.eyes ?? null,
+        avatarImage: props.image ?? null,
+        avatarEmoji: props.emoji ?? null,
       }}
       size={props.size ?? 32}
     />

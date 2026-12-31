@@ -188,6 +188,23 @@ describe("spaceModel", () => {
     expect(avatars.get("fun")).toMatchObject({ kind: "emoji", emoji: "🎉" });
   });
 
+  it("preserves custom images, logo eyes and existing emoji on message senders", () => {
+    const snapshot = makeSnapshot();
+    for (const appearance of [
+      { avatarImage: "data:image/png;base64,AA==" },
+      { avatarEyes: "trima" as const },
+      { avatarEmoji: "🤖" },
+    ]) {
+      const assistants = snapshot.assistants.map((assistant) =>
+        assistant.id === "lead" ? { ...assistant, ...appearance } : assistant,
+      );
+      const message = deriveSpaceMessages({ ...snapshot, assistants }, "dm-lead")[1];
+      expect(message?.senderImage).toBe(appearance.avatarImage ?? null);
+      expect(message?.senderEyes).toBe(appearance.avatarEyes ?? null);
+      expect(message?.senderEmoji).toBe(appearance.avatarEmoji ?? null);
+    }
+  });
+
   it("derives main-flow messages with attached task, process trail, and topic summary", () => {
     const messages = deriveSpaceMessages(makeSnapshot(), "dm-lead");
     expect(messages).toHaveLength(2);
