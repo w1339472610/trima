@@ -107,6 +107,7 @@ import {
   isActiveRun,
   ThreadManagementService,
 } from "../orchestration-v2/ThreadManagementService.ts";
+import { isForkableSourceRunStatus } from "../orchestration-v2/ThreadForkService.ts";
 import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
@@ -2452,12 +2453,36 @@ const make = Effect.gen(function* () {
           })
           .pipe(
             Effect.as(true),
+            Effect.tapError((error) =>
+              Effect.logWarning("Bot silent session fork failed; falling back to fresh thread", {
+                channelId,
+                thread,
+                assistantId: assistant.id,
+                sourceThreadId: forkAnchor.threadId,
+                sourceRunId: forkAnchor.runId,
+                targetThreadId: forkTargetId,
+                error: describe(error),
+              }),
+            ),
             Effect.orElseSucceed(() => false),
           );
         if (forkedOk) {
           const forkedShell = yield* threads
             .getThreadShell(ThreadId.make(forkTargetId))
             .pipe(Effect.orElseSucceed(() => null));
+          if (forkedShell === null || forkedShell.deletedAt !== null) {
+            yield* Effect.logWarning(
+              "Bot silent session fork produced no readable thread shell; falling back to fresh thread",
+              {
+                channelId,
+                thread,
+                assistantId: assistant.id,
+                sourceThreadId: forkAnchor.threadId,
+                sourceRunId: forkAnchor.runId,
+                targetThreadId: forkTargetId,
+              },
+            );
+          }
           if (forkedShell !== null && forkedShell.deletedAt === null) {
             if (personaText !== undefined) {
               yield* threads
@@ -3292,18 +3317,22 @@ const make = Effect.gen(function* () {
             readonly segArtifacts: ReturnType<typeof toArtifactFields>;
             readonly segProcess: ReadonlyArray<BotProcessItem>;
             readonly requests: ReadonlyArray<number>;
+            readonly sourceRunId: string | undefined;
           }
       >();
       for (let index = 0; index < segments.length - 1; index += 1) {
         const segment = segments[index]!;
         const segBucket = buckets[index] ?? [];
         const segOutcome = turnOutcome(segBucket);
+        const segRunId =
+          segBucket.findLast((item) => item.runId !== null)?.runId ?? run?.id ?? turn.runId;
         priorUpdates.set(segment.cardSeq, {
           remove: false,
           segText: segOutcome.text,
           segArtifacts: toArtifactFields(segOutcome),
           segProcess: extractFinalProcess(segBucket),
           requests: segment.requests,
+          sourceRunId: segRunId !== undefined ? String(segRunId) : undefined,
         });
       }
       yield* mutate((state) => {
@@ -3321,6 +3350,9 @@ const make = Effect.gen(function* () {
                 ? {}
                 : { text: segText, mentions: mergeUserMention(message.mentions, segText) }),
               ...update.segArtifacts,
+              ...(update.sourceRunId !== undefined && message.sourceRunId === undefined
+                ? { sourceRunId: update.sourceRunId }
+                : {}),
               ...(update.requests.length > 1 ? { replyToSeqs: [...update.requests] } : {}),
               ...(message.card === undefined
                 ? {}
@@ -3340,6 +3372,8 @@ const make = Effect.gen(function* () {
     }
     const artifactFields = toArtifactFields(outcome);
     const ok = run !== null && run.status === "completed";
+    const forkableRunId =
+      run !== null && (run.status === "completed" || run.status === "waiting") ? run.id : undefined;
     const why =
       run === null
         ? "这一轮没有留下结果"
@@ -3357,7 +3391,7 @@ const make = Effect.gen(function* () {
             text: fullText,
             mentions: mergeUserMention(message.mentions, fullText),
             ...artifactFields,
-            ...(ok && run !== null ? { sourceRunId: run.id } : {}),
+            ...(forkableRunId !== undefined ? { sourceRunId: forkableRunId } : {}),
             card: {
               kind: "task-result",
               state: ok ? "done" : "failed",
@@ -3395,7 +3429,7 @@ const make = Effect.gen(function* () {
         trail: finalTrail,
         process: finalProcess,
         liveCardSeq: lastSegment.cardSeq,
-        ...(ok && run !== null ? { sourceRunId: run.id } : {}),
+        ...(forkableRunId !== undefined ? { sourceRunId: forkableRunId } : {}),
         ...(turn.dispatchedAssistantIds.size > 0 ? { skipAutoArchive: true } : {}),
         ...artifactFields,
       });
@@ -3423,7 +3457,7 @@ const make = Effect.gen(function* () {
               mentions: mergeUserMention(message.mentions, rootText),
               ...artifactFields,
               ...(topicRefs.length > 0 ? { topicRefs } : {}),
-              ...(ok && run !== null ? { sourceRunId: run.id } : {}),
+              ...(forkableRunId !== undefined ? { sourceRunId: forkableRunId } : {}),
               ...(lastSegment.requests.length > 1
                 ? { replyToSeqs: [...lastSegment.requests] }
                 : {}),
@@ -3518,7 +3552,7 @@ const make = Effect.gen(function* () {
           ...(quoteWakeTopic && turn.topicSeq !== undefined ? { replyTo: turn.topicSeq } : {}),
           ...artifactFields,
           ...(topicRefs.length > 0 ? { topicRefs } : {}),
-          ...(ok && run !== null ? { sourceRunId: run.id } : {}),
+          ...(forkableRunId !== undefined ? { sourceRunId: forkableRunId } : {}),
           ...(lastSegment.requests.length > 1 ? { replyToSeqs: [...lastSegment.requests] } : {}),
           card: {
             kind: "answer",
@@ -4358,6 +4392,8 @@ const make = Effect.gen(function* () {
         }
         if (hasPreAssistantOutput) {
           if (preOutcome !== undefined && preOutcome.text !== "") {
+            const preRunId =
+              prevSegmentItems.findLast((item) => item.runId !== null)?.runId ?? currentTurn.runId;
             next = patchMessage(next, channelId, previousCardSeq, (message) => ({
               ...message,
               text: preOutcome.text,
@@ -4369,6 +4405,7 @@ const make = Effect.gen(function* () {
               ...(preOutcome.attachments.length > 0
                 ? { attachments: [...preOutcome.attachments] }
                 : {}),
+              ...(preRunId !== undefined ? { sourceRunId: String(preRunId) } : {}),
               ...(message.card === undefined
                 ? {}
                 : {
@@ -5295,12 +5332,14 @@ ${unseenTopicHistory}
     const body = text.trim();
     if (body === "") return "汇报内容是空的，没有发。";
     const createdAt = yield* now();
+    const activeRunId = turns.get(threadId)?.runId;
     const reportMessage = yield* post({
       channelId: task.channelId,
       by: task.doerId,
       thread: task.recordSeq,
       text: body,
       mentions: mergeUserMention([task.requesterId], body),
+      ...(activeRunId !== undefined ? { sourceRunId: String(activeRunId) } : {}),
       card: {
         kind: "task-report",
         state: "done",
@@ -8386,6 +8425,175 @@ ${unseenTopicHistory}
     }
   });
 
+  const isEligibleForkCandidate = (message: BotMessage): boolean =>
+    message.by !== "user" &&
+    message.by !== "host" &&
+    !isRemoteAssistantId(message.by) &&
+    message.card?.kind !== "task" &&
+    message.card?.kind !== "task-note" &&
+    message.card?.kind !== "task-mirror" &&
+    message.card?.state !== "working" &&
+    message.card?.state !== "failed" &&
+    message.card?.queued !== true;
+
+  const collectForkSources = Effect.fn("Bot.collectForkSources")(function* (input: {
+    readonly state: StoredState;
+    readonly sourceChannelId: string;
+    readonly sourceThread: number | undefined;
+    readonly scopeMessages: ReadonlyArray<BotMessage>;
+    readonly selectedMessages: ReadonlyArray<BotMessage>;
+  }) {
+    const { state, sourceChannelId, sourceThread, scopeMessages, selectedMessages } = input;
+    const forkSources: Record<string, BotForkSource> = {};
+    let sourceAssistantId: BotParticipantId | undefined;
+    let sourceThreadId: string | undefined;
+    let sourceRunId: string | undefined;
+
+    const runsCache = new Map<string, ReadonlyArray<OrchestrationV2Run>>();
+    const loadThreadRuns = Effect.fn("Bot.collectForkSources.loadThreadRuns")(function* (
+      threadId: string,
+    ) {
+      const cached = runsCache.get(threadId);
+      if (cached !== undefined) return cached;
+      const records = yield* threads
+        .getThreadRecords(ThreadId.make(threadId), ["runs"])
+        .pipe(Effect.option);
+      const runs =
+        Option.isSome(records) && Array.isArray(records.value?.runs)
+          ? records.value.runs.toSorted((left, right) => left.ordinal - right.ordinal)
+          : [];
+      runsCache.set(threadId, runs);
+      return runs;
+    });
+
+    const scopeBySeq = new Map(scopeMessages.map((message) => [message.seq, message]));
+
+    const resolveFallbackRunId = Effect.fn("Bot.collectForkSources.resolveFallbackRunId")(
+      function* (
+        candidate: BotMessage,
+        resolvedThreadId: string,
+        usedOuterChannelBinding: boolean,
+      ): Effect.fn.Return<string | undefined> {
+        const runs = yield* loadThreadRuns(resolvedThreadId);
+        const forkableRuns = runs.filter((run) => isForkableSourceRunStatus(run.status));
+        if (forkableRuns.length === 0) return undefined;
+        const preferredRuns = forkableRuns.filter(
+          (run) => run.status === "completed" || run.status === "waiting",
+        );
+        const pool = preferredRuns.length > 0 ? preferredRuns : forkableRuns;
+
+        // 1. Exact match via unambiguous sessionRefs on the request message(s) this reply answers.
+        const requestSeqs = [
+          ...(candidate.replyToSeqs ?? []),
+          ...(candidate.replyTo !== undefined ? [candidate.replyTo] : []),
+        ];
+        for (let i = requestSeqs.length - 1; i >= 0; i -= 1) {
+          const reqMsg = scopeBySeq.get(requestSeqs[i]!);
+          if (reqMsg === undefined) continue;
+          const matchingRefs = (reqMsg.sessionRefs ?? []).filter(
+            (item) => item.threadId === resolvedThreadId && item.runId !== undefined,
+          );
+          if (matchingRefs.length === 1 && matchingRefs[0]!.runId !== undefined) {
+            const matched = forkableRuns.find((run) => String(run.id) === matchingRefs[0]!.runId);
+            if (matched !== undefined) return String(matched.id);
+          }
+        }
+
+        // 2. If this candidate is the assistant's latest settled reply in a dedicated topic/task
+        //    thread (not a shared outer channel thread), use the thread's latest forkable run.
+        const hasLaterSettledReplyInScope = scopeMessages.some(
+          (message) =>
+            message.seq > candidate.seq &&
+            message.by === candidate.by &&
+            isEligibleForkCandidate(message),
+        );
+        if (!usedOuterChannelBinding && !hasLaterSettledReplyInScope) {
+          return String(pool.at(-1)!.id);
+        }
+
+        // 3. Otherwise (mid-topic fork cutoff or shared outer channel thread), match by timestamp.
+        const candidateMs = Date.parse(candidate.createdAt);
+        if (Number.isFinite(candidateMs)) {
+          const skewToleranceMs = 5_000;
+          const runTimestampMs = (run: OrchestrationV2Run): number | undefined => {
+            const dt = run.completedAt ?? run.startedAt ?? run.requestedAt;
+            if (dt === null || dt === undefined) return undefined;
+            const ms = DateTime.toEpochMillis(dt);
+            return Number.isFinite(ms) ? ms : undefined;
+          };
+          const byTime = pool.findLast((run) => {
+            const ms = runTimestampMs(run);
+            return ms !== undefined && ms <= candidateMs + skewToleranceMs;
+          });
+          if (byTime !== undefined) return String(byTime.id);
+        }
+
+        // 4. Final fallback for topic-scoped threads: match by settled reply ordinal.
+        if (!usedOuterChannelBinding) {
+          const settledCount = selectedMessages.filter(
+            (message) =>
+              message.seq <= candidate.seq &&
+              message.by === candidate.by &&
+              isEligibleForkCandidate(message),
+          ).length;
+          if (settledCount > 0) {
+            const byOrdinal = pool[Math.min(settledCount - 1, pool.length - 1)];
+            if (byOrdinal !== undefined) return String(byOrdinal.id);
+          }
+        }
+        return undefined;
+      },
+    );
+
+    for (let index = selectedMessages.length - 1; index >= 0; index -= 1) {
+      const candidate = selectedMessages[index]!;
+      if (!isEligibleForkCandidate(candidate) || forkSources[candidate.by] !== undefined) {
+        continue;
+      }
+      const topicBinding = state.bindings[bindingKey(sourceChannelId, candidate.by, sourceThread)];
+      const outerBinding =
+        topicBinding === undefined && sourceThread !== undefined && candidate.seq === sourceThread
+          ? state.bindings[bindingKey(sourceChannelId, candidate.by, undefined)]
+          : undefined;
+      const candidateBinding = topicBinding ?? outerBinding;
+      const usedOuterChannelBinding = sourceThread === undefined || outerBinding !== undefined;
+      const candidateTask =
+        sourceThread === undefined
+          ? undefined
+          : state.tasks.findLast(
+              (task) =>
+                task.channelId === sourceChannelId &&
+                task.recordSeq === sourceThread &&
+                task.doerId === candidate.by &&
+                task.threadId !== null,
+            );
+      if (
+        candidateBinding?.environmentId !== undefined ||
+        (candidateBinding === undefined && candidateTask?.environmentId !== undefined)
+      ) {
+        continue;
+      }
+      const resolvedThreadId = candidateBinding?.threadId ?? candidateTask?.threadId ?? undefined;
+      if (resolvedThreadId === undefined) continue;
+      const resolvedRunId =
+        candidate.sourceRunId ??
+        (yield* resolveFallbackRunId(candidate, resolvedThreadId, usedOuterChannelBinding));
+      if (resolvedRunId === undefined) continue;
+      forkSources[candidate.by] = {
+        threadId: resolvedThreadId,
+        runId: resolvedRunId,
+        seenUpToSeq: candidate.seq,
+      };
+      if (sourceAssistantId === undefined) {
+        sourceAssistantId = candidate.by as BotParticipantId;
+        sourceThreadId = resolvedThreadId;
+        sourceRunId = resolvedRunId;
+      }
+    }
+
+    return { forkSources, sourceAssistantId, sourceThreadId, sourceRunId };
+  });
+
   const command = Effect.fn("Bot.command")(function* (
     input: BotCommand,
   ): Effect.fn.Return<BotSnapshot, BotError> {
@@ -10467,48 +10675,20 @@ ${unseenTopicHistory}
         const contiguousPrefix =
           selectedMessages.length <= scopeMessages.length &&
           selectedMessages.every((message, index) => scopeMessages[index]?.seq === message.seq);
-        const forkSources: Record<string, BotForkSource> = {};
-        let sourceAssistantId: BotParticipantId | undefined;
-        let sourceThreadId: string | undefined;
-        let sourceRunId: string | undefined;
-        if (contiguousPrefix) {
-          for (let index = selectedMessages.length - 1; index >= 0; index -= 1) {
-            const candidate = selectedMessages[index]!;
-            if (
-              candidate.by !== "user" &&
-              candidate.by !== "host" &&
-              candidate.sourceRunId !== undefined &&
-              forkSources[candidate.by] === undefined
-            ) {
-              const candidateBinding =
-                state.bindings[bindingKey(input.sourceChannelId, candidate.by, input.sourceThread)];
-              const candidateTask =
-                input.sourceThread === undefined
-                  ? undefined
-                  : state.tasks.findLast(
-                      (task) =>
-                        task.channelId === input.sourceChannelId &&
-                        task.recordSeq === input.sourceThread &&
-                        task.doerId === candidate.by &&
-                        task.threadId !== null,
-                    );
-              const resolvedThreadId =
-                candidateBinding?.threadId ?? candidateTask?.threadId ?? undefined;
-              if (resolvedThreadId !== undefined) {
-                forkSources[candidate.by] = {
-                  threadId: resolvedThreadId,
-                  runId: candidate.sourceRunId,
-                  seenUpToSeq: candidate.seq,
-                };
-                if (sourceAssistantId === undefined) {
-                  sourceAssistantId = candidate.by as BotParticipantId;
-                  sourceThreadId = resolvedThreadId;
-                  sourceRunId = candidate.sourceRunId;
-                }
-              }
-            }
-          }
-        }
+        const { forkSources, sourceAssistantId, sourceThreadId, sourceRunId } = contiguousPrefix
+          ? yield* collectForkSources({
+              state,
+              sourceChannelId: input.sourceChannelId,
+              sourceThread: input.sourceThread,
+              scopeMessages,
+              selectedMessages,
+            })
+          : {
+              forkSources: {} as Record<string, BotForkSource>,
+              sourceAssistantId: undefined,
+              sourceThreadId: undefined,
+              sourceRunId: undefined,
+            };
 
         const sourceRoot =
           input.sourceThread === undefined
@@ -10655,48 +10835,21 @@ ${unseenTopicHistory}
         const selectedMessages = scopeMessages.filter((message) => message.seq <= cutoffSeq);
         if (selectedMessages.length === 0) return yield* fail("分叉点消息已经不在了。");
 
-        const forkSources: Record<string, BotForkSource> = {};
-        let sourceAssistantId: BotParticipantId | undefined;
-        let sourceThreadId: string | undefined;
-        let sourceRunId: string | undefined;
-        for (let index = selectedMessages.length - 1; index >= 0; index -= 1) {
-          const candidate = selectedMessages[index]!;
-          if (
-            candidate.by !== "user" &&
-            candidate.by !== "host" &&
-            candidate.sourceRunId !== undefined &&
-            forkSources[candidate.by] === undefined
-          ) {
-            const candidateBinding =
-              state.bindings[bindingKey(input.channelId, candidate.by, input.threadSeq)];
-            const candidateTask = state.tasks.findLast(
-              (task) =>
-                task.channelId === input.channelId &&
-                task.recordSeq === input.threadSeq &&
-                task.doerId === candidate.by &&
-                task.threadId !== null,
-            );
-            const resolvedThreadId =
-              candidateBinding?.threadId ?? candidateTask?.threadId ?? undefined;
-            if (resolvedThreadId !== undefined) {
-              forkSources[candidate.by] = {
-                threadId: resolvedThreadId,
-                runId: candidate.sourceRunId,
-                seenUpToSeq: candidate.seq,
-              };
-              if (sourceAssistantId === undefined) {
-                sourceAssistantId = candidate.by as BotParticipantId;
-                sourceThreadId = resolvedThreadId;
-                sourceRunId = candidate.sourceRunId;
-              }
-            }
-          }
-        }
+        const collected = yield* collectForkSources({
+          state,
+          sourceChannelId: input.channelId,
+          sourceThread: input.threadSeq,
+          scopeMessages,
+          selectedMessages,
+        });
+        const forkSources: Record<string, BotForkSource> = { ...collected.forkSources };
+        let sourceAssistantId = collected.sourceAssistantId;
+        let sourceThreadId = collected.sourceThreadId;
+        let sourceRunId = collected.sourceRunId;
         // Carry forward parent fork anchors for assistants who did not speak again in this topic.
-        if (sourceRoot.forwardedBundle?.forkSources !== undefined) {
-          for (const [assistantId, parentAnchor] of Object.entries(
-            sourceRoot.forwardedBundle.forkSources,
-          )) {
+        const parentBundle = sourceRoot.forwardedBundle;
+        if (parentBundle?.forkSources !== undefined) {
+          for (const [assistantId, parentAnchor] of Object.entries(parentBundle.forkSources)) {
             if (forkSources[assistantId] === undefined) {
               forkSources[assistantId] = {
                 threadId: parentAnchor.threadId,
@@ -10709,6 +10862,22 @@ ${unseenTopicHistory}
                 sourceRunId = parentAnchor.runId;
               }
             }
+          }
+        } else if (
+          parentBundle?.sourceAssistantId !== undefined &&
+          parentBundle.sourceThreadId !== undefined &&
+          parentBundle.sourceRunId !== undefined &&
+          forkSources[parentBundle.sourceAssistantId] === undefined
+        ) {
+          forkSources[parentBundle.sourceAssistantId] = {
+            threadId: parentBundle.sourceThreadId,
+            runId: parentBundle.sourceRunId,
+            seenUpToSeq: parentBundle.cutoffSeq ?? parentBundle.items.at(-1)?.seq ?? 0,
+          };
+          if (sourceAssistantId === undefined) {
+            sourceAssistantId = parentBundle.sourceAssistantId;
+            sourceThreadId = parentBundle.sourceThreadId;
+            sourceRunId = parentBundle.sourceRunId;
           }
         }
 

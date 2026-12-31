@@ -697,13 +697,7 @@ export function MessengerList(props: {
           ) : (
             <RoomFace size={36} room={room} assistants={targetSpace.assistants} />
           )}
-          {isWorking ? (
-            <span className="mx-felt-badge mx-felt-working" aria-label="后台执行中">
-              <i />
-              <i />
-              <i />
-            </span>
-          ) : isWaiting ? (
+          {isWaiting ? (
             <span className="mx-felt-badge mx-felt-waiting" aria-label="等你拍板">
               !
             </span>
@@ -726,7 +720,15 @@ export function MessengerList(props: {
               {isFlagged && <FlagIcon className="mx-v2-flagged-ico" aria-label="已标记" />}
               {isMuted && <BellOffIcon className="mx-v2-muted-ico" aria-label="免打扰" />}
             </span>
-            <span className="mx-v2-row-time">{listTime(roomLatest, now)}</span>
+            {isWorking ? (
+              <span className="mx-v2-row-working" aria-label="后台执行中">
+                <i />
+                <i />
+                <i />
+              </span>
+            ) : (
+              <span className="mx-v2-row-time">{listTime(roomLatest, now)}</span>
+            )}
             {options.allowSolve && !isSolved && (
               <SharedTooltipTrigger
                 side="right"
@@ -916,13 +918,7 @@ export function MessengerList(props: {
               settled={isSettled}
             />
           )}
-          {isWorking ? (
-            <span className="mx-felt-badge mx-felt-working" aria-label="后台执行中">
-              <i />
-              <i />
-              <i />
-            </span>
-          ) : isWaiting ? (
+          {isWaiting ? (
             <span className="mx-felt-badge mx-felt-waiting" aria-label="等你拍板">
               !
             </span>
@@ -939,7 +935,15 @@ export function MessengerList(props: {
               {isFlagged && <FlagIcon className="mx-v2-flagged-ico" aria-label="已标记" />}
               {isMuted && <BellOffIcon className="mx-v2-muted-ico" aria-label="免打扰" />}
             </span>
-            <span className="mx-v2-row-time">{listTime(lastAt, now)}</span>
+            {isWorking ? (
+              <span className="mx-v2-row-working" aria-label="后台执行中">
+                <i />
+                <i />
+                <i />
+              </span>
+            ) : (
+              <span className="mx-v2-row-time">{listTime(lastAt, now)}</span>
+            )}
             {canArchive && (
               <SharedTooltipTrigger
                 side="right"
@@ -1810,7 +1814,7 @@ export function MessengerList(props: {
                       render={
                         <button
                           type="button"
-                          className="mx-v2-pinned-tile"
+                          className="mx-v2-pinned-tile min-w-0 gap-1.5 px-0.5 pt-2 pb-1.75"
                           data-on={isSelected || undefined}
                           data-env-id={targetEnvId}
                           onClick={() =>
@@ -1830,12 +1834,12 @@ export function MessengerList(props: {
                             {room.kind === "dm" ? (
                               <AssistantFace
                                 assistant={assistant}
-                                size={30}
+                                size={44}
                                 working={workingInRoom(room.id, targetSpace)}
                                 animate
                               />
                             ) : (
-                              <RoomFace size={30} room={room} assistants={targetSpace.assistants} />
+                              <RoomFace size={44} room={room} assistants={targetSpace.assistants} />
                             )}
                             {showEnvBadge && (
                               <span

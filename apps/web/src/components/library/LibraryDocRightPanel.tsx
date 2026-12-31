@@ -18,7 +18,7 @@ import {
   PinIcon,
   PinOffIcon,
   RefreshCwIcon,
-  Share2Icon,
+  ShareIcon,
   StarIcon,
 } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -31,6 +31,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { toastManager } from "../ui/toast";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import type { LibraryHeadingItem } from "./LibraryBlockNoteEditor";
 import { LibraryMilkdownEditor, type LibraryDocFontSize } from "./LibraryMilkdownEditor";
 import { LibraryCommentsPanel } from "./LibraryCommentsPanel";
@@ -529,24 +530,31 @@ export default function LibraryDocRightPanel(props: LibraryDocRightPanelProps) {
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          <Button
-            size="xs"
-            variant="outline"
-            data-testid="right-panel-doc-share"
-            onClick={() => {
-              const url = `${window.location.origin}/library?doc=${encodeURIComponent(doc.id)}`;
-              void navigator.clipboard?.writeText(url);
-              toastManager.add({ type: "success", title: "已复制分享链接" });
-            }}
-          >
-            <Share2Icon className="size-3" />
-            <span>分享</span>
-          </Button>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  size="icon-sm"
+                  variant="ghost-muted"
+                  aria-label="复制分享链接"
+                  data-testid="right-panel-doc-share"
+                  onClick={() => {
+                    const url = `${window.location.origin}/library?doc=${encodeURIComponent(doc.id)}`;
+                    void navigator.clipboard?.writeText(url);
+                    toastManager.add({ type: "success", title: "已复制分享链接" });
+                  }}
+                >
+                  <ShareIcon className="size-4" />
+                </Button>
+              }
+            />
+            <TooltipPopup side="bottom">复制分享链接</TooltipPopup>
+          </Tooltip>
 
           <Popover>
             <PopoverTrigger
               render={
-                <Button size="icon-xs" variant="ghost" aria-label="更多操作">
+                <Button size="icon-sm" variant="ghost-muted" aria-label="更多操作">
                   <MoreHorizontalIcon className="size-4" />
                 </Button>
               }

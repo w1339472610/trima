@@ -4313,11 +4313,10 @@ button.mx-brief-fold-title:hover {
   flex: none;
   padding: 0
     calc(
-      var(--mx-message-inset, var(--mx-inset)) + var(--mx-avatar-track) +
+      var(--mx-content-right, var(--mx-message-inset, var(--mx-inset))) +
         var(--mx-scrollbar-size, 0px)
     )
-    calc(env(safe-area-inset-bottom) + 1.25rem)
-    calc(var(--mx-message-inset, var(--mx-inset)) + var(--mx-avatar-track));
+    calc(env(safe-area-inset-bottom) + 1.25rem) var(--mx-message-inset, var(--mx-inset));
   position: relative;
 }
 
@@ -7199,8 +7198,6 @@ button.mx-brief-fold-title:hover {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
-  padding: 7px 4px 6px;
   border-radius: 9px;
   border: 1px solid transparent;
   background: transparent;
@@ -7417,7 +7414,7 @@ button.mx-brief-fold-title:hover {
   overflow-y: auto;
   overflow-x: hidden;
   padding: 6px 8px 10px;
-  gap: 2px;
+  gap: 4px;
   scrollbar-width: none;
   -ms-overflow-style: none;
 }
@@ -7478,7 +7475,7 @@ button.mx-brief-fold-title:hover {
 
 /* Demo: keep every identity in one calm circular field and separate saturated bots/groups
    from the intentionally quiet topic glyph. Overlapping avatar clusters stay frameless. */
-.mx-v2-row-avatar .mx-face:not(.mx-avatar-cluster, .mx-topic-face, .mx-channel-glyph) {
+.mx-v2-row-avatar > .mx-face:not(.mx-avatar-cluster, .mx-topic-face, .mx-channel-glyph) {
   overflow: hidden;
   border-radius: 50%;
   background: color-mix(in oklab, var(--mx-fg) 4%, var(--mx-sidebar));
@@ -7583,6 +7580,77 @@ button.mx-brief-fold-title:hover {
   font-variant-numeric: tabular-nums;
 }
 
+.mx-v2-row-working {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 11px;
+  padding: 0 1px;
+  pointer-events: none;
+}
+
+.mx-v2-row-working i {
+  width: 4.5px;
+  height: 4.5px;
+  border-radius: 50%;
+  display: block;
+  transform-origin: 50% 100%;
+  animation: mxRowWorkingHop 980ms cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+.mx-v2-row-working i:nth-child(1) {
+  background: #8b5cf6;
+}
+
+.mx-v2-row-working i:nth-child(2) {
+  background: #10b981;
+  animation-delay: 135ms;
+}
+
+.mx-v2-row-working i:nth-child(3) {
+  background: #ec4899;
+  animation-delay: 270ms;
+}
+
+.dark .mx-v2-row-working i:nth-child(1) {
+  background: #c5a3ff;
+}
+
+.dark .mx-v2-row-working i:nth-child(2) {
+  background: #6ef2b2;
+}
+
+.dark .mx-v2-row-working i:nth-child(3) {
+  background: #ff85c0;
+}
+
+@keyframes mxRowWorkingHop {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0) scale(1, 1);
+  }
+  10% {
+    transform: translateY(0.4px) scale(1.18, 0.84);
+  }
+  28% {
+    transform: translateY(-3.2px) scale(0.88, 1.14);
+  }
+  45% {
+    transform: translateY(0.3px) scale(1.12, 0.9);
+  }
+  54% {
+    transform: translateY(-0.4px) scale(0.97, 1.03);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mx-v2-row-working i {
+    animation: none;
+  }
+}
+
 .mx-v2-solve-btn {
   position: absolute;
   right: 0;
@@ -7621,7 +7689,7 @@ button.mx-brief-fold-title:hover {
   pointer-events: auto;
 }
 
-.mx-v2-row:has(.mx-v2-solve-btn):hover .mx-v2-row-time {
+.mx-v2-row:has(.mx-v2-solve-btn):hover :is(.mx-v2-row-time, .mx-v2-row-working) {
   position: absolute;
   right: 0;
   opacity: 0;
@@ -8797,11 +8865,19 @@ button.mx-brief-fold-title:hover {
   width: 100%;
   height: 100%;
   box-shadow: none;
-  background: transparent;
 }
 
 .mx-topic-channel-badge > .mx-channel-glyph {
   border-radius: 50% !important;
+  font-size: 8.5px !important;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+
+.mx-topic-channel-badge > .mx-channel-glyph[data-multi] {
+  font-size: 6.5px !important;
+  letter-spacing: -0.04em;
 }
 
 .mx-v2-row:hover .mx-topic-channel-badge {
@@ -8812,6 +8888,11 @@ button.mx-brief-fold-title:hover {
 .mx-v2-row[data-on] .mx-topic-channel-badge {
   border-color: var(--mx-row-on);
   background: var(--mx-row-on);
+}
+
+.mx-v2-row[data-on]:hover .mx-topic-channel-badge {
+  border-color: var(--mx-row-on-hover);
+  background: var(--mx-row-on-hover);
 }
 
 .mx-topic-channel-badge[data-settled] {
@@ -8898,36 +8979,6 @@ button.mx-brief-fold-title:hover {
 .mx-felt-waiting {
   background: linear-gradient(to bottom, #ff9511, #cb680c);
   color: #fff8eb;
-}
-
-.mx-felt-working {
-  width: 28px;
-  padding: 0;
-  gap: 2px;
-  background: var(--mx-surface);
-}
-
-.mx-felt-working i {
-  width: 4.5px;
-  height: 4.5px;
-  border-radius: 50%;
-  display: block;
-  transform-origin: 50% 100%;
-  animation: mxBallHop 960ms cubic-bezier(0.5, 0, 0.5, 1) infinite;
-}
-
-.mx-felt-working i:nth-child(1) {
-  background: #c5a3ff;
-}
-
-.mx-felt-working i:nth-child(2) {
-  background: #6ef2b2;
-  animation-delay: 130ms;
-}
-
-.mx-felt-working i:nth-child(3) {
-  background: #ff85c0;
-  animation-delay: 260ms;
 }
 
 @keyframes mxBallHop {
@@ -13346,13 +13397,8 @@ button.mx-botdesk-row:hover {
 }
 
 .mx-conv-main[data-focus-inline="true"] .mx-composer-tray {
-  padding-left: calc(
-    clamp(var(--mx-message-inset), calc((100% - 736px) / 2), calc(100% - 1076px)) +
-      var(--mx-avatar-track)
-  );
-  padding-right: calc(
-    var(--mx-focus-card-width) + 60px + var(--mx-avatar-track) + var(--mx-scrollbar-size, 0px)
-  );
+  padding-left: clamp(var(--mx-message-inset), calc((100% - 736px) / 2), calc(100% - 1076px));
+  padding-right: calc(var(--mx-focus-card-width) + 60px + var(--mx-scrollbar-size, 0px));
 }
 
 .mx-conv-main[data-focus-inline="true"] .mx-composer-tray [data-slot="composer-shell"] {
@@ -15888,10 +15934,10 @@ button.mx-botdesk-row:hover {
 
   /* Composer: frosted glass floating card with iOS anti-zoom font size & safe-area inset */
   .mx-composer-tray {
+    --mx-content-right: 12px;
     padding: 8px
-      calc(var(--mx-message-inset) + var(--mx-avatar-track) + var(--mx-scrollbar-size, 0px))
-      calc(env(safe-area-inset-bottom) + 12px)
-      calc(var(--mx-message-inset) + var(--mx-avatar-track));
+      calc(var(--mx-content-right, var(--mx-message-inset)) + var(--mx-scrollbar-size, 0px))
+      calc(env(safe-area-inset-bottom) + 12px) var(--mx-message-inset);
   }
 
   .mx-composer {
@@ -18183,6 +18229,7 @@ button.mx-botdesk-row:hover {
 .mx-v2-machine-group-body {
   display: flex;
   flex-direction: column;
+  gap: 4px;
 }
 
 .mx-v2-machine-group-empty {

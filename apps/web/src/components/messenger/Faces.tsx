@@ -1053,6 +1053,7 @@ export function RoomFace(props: {
       <span
         className="mx-face mx-channel-glyph"
         data-tone={customInk ? undefined : tone}
+        data-multi={isMultiChar || undefined}
         style={{
           width: size,
           height: size,
@@ -1061,6 +1062,7 @@ export function RoomFace(props: {
           ...(customInk
             ? {
                 background: `linear-gradient(145deg, color-mix(in srgb, ${customInk} 90%, #ffffff), color-mix(in srgb, ${customInk} 72%, #000000))`,
+                ...(isVeryLightHex(customInk) ? { color: "#18181b" } : {}),
               }
             : {}),
         }}

@@ -534,8 +534,9 @@ it("keeps own-message avatar to the right of the bubble without overlapping when
   expect(ownGutter.right).toBeLessThan(convRect.right - 292);
   expect(Math.abs(ownBody.left - otherBody.left)).toBeLessThanOrEqual(1);
   expect(Math.abs(ownBody.right - otherBody.right)).toBeLessThanOrEqual(1);
-  expect(Math.abs(composerShell.left - otherBody.left)).toBeLessThanOrEqual(1);
-  expect(Math.abs(composerShell.right - ownBody.right)).toBeLessThanOrEqual(1);
+  expect(Math.abs(composerShell.left - otherGutter.left)).toBeLessThanOrEqual(1);
+  expect(Math.abs(composerShell.right - ownGutter.right)).toBeLessThanOrEqual(1);
+  expect(composerShell.right).toBeLessThan(convRect.right - 292);
 });
 
 it("aligns own and assistant bubble edges without extending past the opposite avatar track", async () => {
@@ -618,6 +619,8 @@ it("aligns own and assistant bubble edges without extending past the opposite av
   const otherMsg = screen.container.querySelector('[data-chat-msg="141"]')!;
   const liveMsg = screen.container.querySelector('[data-chat-msg="142"]')!;
 
+  const ownGutter = ownMsg.querySelector(".mx-gutter")!.getBoundingClientRect();
+  const otherGutter = otherMsg.querySelector(".mx-gutter")!.getBoundingClientRect();
   const ownBody = ownMsg.querySelector(".mx-body")!.getBoundingClientRect();
   const otherBody = otherMsg.querySelector(".mx-body")!.getBoundingClientRect();
   const liveBody = liveMsg.querySelector(".mx-body")!.getBoundingClientRect();
@@ -636,8 +639,174 @@ it("aligns own and assistant bubble edges without extending past the opposite av
   expect(ownBubble.left).toBeGreaterThanOrEqual(otherBubble.left - 1);
   expect(otherBubble.right).toBeLessThanOrEqual(ownBubble.right + 1);
   expect(liveBubble.right).toBeLessThanOrEqual(ownBubble.right + 1);
-  expect(Math.abs(composerShell.left - otherBody.left)).toBeLessThanOrEqual(1);
-  expect(Math.abs(composerShell.right - ownBody.right)).toBeLessThanOrEqual(1);
+  expect(Math.abs(composerShell.left - otherGutter.left)).toBeLessThanOrEqual(1);
+  expect(Math.abs(composerShell.right - ownGutter.right)).toBeLessThanOrEqual(1);
+});
+
+it("aligns composer outer edges with left and right avatars across desktop, narrow drawer, and mobile layouts", async () => {
+  const ownMessage: MxMessage = {
+    seq: 145,
+    roomId: "dm-lead",
+    by: ME,
+    at: 2_000,
+    text: "测试输入框与左右头像对齐",
+    kind: "text",
+  };
+  const actions = makeActions();
+  const previousViewport = { width: window.innerWidth, height: window.innerHeight };
+
+  try {
+    // 1. Wide desktop conversation pane (> 600px container, > 767px viewport)
+    await page.viewport(1280, 800);
+    {
+      await using screen = await render(
+        <div className="mx-root" style={{ width: 960, height: 600 }}>
+          <div className="mx-conv-main" style={{ width: "100%", height: "100%" }}>
+            <div className="mx-scroll-wrap">
+              <div className="mx-scroll">
+                <div className="mx-scroll-inner">
+                  <MessageItem
+                    space={space}
+                    message={message}
+                    now={2_000}
+                    userName="你"
+                    actions={actions}
+                    onOpenThread={vi.fn()}
+                  />
+                  <MessageItem
+                    space={space}
+                    message={ownMessage}
+                    now={2_000}
+                    userName="你"
+                    actions={actions}
+                    onOpenThread={vi.fn()}
+                  />
+                </div>
+              </div>
+            </div>
+            <div className="mx-composer-tray">
+              <div data-slot="composer-shell" />
+            </div>
+          </div>
+        </div>,
+        { router: false },
+      );
+
+      const otherGutter = screen.container
+        .querySelector('[data-chat-msg="12"] .mx-gutter')!
+        .getBoundingClientRect();
+      const ownGutter = screen.container
+        .querySelector('[data-chat-msg="145"] .mx-gutter')!
+        .getBoundingClientRect();
+      const composerShell = screen.container
+        .querySelector(".mx-composer-tray > div")!
+        .getBoundingClientRect();
+
+      expect(Math.abs(composerShell.left - otherGutter.left)).toBeLessThanOrEqual(1);
+      expect(Math.abs(composerShell.right - ownGutter.right)).toBeLessThanOrEqual(1);
+    }
+
+    // 2. Narrow desktop thread drawer (<= 600px container, > 767px viewport)
+    {
+      await using screen = await render(
+        <div className="mx-root" style={{ width: 1280, height: 600 }}>
+          <aside className="mx-drawer" data-kind="thread" style={{ width: 440, maxWidth: "none" }}>
+            <div className="mx-scroll-wrap">
+              <div className="mx-scroll">
+                <div className="mx-scroll-inner">
+                  <MessageItem
+                    space={space}
+                    message={message}
+                    now={2_000}
+                    userName="你"
+                    actions={actions}
+                    onOpenThread={vi.fn()}
+                  />
+                  <MessageItem
+                    space={space}
+                    message={ownMessage}
+                    now={2_000}
+                    userName="你"
+                    actions={actions}
+                    onOpenThread={vi.fn()}
+                  />
+                </div>
+              </div>
+            </div>
+            <div className="mx-composer-tray">
+              <div data-slot="composer-shell" />
+            </div>
+          </aside>
+        </div>,
+        { router: false },
+      );
+
+      const otherGutter = screen.container
+        .querySelector('[data-chat-msg="12"] .mx-gutter')!
+        .getBoundingClientRect();
+      const ownGutter = screen.container
+        .querySelector('[data-chat-msg="145"] .mx-gutter')!
+        .getBoundingClientRect();
+      const composerShell = screen.container
+        .querySelector(".mx-composer-tray > div")!
+        .getBoundingClientRect();
+
+      expect(Math.abs(composerShell.left - otherGutter.left)).toBeLessThanOrEqual(1);
+      expect(Math.abs(composerShell.right - ownGutter.right)).toBeLessThanOrEqual(1);
+    }
+
+    // 3. Mobile viewport (<= 767px)
+    await page.viewport(390, 844);
+    {
+      await using screen = await render(
+        <div className="mx-root" style={{ width: "100%", height: 600 }}>
+          <div className="mx-conv-main" style={{ width: "100%", height: "100%" }}>
+            <div className="mx-scroll-wrap">
+              <div className="mx-scroll">
+                <div className="mx-scroll-inner">
+                  <MessageItem
+                    space={space}
+                    message={message}
+                    now={2_000}
+                    userName="你"
+                    actions={actions}
+                    onOpenThread={vi.fn()}
+                  />
+                  <MessageItem
+                    space={space}
+                    message={ownMessage}
+                    now={2_000}
+                    userName="你"
+                    actions={actions}
+                    onOpenThread={vi.fn()}
+                  />
+                </div>
+              </div>
+            </div>
+            <div className="mx-composer-tray">
+              <div data-slot="composer-shell" />
+            </div>
+          </div>
+        </div>,
+        { router: false },
+      );
+
+      const otherGutter = screen.container
+        .querySelector('[data-chat-msg="12"] .mx-gutter')!
+        .getBoundingClientRect();
+      const ownGutter = screen.container
+        .querySelector('[data-chat-msg="145"] .mx-gutter')!
+        .getBoundingClientRect();
+      const composerShell = screen.container
+        .querySelector(".mx-composer-tray > div")!
+        .getBoundingClientRect();
+
+      expect(Math.abs(composerShell.left - otherGutter.left)).toBeLessThanOrEqual(1);
+      expect(Math.abs(composerShell.right - ownGutter.right)).toBeLessThanOrEqual(1);
+    }
+  } finally {
+    await page.viewport(previousViewport.width, previousViewport.height);
+  }
 });
 
 it("lets bubbles fill narrow streams and floats hover actions over the top-right corner", async () => {

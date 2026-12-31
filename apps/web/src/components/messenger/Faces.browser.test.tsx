@@ -222,7 +222,78 @@ it("renders TopicChannelBadge using the real miniature avatar for DM, image, emo
     '[data-testid="text"] .mx-topic-channel-badge',
   );
   expect(textBadge?.textContent).toBe("经");
-  expect(textBadge?.querySelector(".mx-channel-glyph")).not.toBeNull();
+  const textGlyph = textBadge?.querySelector<HTMLElement>(".mx-channel-glyph");
+  expect(textGlyph).not.toBeNull();
+  expect(getComputedStyle(textGlyph!).backgroundImage).toContain("linear-gradient");
+  expect(getComputedStyle(textGlyph!).color).toBe("rgb(255, 255, 255)");
+});
+
+it("keeps text TopicChannelBadge background and ink color identical to RoomFace in light mode", async () => {
+  const defaultRoom: MxRoom = {
+    id: "ch-policy",
+    kind: "channel",
+    title: "经营管理新政策",
+    members: [ME],
+    lastAt: 0,
+    unread: 0,
+  };
+  const customInkRoom: MxRoom = {
+    id: "ch-light-ink",
+    kind: "channel",
+    title: "白底测试",
+    avatar: { kind: "text", text: "白底", ink: "#f4f4f5" },
+    members: [ME],
+    lastAt: 0,
+    unread: 0,
+  };
+
+  await using screen = await render(
+    <div>
+      <div className="mx-v2-row-avatar" data-testid="default-room">
+        <RoomFace size={36} room={defaultRoom} />
+      </div>
+      <div className="mx-v2-row-avatar" data-testid="default-badge">
+        <TopicChannelBadge room={defaultRoom} />
+      </div>
+      <div className="mx-v2-row-avatar" data-testid="light-room">
+        <RoomFace size={36} room={customInkRoom} />
+      </div>
+      <div className="mx-v2-row-avatar" data-testid="light-badge">
+        <TopicChannelBadge room={customInkRoom} />
+      </div>
+    </div>,
+    { router: false },
+  );
+
+  const roomGlyph = screen.container.querySelector<HTMLElement>(
+    '[data-testid="default-room"] .mx-channel-glyph',
+  );
+  const badgeGlyph = screen.container.querySelector<HTMLElement>(
+    '[data-testid="default-badge"] .mx-channel-glyph',
+  );
+  expect(roomGlyph).not.toBeNull();
+  expect(badgeGlyph).not.toBeNull();
+  const roomStyle = getComputedStyle(roomGlyph!);
+  const badgeStyle = getComputedStyle(badgeGlyph!);
+  expect(badgeStyle.backgroundImage).toContain("linear-gradient");
+  expect(badgeStyle.backgroundImage).toBe(roomStyle.backgroundImage);
+  expect(badgeStyle.color).toBe(roomStyle.color);
+  expect(badgeStyle.fontSize).toBe("8.5px");
+
+  const lightRoomGlyph = screen.container.querySelector<HTMLElement>(
+    '[data-testid="light-room"] .mx-channel-glyph',
+  );
+  const lightBadgeGlyph = screen.container.querySelector<HTMLElement>(
+    '[data-testid="light-badge"] .mx-channel-glyph',
+  );
+  expect(lightRoomGlyph).not.toBeNull();
+  expect(lightBadgeGlyph).not.toBeNull();
+  expect(getComputedStyle(lightRoomGlyph!).color).toBe("rgb(24, 24, 27)");
+  expect(getComputedStyle(lightBadgeGlyph!).color).toBe("rgb(24, 24, 27)");
+  expect(getComputedStyle(lightBadgeGlyph!).backgroundImage).toBe(
+    getComputedStyle(lightRoomGlyph!).backgroundImage,
+  );
+  expect(getComputedStyle(lightBadgeGlyph!).fontSize).toBe("6.5px");
 });
 
 it("defaults trima silhouette to Logo capsule eyes and adapts eye contrast for dark inks", async () => {

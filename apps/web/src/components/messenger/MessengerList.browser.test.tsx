@@ -674,23 +674,69 @@ it("keeps topic working badges on the topic row without marking its parent group
 
   const topicRow = screen.getByText("按 PRD 字段结构起草统一定义").element().closest(".mx-v2-row");
   expect(topicRow?.getAttribute("data-kind")).toBe("topic");
+  const topicAvatar = topicRow?.querySelector(".mx-v2-row-avatar");
   const topicChannelBadge = topicRow?.querySelector(".mx-topic-channel-badge");
-  const topicWorkingBadge = topicRow?.querySelector(".mx-felt-working");
+  const topicWorkingDots = topicRow?.querySelector(".mx-v2-row-top .mx-v2-row-working");
+  expect(topicAvatar).toBeInstanceOf(HTMLElement);
   expect(topicChannelBadge).toBeInstanceOf(HTMLElement);
   expect(topicChannelBadge?.textContent).toBe("经");
-  expect(topicWorkingBadge).toBeInstanceOf(HTMLElement);
-  const badgeRect = (topicChannelBadge as HTMLElement).getBoundingClientRect();
-  const workingRect = (topicWorkingBadge as HTMLElement).getBoundingClientRect();
+  expect(topicAvatar?.querySelector(".mx-felt-working")).toBeNull();
+  expect(topicAvatar?.querySelector(".mx-v2-row-working")).toBeNull();
+  expect(topicRow?.querySelector(".mx-v2-row-top .mx-v2-row-time")).toBeNull();
+  expect(topicWorkingDots).toBeInstanceOf(HTMLElement);
+  expect(topicWorkingDots?.querySelectorAll("i")).toHaveLength(3);
+  expect(getComputedStyle(topicWorkingDots as HTMLElement).backgroundColor).toBe(
+    "rgba(0, 0, 0, 0)",
+  );
+  const avatarRect = (topicAvatar as HTMLElement).getBoundingClientRect();
+  const workingRect = (topicWorkingDots as HTMLElement).getBoundingClientRect();
   expect(getComputedStyle(topicChannelBadge as HTMLElement).borderRadius).toBe("50%");
-  expect(workingRect.bottom).toBeLessThanOrEqual(badgeRect.top + 1);
+  expect(workingRect.left).toBeGreaterThan(avatarRect.right);
 
   const parentGroupRow = screen.getByText("经营管理新政策").element().closest(".mx-v2-row");
   expect(parentGroupRow).toBeInstanceOf(HTMLElement);
-  expect(parentGroupRow?.querySelector(".mx-felt-working")).toBeNull();
+  expect(parentGroupRow?.querySelector(".mx-v2-row-working")).toBeNull();
+
+  const parentGlyph = parentGroupRow?.querySelector<HTMLElement>(".mx-channel-glyph");
+  const topicBadgeGlyph = topicChannelBadge?.querySelector<HTMLElement>(".mx-channel-glyph");
+  expect(parentGlyph).not.toBeNull();
+  expect(topicBadgeGlyph).not.toBeNull();
+  expect(getComputedStyle(topicBadgeGlyph!).backgroundImage).toContain("linear-gradient");
+  expect(getComputedStyle(topicBadgeGlyph!).backgroundImage).toBe(
+    getComputedStyle(parentGlyph!).backgroundImage,
+  );
+  expect(getComputedStyle(topicBadgeGlyph!).color).toBe(getComputedStyle(parentGlyph!).color);
 
   const directGroupRow = screen.getByText("直接回复群").element().closest(".mx-v2-row");
   expect(directGroupRow).toBeInstanceOf(HTMLElement);
-  expect(directGroupRow?.querySelector(".mx-felt-working")).not.toBeNull();
+  expect(directGroupRow?.querySelector(".mx-v2-row-avatar .mx-felt-working")).toBeNull();
+  const directWorkingDots = directGroupRow?.querySelector<HTMLElement>(
+    ".mx-v2-row-top .mx-v2-row-working",
+  );
+  expect(directWorkingDots).not.toBeNull();
+  expect(directGroupRow?.querySelector(".mx-v2-row-top .mx-v2-row-time")).toBeNull();
+  expect(getComputedStyle(directWorkingDots!).borderTopWidth).toBe("0px");
+  const lightDotColors = Array.from(directWorkingDots!.querySelectorAll("i")).map(
+    (dot) => getComputedStyle(dot).backgroundColor,
+  );
+  expect(lightDotColors).toEqual(["rgb(139, 92, 246)", "rgb(16, 185, 129)", "rgb(236, 72, 153)"]);
+
+  const hadDark = document.documentElement.classList.contains("dark");
+  document.documentElement.classList.add("dark");
+  try {
+    const darkDotColors = Array.from(directWorkingDots!.querySelectorAll("i")).map(
+      (dot) => getComputedStyle(dot).backgroundColor,
+    );
+    expect(darkDotColors).toEqual([
+      "rgb(197, 163, 255)",
+      "rgb(110, 242, 178)",
+      "rgb(255, 133, 192)",
+    ]);
+  } finally {
+    if (!hadDark) {
+      document.documentElement.classList.remove("dark");
+    }
+  }
 });
 
 it("lets non-running plain and waiting topics settle via onArchiveTopic while hiding settle on running topics", async () => {
@@ -1334,4 +1380,106 @@ it("keeps pinned tiles fixed across environments with env dots and scoped active
       togglePinRoom("ch-ops", envB);
     }
   }
+});
+
+it("keeps a visible vertical gap between adjacent selected rows in both grouped and single-machine views", async () => {
+  const envA = "env-devbox" as EnvironmentId;
+  const envB = "env-g6d" as EnvironmentId;
+  const policyRoom: MxRoom = {
+    id: "ch-policy",
+    kind: "channel",
+    title: "经营管理新政策",
+    members: [ME, assistant.id],
+    lastAt: 100,
+    unread: 0,
+  };
+  const spaceWithTopic: MxSpace = {
+    assistants: [assistant],
+    rooms: [policyRoom],
+    messages: [
+      {
+        seq: 1,
+        roomId: policyRoom.id,
+        by: ME,
+        at: 100,
+        text: "汇总本次需求中 weapon 配置变更",
+        kind: "text",
+      },
+      {
+        seq: 2,
+        roomId: policyRoom.id,
+        by: assistant.id,
+        at: 120,
+        text: "我已看到转发内容",
+        kind: "answer",
+        thread: 1,
+      },
+    ],
+    now: 200,
+  };
+  const emptySpace: MxSpace = { assistants: [assistant], rooms: [], messages: [], now: 200 };
+
+  await using screen = await render(
+    <MessengerList
+      space={spaceWithTopic}
+      now={200}
+      roomId={policyRoom.id}
+      activeThreadKey={`${policyRoom.id}:1`}
+      machines={[
+        {
+          environmentId: envA,
+          label: "devbox",
+          connected: true,
+          isLocal: false,
+          space: emptySpace,
+        },
+        {
+          environmentId: envB,
+          label: "G6D0X2QYLJ",
+          connected: true,
+          isLocal: true,
+          space: spaceWithTopic,
+        },
+      ]}
+      activeEnvironmentId={envB}
+      onSwitchMachine={vi.fn()}
+      onOpenRoom={vi.fn()}
+      onOpenThread={vi.fn()}
+      onOpenSettings={vi.fn()}
+      onCreateChannel={vi.fn()}
+      onCreateAssistant={vi.fn()}
+      onDeleteRoom={vi.fn()}
+    />,
+    { router: false },
+  );
+
+  const measureAdjacentSelectedGap = () => {
+    const selectedRows = Array.from(
+      screen.container.querySelectorAll<HTMLElement>(".mx-v2-row[data-on='true']"),
+    );
+    expect(selectedRows).toHaveLength(2);
+    const firstRect = selectedRows[0]!.getBoundingClientRect();
+    const secondRect = selectedRows[1]!.getBoundingClientRect();
+    return secondRect.top - firstRect.bottom;
+  };
+
+  // Multi-machine grouped list (.mx-v2-machine-group-body) keeps a clear gap between selected rows.
+  const groupBody = screen.container.querySelector<HTMLElement>(
+    `.mx-v2-machine-group[data-env-id="${envB}"] .mx-v2-machine-group-body`,
+  );
+  expect(groupBody).not.toBeNull();
+  expect(Number.parseFloat(getComputedStyle(groupBody!).rowGap)).toBeGreaterThanOrEqual(4);
+  expect(measureAdjacentSelectedGap()).toBeGreaterThanOrEqual(3.5);
+
+  // Switching to single-machine view (.mx-v2-scroll) keeps the same consistent gap.
+  await userEvent.click(screen.getByRole("button", { name: "切换机器空间" }));
+  await userEvent.click(
+    page
+      .getByRole("menu", { name: "切换机器空间" })
+      .getByRole("menuitemradio", { name: /G6D0X2QYLJ/ }),
+  );
+  const scrollContainer = screen.container.querySelector<HTMLElement>(".mx-v2-scroll");
+  expect(scrollContainer).not.toBeNull();
+  expect(Number.parseFloat(getComputedStyle(scrollContainer!).rowGap)).toBeGreaterThanOrEqual(4);
+  expect(measureAdjacentSelectedGap()).toBeGreaterThanOrEqual(3.5);
 });

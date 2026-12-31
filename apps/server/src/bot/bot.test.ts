@@ -1061,11 +1061,13 @@ const makeBotRun = (
 function makeBotTestLayer(
   events: Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>,
   overrides: {
+    readonly baseDir?: string;
     readonly dispatch?: OrchestratorV2Shape["dispatch"];
     readonly getThreadRecords?: ThreadManagementServiceShape["getThreadRecords"];
     readonly sendToThread?: ThreadManagementServiceShape["sendToThread"];
     readonly domainEvents?: Queue.Queue<OrchestrationV2DomainEvent>;
     readonly initialProjects?: ReadonlyArray<Project>;
+    readonly initialThreadProjectIds?: Readonly<Record<string, ProjectId>>;
     readonly onProjectCreate?: (input: {
       readonly projectId: ProjectId;
       readonly workspaceRoot: string;
@@ -1085,12 +1087,30 @@ function makeBotTestLayer(
   const projects = new Map<string, Project>(
     (overrides.initialProjects ?? []).map((project) => [project.workspaceRoot, project]),
   );
-  const launchedThreadIds = new Set<string>();
-  const dispatch = overrides.dispatch ?? (() => Effect.succeed({ sequence: 0, storedEvents: [] }));
+  const launchedThreadIds = new Set<string>(Object.keys(overrides.initialThreadProjectIds ?? {}));
+  const threadProjectIds = new Map<string, ProjectId>(
+    Object.entries(overrides.initialThreadProjectIds ?? {}),
+  );
+  const rawDispatch =
+    overrides.dispatch ?? (() => Effect.succeed({ sequence: 0, storedEvents: [] }));
+  const dispatch: OrchestratorV2Shape["dispatch"] = (command) =>
+    Effect.gen(function* () {
+      const result = yield* rawDispatch(command);
+      if (command.type === "thread.fork") {
+        launchedThreadIds.add(String(command.targetThreadId));
+        const inheritedProjectId =
+          threadProjectIds.get(String(command.sourceThreadId)) ?? ProjectId.make("project:forked");
+        threadProjectIds.set(String(command.targetThreadId), inheritedProjectId);
+        if (!events.has(command.targetThreadId)) {
+          events.set(command.targetThreadId, yield* Queue.unbounded<OrchestrationV2StoredEvent>());
+        }
+      }
+      return result;
+    });
   return botLayer.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
-        ServerConfig.layerTest(process.cwd(), { prefix: "t3-bot-dispatch-" }),
+        ServerConfig.layerTest(process.cwd(), overrides.baseDir ?? { prefix: "t3-bot-dispatch-" }),
         Layer.mock(OrchestratorV2)({
           dispatch,
         }),
@@ -1146,6 +1166,7 @@ function makeBotTestLayer(
             Effect.gen(function* () {
               if (threadId === undefined) throw new Error("Bot launches must provide a thread ID");
               launchedThreadIds.add(String(threadId));
+              threadProjectIds.set(String(threadId), projectId);
               overrides.onLaunch?.({
                 threadId,
                 projectId,
@@ -1173,6 +1194,8 @@ function makeBotTestLayer(
           getThreadShell: (threadId) =>
             launchedThreadIds.has(String(threadId))
               ? Effect.succeed({
+                  projectId:
+                    threadProjectIds.get(String(threadId)) ?? ProjectId.make("project:bot"),
                   modelSelection,
                   deletedAt: null,
                 } as Effect.Success<ReturnType<ThreadManagementServiceShape["getThreadShell"]>>)
@@ -9128,6 +9151,433 @@ it.effect(
             m.channelId === "general" && m.thread === forkedRoot.seq && m.card?.kind === "answer",
         );
         expect(autoAnswer?.by).toBe(assistantB.id);
+      }).pipe(Effect.provide(layer));
+    }),
+);
+
+it.effect(
+  "forkTopic falls back to underlying thread runs when legacy task-result messages lack sourceRunId, and triggers native thread.fork with delta-only prompt",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* Effect.acquireRelease(
+          fs.makeTempDirectory({ prefix: "t3-bot-legacy-fork-" }),
+          (dir) => fs.remove(dir, { recursive: true }).pipe(Effect.ignore),
+        );
+        const botDir = path.join(baseDir, "bot");
+        const roomDir = path.join(botDir, "rooms", "c-policy");
+        yield* fs.makeDirectory(roomDir, { recursive: true });
+
+        const legacyTaskThreadId = ThreadId.make("bot:task:legacy-weapon-1");
+        const legacyProjectId = ProjectId.make("project:dev-workspace");
+        const run1Id = RunId.make("run:legacy-weapon:1");
+        const run2Id = RunId.make("run:legacy-weapon:2");
+
+        const assistants: ReadonlyArray<BotAssistant> = [lead, dev];
+        const channels = [
+          {
+            id: "c-policy",
+            name: "经营管理新政策",
+            kind: "channel",
+            createdAt: "2026-12-30T09:00:00.000Z",
+          },
+        ];
+        const tasks: ReadonlyArray<BotTask> = [
+          {
+            id: "task-weapon-1",
+            channelId: "c-policy",
+            requestSeq: 1,
+            recordSeq: 1,
+            requesterId: lead.id,
+            doerId: dev.id,
+            title: "汇总本次需求中 weapon 相关代码的全部变动",
+            brief: "对照 origin/master 梳理 weapon 相关代码改动",
+            status: "done",
+            threadId: String(legacyTaskThreadId),
+            projectId: String(legacyProjectId),
+            createdAt: "2026-12-30T10:00:00.000Z",
+            endedAt: "2026-12-30T10:06:00.000Z",
+          },
+        ];
+        const legacyMessages: ReadonlyArray<BotMessage> = [
+          {
+            seq: 1,
+            channelId: "c-policy",
+            by: lead.id,
+            text: "已直接派发开发助手在独立话题对照 origin/master 梳理 weapon 改动",
+            mentions: [dev.id],
+            card: {
+              kind: "task",
+              state: "done",
+              notes: [],
+              taskId: "task-weapon-1",
+              title: "汇总本次需求中 weapon 相关代码的全部变动",
+            },
+            createdAt: "2026-12-30T10:00:00.000Z",
+          },
+          {
+            seq: 2,
+            channelId: "c-policy",
+            by: dev.id,
+            thread: 1,
+            replyTo: 1,
+            text: "第一轮交付：app/agency_management_strategy 全部改动清单",
+            mentions: [],
+            // Intentionally omit sourceRunId to simulate pre-v0.1.66 persisted task-result messages.
+            card: {
+              kind: "task-result",
+              state: "done",
+              notes: [],
+              taskId: "task-weapon-1",
+              title: "汇总本次需求中 weapon 相关代码的全部变动",
+            },
+            createdAt: "2026-12-30T10:01:00.000Z",
+          },
+          {
+            seq: 3,
+            channelId: "c-policy",
+            by: "user",
+            thread: 1,
+            text: "只需要梳理 xxx_weapon 的变化即可",
+            mentions: [dev.id],
+            createdAt: "2026-12-30T10:03:00.000Z",
+          },
+          {
+            seq: 4,
+            channelId: "c-policy",
+            by: dev.id,
+            thread: 1,
+            replyTo: 3,
+            text: "第二轮交付：xxx_weapon 精准变动说明",
+            mentions: [],
+            // Also omit sourceRunId here.
+            card: {
+              kind: "task-result",
+              state: "done",
+              notes: [],
+              taskId: "task-weapon-1",
+              title: "汇总本次需求中 weapon 相关代码的全部变动",
+            },
+            createdAt: "2026-12-30T10:05:30.000Z",
+          },
+          {
+            seq: 5,
+            channelId: "c-policy",
+            by: "user",
+            thread: 1,
+            text: "顺便也确认下接口兼容风险",
+            mentions: [],
+            createdAt: "2026-12-30T10:07:00.000Z",
+          },
+        ];
+
+        yield* fs.writeFileString(path.join(botDir, "assistants.json"), JSON.stringify(assistants));
+        yield* fs.writeFileString(path.join(botDir, "channels.json"), JSON.stringify(channels));
+        yield* fs.writeFileString(path.join(botDir, "tasks.json"), JSON.stringify(tasks));
+        yield* fs.writeFileString(path.join(botDir, "bindings.json"), JSON.stringify({}));
+        yield* fs.writeFileString(path.join(botDir, "inbox.json"), JSON.stringify([]));
+        yield* fs.writeFileString(
+          path.join(roomDir, "log.jsonl"),
+          `${legacyMessages.map((message) => JSON.stringify({ v: 1, kind: "message", message })).join("\n")}\n`,
+        );
+
+        const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
+        const dispatchedForks: Array<
+          Extract<OrchestrationV2ServerCommand, { readonly type: "thread.fork" }>
+        > = [];
+        const launchedIds: Array<string> = [];
+        const sentPrompts: Array<{ readonly threadId: string; readonly text: string }> = [];
+
+        const threadRuns: ReadonlyArray<OrchestrationV2Run> = [
+          {
+            ...makeBotRun(legacyTaskThreadId, MessageId.make("legacy:m1"), "completed"),
+            id: run1Id,
+            ordinal: 1,
+            requestedAt: DateTime.makeUnsafe("2026-12-30T10:00:01.000Z"),
+            startedAt: DateTime.makeUnsafe("2026-12-30T10:00:02.000Z"),
+            completedAt: DateTime.makeUnsafe("2026-12-30T10:00:58.000Z"),
+          },
+          {
+            ...makeBotRun(legacyTaskThreadId, MessageId.make("legacy:m2"), "completed"),
+            id: run2Id,
+            ordinal: 2,
+            requestedAt: DateTime.makeUnsafe("2026-12-30T10:03:01.000Z"),
+            startedAt: DateTime.makeUnsafe("2026-12-30T10:03:02.000Z"),
+            completedAt: DateTime.makeUnsafe("2026-12-30T10:05:28.000Z"),
+          },
+        ];
+
+        const layer = makeBotTestLayer(events, {
+          baseDir,
+          initialThreadProjectIds: {
+            [String(legacyTaskThreadId)]: legacyProjectId,
+          },
+          dispatch: (command) => {
+            if (command.type === "thread.fork") {
+              dispatchedForks.push(command);
+            }
+            return Effect.succeed({ sequence: 0, storedEvents: [] });
+          },
+          getThreadRecords: (threadId) =>
+            Effect.succeed({
+              runs: String(threadId) === String(legacyTaskThreadId) ? threadRuns : [],
+              turnItems: [],
+            } as unknown as OrchestrationV2ThreadProjection),
+          onLaunch: ({ threadId }) => {
+            launchedIds.push(String(threadId));
+          },
+          sendToThread: ({ threadId, messageId, text }) => {
+            sentPrompts.push({ threadId: String(threadId), text });
+            return Effect.succeed({
+              message: { attachments: [] },
+              delivery: "started",
+              run: makeBotRun(threadId, messageId, "running"),
+            } as unknown as ThreadManagementSendResult);
+          },
+        });
+
+        yield* Effect.gen(function* () {
+          const bot = yield* Bot;
+          const waitFor = (
+            predicate: (snapshot: Effect.Success<Bot["Service"]["snapshot"]>) => boolean,
+          ) =>
+            Effect.gen(function* () {
+              const initial = yield* bot.snapshot;
+              if (predicate(initial)) return initial;
+              return yield* bot.streamChanges.pipe(
+                Stream.filter(predicate),
+                Stream.take(1),
+                Stream.runHead,
+                Effect.flatMap(
+                  Option.match({ onNone: () => bot.snapshot, onSome: Effect.succeed }),
+                ),
+              );
+            });
+
+          // 1. Mid-topic fork at seq 3 (after dev's first reply #2, before #4) must match run1Id by timestamp.
+          const midFork = yield* bot.command({
+            type: "forkTopic",
+            channelId: "c-policy",
+            threadSeq: 1,
+            cutoffSeq: 3,
+            clientRef: "legacy-mid-fork",
+          });
+          const midRoot = midFork.messages.find((m) => m.clientRef === "legacy-mid-fork")!;
+          expect(midRoot.forwardedBundle?.forkSources?.[dev.id]).toEqual({
+            threadId: String(legacyTaskThreadId),
+            runId: String(run1Id),
+            seenUpToSeq: 2,
+          });
+          // Lead's task dispatch card (#1) must NOT create a bogus fork anchor for lead.
+          expect(midRoot.forwardedBundle?.forkSources?.[lead.id]).toBeUndefined();
+
+          // 2. Full-topic fork at seq 5 (after dev's latest reply #4 + trailing user note #5) matches run2Id.
+          const fullFork = yield* bot.command({
+            type: "forkTopic",
+            channelId: "c-policy",
+            threadSeq: 1,
+            cutoffSeq: 5,
+            clientRef: "legacy-full-fork",
+          });
+          const fullRoot = fullFork.messages.find((m) => m.clientRef === "legacy-full-fork")!;
+          expect(fullRoot.forwardedBundle?.forkSources?.[dev.id]).toEqual({
+            threadId: String(legacyTaskThreadId),
+            runId: String(run2Id),
+            seenUpToSeq: 4,
+          });
+
+          // 3. Mentioning dev in the forked topic must dispatch native thread.fork, NOT launch a fresh thread,
+          //    mark the bundle as forked, and send only the unseen delta (#5) rather than the full 1..4 history.
+          yield* bot.command({
+            type: "postMessage",
+            channelId: "c-policy",
+            thread: fullRoot.seq,
+            text: `@${dev.name} 你好`,
+          });
+          const afterMention = yield* waitFor((snapshot) =>
+            snapshot.bindings.some(
+              (b) =>
+                b.channelId === "c-policy" &&
+                b.assistantId === dev.id &&
+                b.thread === fullRoot.seq &&
+                b.lastSeenSeq !== undefined,
+            ),
+          );
+          const updatedRoot = afterMention.messages.find(
+            (m) => m.channelId === "c-policy" && m.seq === fullRoot.seq,
+          )!;
+          expect(updatedRoot.forwardedBundle?.forked).toBe(true);
+          expect(updatedRoot.forwardedBundle?.forkSources?.[dev.id]?.forked).toBe(true);
+          expect(dispatchedForks).toHaveLength(1);
+          expect(dispatchedForks[0]!.sourceThreadId).toBe(legacyTaskThreadId);
+          expect(dispatchedForks[0]!.sourcePoint).toEqual({ type: "run", runId: run2Id });
+          expect(launchedIds).toHaveLength(0);
+
+          expect(sentPrompts).toHaveLength(1);
+          expect(sentPrompts[0]!.threadId).toBe(String(dispatchedForks[0]!.targetThreadId));
+          expect(sentPrompts[0]!.text).toContain("顺便也确认下接口兼容风险");
+          expect(sentPrompts[0]!.text).not.toContain("app/agency_management_strategy");
+          expect(sentPrompts[0]!.text).not.toContain("xxx_weapon 精准变动说明");
+        }).pipe(Effect.provide(layer));
+      }).pipe(Effect.provide(NodeServices.layer)),
+    ),
+);
+
+it.effect(
+  "forkTopic resolves outer-channel binding for main-timeline root replies, omits quoted history when fully seen, and stamps sourceRunId on chat_report",
+  () =>
+    Effect.gen(function* () {
+      const events = new Map<ThreadId, Queue.Queue<OrchestrationV2StoredEvent>>();
+      const dispatchedForks: Array<
+        Extract<OrchestrationV2ServerCommand, { readonly type: "thread.fork" }>
+      > = [];
+      const sentPrompts: Array<{ readonly threadId: string; readonly text: string }> = [];
+      const layer = makeBotTestLayer(events, {
+        dispatch: (command) => {
+          if (command.type === "thread.fork") {
+            dispatchedForks.push(command);
+          }
+          return Effect.succeed({ sequence: 0, storedEvents: [] });
+        },
+        sendToThread: ({ threadId, messageId, text }) => {
+          sentPrompts.push({ threadId: String(threadId), text });
+          return Effect.succeed({
+            message: { attachments: [] },
+            delivery: "started",
+            run: makeBotRun(threadId, messageId, "running"),
+          } as unknown as ThreadManagementSendResult);
+        },
+      });
+
+      yield* Effect.gen(function* () {
+        const bot = yield* Bot;
+        const waitFor = (
+          predicate: (snapshot: Effect.Success<Bot["Service"]["snapshot"]>) => boolean,
+        ) =>
+          Effect.gen(function* () {
+            const initial = yield* bot.snapshot;
+            if (predicate(initial)) return initial;
+            return yield* bot.streamChanges.pipe(
+              Stream.filter(predicate),
+              Stream.take(1),
+              Stream.runHead,
+              Effect.flatMap(Option.match({ onNone: () => bot.snapshot, onSome: Effect.succeed })),
+            );
+          });
+
+        const base = yield* bot.snapshot;
+        const leadAssistant = base.assistants[0]!;
+        const devAssistant = base.assistants.find((a) => a.id !== leadAssistant.id)!;
+
+        // 1. Main-timeline reply from leadAssistant becomes the root of a topic; forking it must resolve
+        //    the outer-channel bindingKey(general, leadAssistant.id, undefined).
+        const posted = yield* bot.command({
+          type: "postMessage",
+          channelId: "general",
+          text: `@${leadAssistant.name} 给个方案结论`,
+        });
+        const leadOuterBinding = posted.bindings.find(
+          (b) =>
+            b.channelId === "general" &&
+            b.assistantId === leadAssistant.id &&
+            b.thread === undefined,
+        )!;
+        const leadOuterThreadId = ThreadId.make(leadOuterBinding.threadId);
+        const leadMainReply = posted.messages.find(
+          (m) =>
+            m.channelId === "general" &&
+            m.thread === undefined &&
+            m.by === leadAssistant.id &&
+            m.card?.kind === "answer",
+        )!;
+        yield* Queue.offer(events.get(leadOuterThreadId)!, {
+          sequence: 1,
+          event: {
+            id: EventId.make("end:outer-root-reply"),
+            occurredAt: at,
+            threadId: leadOuterThreadId,
+            type: "run.updated",
+            payload: makeBotRun(leadOuterThreadId, MessageId.make("bot:outer-root"), "completed"),
+          },
+        } as unknown as OrchestrationV2StoredEvent);
+        const settledMain = yield* waitFor(
+          (snapshot) =>
+            snapshot.messages.find((m) => m.channelId === "general" && m.seq === leadMainReply.seq)
+              ?.card?.state === "done",
+        );
+        const settledMainReply = settledMain.messages.find(
+          (m) => m.channelId === "general" && m.seq === leadMainReply.seq,
+        )!;
+        expect(settledMainReply.sourceRunId).toBeDefined();
+
+        const forked = yield* bot.command({
+          type: "forkTopic",
+          channelId: "general",
+          threadSeq: settledMainReply.seq,
+          cutoffSeq: settledMainReply.seq,
+          clientRef: "outer-root-fork",
+        });
+        const forkedRoot = forked.messages.find((m) => m.clientRef === "outer-root-fork")!;
+        expect(forkedRoot.forwardedBundle?.forkSources?.[leadAssistant.id]).toEqual({
+          threadId: leadOuterBinding.threadId,
+          runId: settledMainReply.sourceRunId,
+          seenUpToSeq: settledMainReply.seq,
+        });
+
+        // Follow up directly in the forked topic: native fork succeeds and skips <quoted_room_history> completely.
+        const promptsBefore = sentPrompts.length;
+        yield* bot.command({
+          type: "postMessage",
+          channelId: "general",
+          thread: forkedRoot.seq,
+          text: "继续细化第一步",
+        });
+        yield* waitFor((snapshot) =>
+          snapshot.bindings.some(
+            (b) =>
+              b.channelId === "general" &&
+              b.assistantId === leadAssistant.id &&
+              b.thread === forkedRoot.seq &&
+              b.lastSeenSeq !== undefined,
+          ),
+        );
+        expect(dispatchedForks).toHaveLength(1);
+        expect(dispatchedForks[0]!.sourceThreadId).toBe(leadOuterThreadId);
+        expect(sentPrompts.length).toBeGreaterThan(promptsBefore);
+        expect(sentPrompts.at(-1)!.text).not.toContain("<quoted_room_history>");
+
+        // 2. chat_report inside a running task stamps sourceRunId on the task-report message.
+        yield* bot.command({
+          type: "postMessage",
+          channelId: "general",
+          text: `@${leadAssistant.name} 派个排查任务`,
+        });
+        yield* bot.startTask(leadOuterBinding.threadId, {
+          title: "阶段汇报 sourceRunId 验证",
+          brief: "汇报进度",
+          say: `交给 ${devAssistant.name}`,
+          assistant: devAssistant.id,
+          channel: "general",
+        });
+        const afterTaskLaunch = yield* waitFor((snapshot) =>
+          snapshot.tasks.some(
+            (task) => task.title === "阶段汇报 sourceRunId 验证" && task.threadId !== null,
+          ),
+        );
+        const runningTask = afterTaskLaunch.tasks.find(
+          (task) => task.title === "阶段汇报 sourceRunId 验证",
+        )!;
+        yield* bot.reportTask(runningTask.threadId!, "已完成阶段排查", false);
+        const afterReport = yield* bot.snapshot;
+        const reportMsg = afterReport.messages.find(
+          (m) =>
+            m.channelId === "general" &&
+            m.thread === runningTask.recordSeq &&
+            m.card?.kind === "task-report",
+        );
+        expect(reportMsg?.sourceRunId).toBeDefined();
       }).pipe(Effect.provide(layer));
     }),
 );

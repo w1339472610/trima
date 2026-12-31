@@ -28,7 +28,7 @@ import {
   PlusIcon,
   RotateCcwIcon,
   SearchIcon,
-  Share2Icon,
+  ShareIcon,
   StarIcon,
   Trash2Icon,
   UploadIcon,
@@ -943,45 +943,59 @@ export function LibraryPage(props: { readonly initialDocId?: string | undefined 
               </span>
             </div>
 
-            <div className="flex shrink-0 items-center gap-1.5">
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label="在右侧边栏打开"
-                data-testid="library-open-right-panel"
-                onClick={() => {
-                  if (!environmentId) return;
-                  const ref = globalRightPanelRef(environmentId);
-                  openLibraryDocInRightPanel(ref, {
-                    docId: activeDoc.id,
-                    title: activeDoc.title || "未命名文档",
-                  });
-                  void navigate({ to: "/" });
-                }}
-              >
-                <PanelRightOpenIcon className="size-4" />
-              </Button>
+            <div className="flex shrink-0 items-center gap-1">
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      size="icon-sm"
+                      variant="ghost-muted"
+                      aria-label="在右侧边栏打开"
+                      data-testid="library-open-right-panel"
+                      onClick={() => {
+                        if (!environmentId) return;
+                        const ref = globalRightPanelRef(environmentId);
+                        openLibraryDocInRightPanel(ref, {
+                          docId: activeDoc.id,
+                          title: activeDoc.title || "未命名文档",
+                        });
+                        void navigate({ to: "/" });
+                      }}
+                    >
+                      <PanelRightOpenIcon className="size-4" />
+                    </Button>
+                  }
+                />
+                <TooltipPopup side="bottom">在右侧边栏打开</TooltipPopup>
+              </Tooltip>
 
-              <Button
-                size="sm"
-                variant="outline"
-                data-testid="library-share-btn"
-                onClick={() => {
-                  const url = `${window.location.origin}/library?doc=${encodeURIComponent(activeDoc.id)}`;
-                  void navigator.clipboard?.writeText(url);
-                  toastManager.add({ type: "success", title: "已复制分享链接" });
-                }}
-              >
-                <Share2Icon className="size-3.5" />
-                <span>分享</span>
-              </Button>
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      size="icon-sm"
+                      variant="ghost-muted"
+                      aria-label="复制分享链接"
+                      data-testid="library-share-btn"
+                      onClick={() => {
+                        const url = `${window.location.origin}/library?doc=${encodeURIComponent(activeDoc.id)}`;
+                        void navigator.clipboard?.writeText(url);
+                        toastManager.add({ type: "success", title: "已复制分享链接" });
+                      }}
+                    >
+                      <ShareIcon className="size-4" />
+                    </Button>
+                  }
+                />
+                <TooltipPopup side="bottom">复制分享链接</TooltipPopup>
+              </Tooltip>
 
               <Popover>
                 <PopoverTrigger
                   render={
                     <Button
                       size="icon-sm"
-                      variant="ghost"
+                      variant="ghost-muted"
                       aria-label="更多操作"
                       data-testid="library-more-trigger"
                     >
