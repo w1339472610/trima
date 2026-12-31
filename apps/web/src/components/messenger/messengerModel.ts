@@ -89,6 +89,8 @@ export interface MxRoom {
   muted?: boolean;
   flagged?: boolean;
   lastAt: number;
+  /** Highest message seq already marked read on the server for this room. */
+  readSeq?: number;
   unread: number;
   /** Unread messages in this room that explicitly `@` the user (`mentions.includes("user")`). */
   unreadMentions?: number;

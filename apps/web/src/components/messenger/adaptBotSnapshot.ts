@@ -386,6 +386,7 @@ export function adaptBotSnapshot(snapshot: BotSnapshot, now: number): MxSpace {
       ...(channel.muted === true ? { muted: true } : {}),
       ...(channel.flagged === true ? { flagged: true } : {}),
       lastAt: lastAtByRoom.get(channel.id) ?? parseTime(channel.createdAt, now),
+      readSeq: channel.readSeq ?? 0,
       unread: unreadByRoom.get(channel.id) ?? 0,
       ...((unreadMentionsByRoom.get(channel.id) ?? 0) > 0
         ? { unreadMentions: unreadMentionsByRoom.get(channel.id)! }

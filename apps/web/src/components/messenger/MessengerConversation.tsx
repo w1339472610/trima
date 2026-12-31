@@ -7,7 +7,6 @@ import {
 } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import {
-  ArrowDownIcon,
   ChevronLeftIcon,
   EllipsisIcon,
   ImageIcon,
@@ -41,6 +40,7 @@ import { scheduleLabel } from "../settings/scheduledTasksSettings.logic";
 import { useFlash } from "./messengerContext";
 import { RoomFace, AssistantFace } from "./Faces";
 import { BotSelectionToolbar } from "./BotSelectionToolbar";
+import { ChatJumpPills, type JumpAlign, useChatJumpPills } from "./ChatJumpPills";
 import { LoadEarlierMessages } from "./LoadEarlierMessages";
 import { ForwardMessagesDialog, MultiSelectActionBar } from "./ForwardedBundleCard";
 import { MessageItem, Star } from "./MessageItem";
@@ -546,6 +546,7 @@ export function MessengerConversation(props: {
   };
 
   const pendingJumpSeqRef = useRef<number | null>(null);
+  const pendingJumpAlignRef = useRef<JumpAlign>("center");
   const jumpFlashTimerRef = useRef<number | null>(null);
   const jumpFlashElRef = useRef<HTMLElement | null>(null);
 
@@ -560,9 +561,9 @@ export function MessengerConversation(props: {
     }
   };
 
-  const highlightAndScrollTo = (target: HTMLElement) => {
+  const highlightAndScrollTo = (target: HTMLElement, align: JumpAlign = "center") => {
     pauseFollowing();
-    target.scrollIntoView({ block: "center", behavior: "smooth" });
+    target.scrollIntoView({ block: align === "top" ? "start" : "center", behavior: "smooth" });
     clearJumpFlash();
     void target.offsetWidth;
     target.dataset.jumpFlash = "true";
@@ -574,7 +575,7 @@ export function MessengerConversation(props: {
     }, 1800);
   };
 
-  const focusMessage = (seq?: number) => {
+  const focusMessage = (seq?: number, align: JumpAlign = "center") => {
     if (seq === undefined) {
       scrollToBottom();
       return;
@@ -583,10 +584,11 @@ export function MessengerConversation(props: {
     const existing = scrollElement?.querySelector<HTMLElement>(`[data-chat-msg="${seq}"]`);
     if (existing !== null && existing !== undefined) {
       pendingJumpSeqRef.current = null;
-      highlightAndScrollTo(existing);
+      highlightAndScrollTo(existing, align);
       return;
     }
     pendingJumpSeqRef.current = seq;
+    pendingJumpAlignRef.current = align;
     void revealSeq(seq).then((found) => {
       if (!found && pendingJumpSeqRef.current === seq) {
         pendingJumpSeqRef.current = null;
@@ -605,9 +607,10 @@ export function MessengerConversation(props: {
     if (seq === null || scrollElement === null || visibleMain.length === 0) return;
     const target = scrollElement.querySelector<HTMLElement>(`[data-chat-msg="${seq}"]`);
     if (target === null) return;
+    const align = pendingJumpAlignRef.current;
     pendingJumpSeqRef.current = null;
     pauseFollowing();
-    target.scrollIntoView({ block: "center", behavior: "smooth" });
+    target.scrollIntoView({ block: align === "top" ? "start" : "center", behavior: "smooth" });
     if (jumpFlashTimerRef.current !== null) {
       window.clearTimeout(jumpFlashTimerRef.current);
       jumpFlashTimerRef.current = null;
@@ -639,6 +642,25 @@ export function MessengerConversation(props: {
       }
     };
   }, []);
+
+  const allRoomMessages = space.messages.filter((candidate) => candidate.roomId === room.id);
+  const jumpPills = useChatJumpPills({
+    scopeKey: room.id,
+    scrollElement,
+    isAway,
+    messages: main,
+    visibleMessages: visibleMain,
+    allRoomMessages,
+    activeThreadSeq: props.activeThreadSeq,
+    initialReadSeq: room.readSeq,
+    initialUnreadCount: room.unread,
+    assistants: space.assistants,
+    foldedChoiceSeqs: folds.on,
+    topInset: 56,
+    bottomInset: 80,
+    onJumpToSeq: (seq, align) => focusMessage(seq, align),
+    onScrollToBottom: scrollToBottom,
+  });
 
   let sub: ReactNode;
   if (live !== undefined) {
@@ -957,17 +979,7 @@ export function MessengerConversation(props: {
             ) : null}
           </PopoverPopup>
         </Popover>
-        {isAway && (
-          <button
-            type="button"
-            className="mx-to-bottom"
-            onClick={() => scrollToBottom()}
-            aria-label="回到最新消息"
-          >
-            <ArrowDownIcon className="size-3.5" />
-            <span>回到最新</span>
-          </button>
-        )}
+        <ChatJumpPills controller={jumpPills} />
       </div>
       {selecting ? (
         <MultiSelectActionBar

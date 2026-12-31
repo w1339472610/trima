@@ -692,6 +692,10 @@ it("aligns composer outer edges with left and right avatars across desktop, narr
         { router: false },
       );
 
+      const scrollInner = screen.container
+        .querySelector(".mx-scroll-inner")!
+        .getBoundingClientRect();
+      const convMain = screen.container.querySelector(".mx-conv-main")!.getBoundingClientRect();
       const otherGutter = screen.container
         .querySelector('[data-chat-msg="12"] .mx-gutter')!
         .getBoundingClientRect();
@@ -702,8 +706,179 @@ it("aligns composer outer edges with left and right avatars across desktop, narr
         .querySelector(".mx-composer-tray > div")!
         .getBoundingClientRect();
 
+      // Wide desktop caps both message lane and composer to --chat-content-max-width (736px) and centers them.
+      expect(scrollInner.width).toBeLessThanOrEqual(737);
+      expect(Math.abs(composerShell.width - scrollInner.width)).toBeLessThanOrEqual(1);
+      expect(
+        Math.abs(composerShell.left - convMain.left - (convMain.right - composerShell.right)),
+      ).toBeLessThanOrEqual(1);
       expect(Math.abs(composerShell.left - otherGutter.left)).toBeLessThanOrEqual(1);
       expect(Math.abs(composerShell.right - ownGutter.right)).toBeLessThanOrEqual(1);
+    }
+
+    // 1b. Standalone wide topic drawer also caps and centers both message lane and composer
+    {
+      await using screen = await render(
+        <div className="mx-root" style={{ width: 1200, height: 600 }}>
+          <div className="mx-conv" data-topic-session="true" style={{ width: "100%" }}>
+            <aside className="mx-drawer" data-kind="thread">
+              <div className="mx-scroll-wrap">
+                <div className="mx-scroll">
+                  <div className="mx-scroll-inner">
+                    <MessageItem
+                      space={space}
+                      message={message}
+                      now={2_000}
+                      userName="你"
+                      actions={actions}
+                      inThread
+                      onOpenThread={vi.fn()}
+                    />
+                    <MessageItem
+                      space={space}
+                      message={ownMessage}
+                      now={2_000}
+                      userName="你"
+                      actions={actions}
+                      inThread
+                      onOpenThread={vi.fn()}
+                    />
+                  </div>
+                </div>
+              </div>
+              <div className="mx-composer-tray">
+                <div data-slot="composer-shell" />
+              </div>
+            </aside>
+          </div>
+        </div>,
+        { router: false },
+      );
+
+      const drawerRect = screen.container.querySelector(".mx-drawer")!.getBoundingClientRect();
+      const scrollInner = screen.container
+        .querySelector(".mx-scroll-inner")!
+        .getBoundingClientRect();
+      const otherGutter = screen.container
+        .querySelector('[data-chat-msg="12"] .mx-gutter')!
+        .getBoundingClientRect();
+      const ownGutter = screen.container
+        .querySelector('[data-chat-msg="145"] .mx-gutter')!
+        .getBoundingClientRect();
+      const composerShell = screen.container
+        .querySelector(".mx-composer-tray > div")!
+        .getBoundingClientRect();
+
+      expect(scrollInner.width).toBeLessThanOrEqual(737);
+      expect(Math.abs(composerShell.width - scrollInner.width)).toBeLessThanOrEqual(1);
+      expect(
+        Math.abs(composerShell.left - drawerRect.left - (drawerRect.right - composerShell.right)),
+      ).toBeLessThanOrEqual(1);
+      expect(Math.abs(composerShell.left - otherGutter.left)).toBeLessThanOrEqual(1);
+      expect(Math.abs(composerShell.right - ownGutter.right)).toBeLessThanOrEqual(1);
+    }
+
+    // 1c. Ultra-wide pane with inline focus card stays capped at --chat-content-max-width and respects data-chat-width
+    {
+      const previousChatWidth = document.documentElement.dataset.chatWidth;
+      const styleEl = document.createElement("style");
+      styleEl.textContent = appStyles;
+      document.head.append(styleEl);
+      try {
+        await using screen = await render(
+          <div className="mx-root" style={{ width: 1600, height: 600 }}>
+            <div
+              className="mx-conv-main"
+              data-focus-inline="true"
+              style={{ width: 1600, height: 600 }}
+            >
+              <div className="mx-scroll-wrap">
+                <div className="mx-scroll">
+                  <div className="mx-scroll-inner">
+                    <MessageItem
+                      space={space}
+                      message={message}
+                      now={2_000}
+                      userName="你"
+                      actions={actions}
+                      onOpenThread={vi.fn()}
+                    />
+                    <MessageItem
+                      space={space}
+                      message={ownMessage}
+                      now={2_000}
+                      userName="你"
+                      actions={actions}
+                      onOpenThread={vi.fn()}
+                    />
+                  </div>
+                </div>
+              </div>
+              <div className="mx-composer-tray">
+                <div data-slot="composer-shell" />
+              </div>
+            </div>
+          </div>,
+          { router: false },
+        );
+
+        const scrollInner = screen.container
+          .querySelector(".mx-scroll-inner")!
+          .getBoundingClientRect();
+        const otherGutter = screen.container
+          .querySelector('[data-chat-msg="12"] .mx-gutter')!
+          .getBoundingClientRect();
+        const ownGutter = screen.container
+          .querySelector('[data-chat-msg="145"] .mx-gutter')!
+          .getBoundingClientRect();
+        const composerShell = screen.container
+          .querySelector(".mx-composer-tray > div")!
+          .getBoundingClientRect();
+
+        expect(scrollInner.width).toBeLessThanOrEqual(737);
+        expect(Math.abs(composerShell.left - otherGutter.left)).toBeLessThanOrEqual(1);
+        expect(Math.abs(composerShell.right - ownGutter.right)).toBeLessThanOrEqual(1);
+
+        // Switching to wide chat width expands both lane and composer together while keeping avatar alignment
+        document.documentElement.dataset.chatWidth = "wide";
+        const wideShell = screen.container
+          .querySelector(".mx-composer-tray > div")!
+          .getBoundingClientRect();
+        const wideOtherGutter = screen.container
+          .querySelector('[data-chat-msg="12"] .mx-gutter')!
+          .getBoundingClientRect();
+        const wideOwnGutter = screen.container
+          .querySelector('[data-chat-msg="145"] .mx-gutter')!
+          .getBoundingClientRect();
+
+        expect(wideShell.width).toBeGreaterThan(1000);
+        expect(wideShell.width).toBeLessThanOrEqual(1153);
+        expect(Math.abs(wideShell.left - wideOtherGutter.left)).toBeLessThanOrEqual(1);
+        expect(Math.abs(wideShell.right - wideOwnGutter.right)).toBeLessThanOrEqual(1);
+
+        // Switching to full chat width fills the available space left of the inline focus card
+        document.documentElement.dataset.chatWidth = "full";
+        const fullShell = screen.container
+          .querySelector(".mx-composer-tray > div")!
+          .getBoundingClientRect();
+        const fullOtherGutter = screen.container
+          .querySelector('[data-chat-msg="12"] .mx-gutter')!
+          .getBoundingClientRect();
+        const fullOwnGutter = screen.container
+          .querySelector('[data-chat-msg="145"] .mx-gutter')!
+          .getBoundingClientRect();
+
+        expect(fullShell.width).toBeGreaterThan(1153);
+        expect(Math.abs(fullShell.left - fullOtherGutter.left)).toBeLessThanOrEqual(1);
+        expect(Math.abs(fullShell.right - fullOwnGutter.right)).toBeLessThanOrEqual(1);
+      } finally {
+        styleEl.remove();
+        if (previousChatWidth === undefined) {
+          delete document.documentElement.dataset.chatWidth;
+        } else {
+          document.documentElement.dataset.chatWidth = previousChatWidth;
+        }
+      }
     }
 
     // 2. Narrow desktop thread drawer (<= 600px container, > 767px viewport)
