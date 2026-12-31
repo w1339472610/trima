@@ -74,6 +74,8 @@ function SpaceRoomFocusBanner(props: {
           shape={primary.face.avatarShape}
           color={primary.face.avatarInk}
           eyes={primary.face.avatarEyes}
+          image={primary.face.avatarImage}
+          emoji={primary.face.avatarEmoji}
           size={24}
         />
         <View className="min-w-0 flex-1 gap-0.5">

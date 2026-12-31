@@ -130,6 +130,8 @@ export function SpaceForwardedBundleCard(props: {
                     shape={id === "user" ? "orb" : (assistant?.avatarShape ?? null)}
                     color={id === "user" ? "#6366f1" : (assistant?.avatarInk ?? null)}
                     eyes={id === "user" ? "happy" : (assistant?.avatarEyes ?? null)}
+                    image={id === "user" ? null : assistant?.avatarImage}
+                    emoji={id === "user" ? null : assistant?.avatarEmoji}
                     size={18}
                   />
                 </View>
@@ -282,6 +284,8 @@ export function SpaceForwardedBundleSheet({
                       shape={isUser ? "orb" : (assistant?.avatarShape ?? null)}
                       color={isUser ? "#6366f1" : (assistant?.avatarInk ?? null)}
                       eyes={isUser ? "happy" : (assistant?.avatarEyes ?? null)}
+                      image={isUser ? null : assistant?.avatarImage}
+                      emoji={isUser ? null : assistant?.avatarEmoji}
                       size={28}
                     />
                   </View>

@@ -1,3 +1,4 @@
+import { PreviewEyes } from "./PreviewEyes";
 import type { BotAvatarEyes, BotAvatarShape } from "@t3tools/contracts";
 import { useId } from "react";
 import Svg, {
@@ -60,13 +61,21 @@ function shadeHex(hex: string, amount: number): string {
   );
 }
 
-function isDarkHex(hex: string): boolean {
+export function isDarkHex(hex: string): boolean {
   const rgb = parseHex(hex);
   if (!rgb) return false;
   return (rgb[0] * 299 + rgb[1] * 587 + rgb[2] * 114) / 1000 < 95;
 }
 
-function StyledEyes64(props: {
+function StyledEyes64(props: Parameters<typeof StyledEyes64Art>[0]) {
+  return (
+    <PreviewEyes cy={props.cy} distance={1.8}>
+      <StyledEyes64Art {...props} />
+    </PreviewEyes>
+  );
+}
+
+function StyledEyes64Art(props: {
   readonly eyes: BotAvatarEyes;
   readonly cy: number;
   readonly ink?: string;
@@ -77,6 +86,69 @@ function StyledEyes64(props: {
   const { eyes, cy, ink = "#18181b", dx = 0, dy = 0, scale = 1 } = props;
   const cx1 = 32 - 7.5 * scale;
   const cx2 = 32 + 7.5 * scale;
+
+  if (eyes === "trima") {
+    return (
+      <G fill={ink}>
+        <Rect
+          x={cx1 - 3.3 * scale}
+          y={cy - 6.1 * scale}
+          width={6.6 * scale}
+          height={12.2 * scale}
+          rx={3.3 * scale}
+        />
+        <Rect
+          x={cx2 - 3.5 * scale}
+          y={cy - 6.1 * scale}
+          width={7.0 * scale}
+          height={12.6 * scale}
+          rx={3.5 * scale}
+        />
+      </G>
+    );
+  }
+  if (eyes === "glossy") {
+    const glint = ink === "#f8fafc" ? "#18181b" : "#ffffff";
+    return (
+      <G>
+        <Ellipse cx={cx1} cy={cy} rx={4.4 * scale} ry={5.5 * scale} fill={ink} />
+        <Ellipse cx={cx2} cy={cy} rx={4.4 * scale} ry={5.5 * scale} fill={ink} />
+        <Circle cx={cx1 - 1.4 * scale} cy={cy - 1.9 * scale} r={1.8 * scale} fill={glint} />
+        <Circle cx={cx2 - 1.4 * scale} cy={cy - 1.9 * scale} r={1.8 * scale} fill={glint} />
+        <Circle cx={cx1 + 1.6 * scale} cy={cy + 1.8 * scale} r={0.9 * scale} fill={glint} />
+        <Circle cx={cx2 + 1.6 * scale} cy={cy + 1.8 * scale} r={0.9 * scale} fill={glint} />
+      </G>
+    );
+  }
+  if (eyes === "calm") {
+    return (
+      <G fill="none" stroke={ink} strokeWidth={3 * scale} strokeLinecap="round">
+        <Path
+          d={`M${cx1 - 4.6 * scale} ${cy - 1.2 * scale} Q${cx1} ${cy + 4.4 * scale} ${cx1 + 4.6 * scale} ${cy - 1.2 * scale}`}
+        />
+        <Path
+          d={`M${cx2 - 4.6 * scale} ${cy - 1.2 * scale} Q${cx2} ${cy + 4.4 * scale} ${cx2 + 4.6 * scale} ${cy - 1.2 * scale}`}
+        />
+      </G>
+    );
+  }
+  if (eyes === "side") {
+    const glint = ink === "#f8fafc" ? "#18181b" : "#ffffff";
+    return (
+      <G>
+        <Path
+          d={`M${cx1 - 5.2 * scale} ${cy - 2.2 * scale} H${cx1 + 5.2 * scale} V${cy + 0.6 * scale} A${5.2 * scale} ${4.4 * scale} 0 0 1 ${cx1 - 5.2 * scale} ${cy + 0.6 * scale} Z`}
+          fill={ink}
+        />
+        <Path
+          d={`M${cx2 - 5.2 * scale} ${cy - 2.2 * scale} H${cx2 + 5.2 * scale} V${cy + 0.6 * scale} A${5.2 * scale} ${4.4 * scale} 0 0 1 ${cx2 - 5.2 * scale} ${cy + 0.6 * scale} Z`}
+          fill={ink}
+        />
+        <Circle cx={cx1 + 2 * scale} cy={cy + 0.4 * scale} r={1.4 * scale} fill={glint} />
+        <Circle cx={cx2 + 2 * scale} cy={cy + 0.4 * scale} r={1.4 * scale} fill={glint} />
+      </G>
+    );
+  }
 
   if (eyes === "googly") {
     return (
@@ -687,12 +759,62 @@ function StickerSvg(props: {
   );
 }
 
-function PixelEyes16(props: {
+function PixelEyes16(props: Parameters<typeof PixelEyes16Art>[0]) {
+  return (
+    <PreviewEyes cy={props.y + 1} distance={0.5}>
+      <PixelEyes16Art {...props} />
+    </PreviewEyes>
+  );
+}
+
+function PixelEyes16Art(props: {
   readonly eyes: BotAvatarEyes;
   readonly y: number;
   readonly ink?: string;
 }) {
   const { eyes, y, ink = "#18181b" } = props;
+  if (eyes === "trima") {
+    return (
+      <G fill={ink}>
+        <Rect x={4} y={y - 1} width={2} height={4} />
+        <Rect x={10} y={y - 1} width={2} height={4} />
+      </G>
+    );
+  }
+  if (eyes === "glossy") {
+    return (
+      <G>
+        <Rect x={4} y={y} width={3} height={3} fill={ink} />
+        <Rect x={9} y={y} width={3} height={3} fill={ink} />
+        <Rect x={4} y={y} width={1} height={1} fill="#ffffff" />
+        <Rect x={9} y={y} width={1} height={1} fill="#ffffff" />
+        <Rect x={6} y={y + 2} width={1} height={1} fill="#ffffff" />
+        <Rect x={11} y={y + 2} width={1} height={1} fill="#ffffff" />
+      </G>
+    );
+  }
+  if (eyes === "calm") {
+    return (
+      <G fill={ink}>
+        <Rect x={4} y={y} width={1} height={1} />
+        <Rect x={5} y={y + 1} width={1} height={1} />
+        <Rect x={6} y={y} width={1} height={1} />
+        <Rect x={9} y={y} width={1} height={1} />
+        <Rect x={10} y={y + 1} width={1} height={1} />
+        <Rect x={11} y={y} width={1} height={1} />
+      </G>
+    );
+  }
+  if (eyes === "side") {
+    return (
+      <G>
+        <Rect x={4} y={y + 1} width={3} height={2} fill={ink} />
+        <Rect x={9} y={y + 1} width={3} height={2} fill={ink} />
+        <Rect x={6} y={y + 1} width={1} height={1} fill="#ffffff" />
+        <Rect x={11} y={y + 1} width={1} height={1} fill="#ffffff" />
+      </G>
+    );
+  }
   if (eyes === "happy") {
     return (
       <G fill={ink}>
@@ -889,6 +1011,22 @@ function PeekStudyEyes(props: {
   readonly dy: number;
 }) {
   const { eyes, dx, dy } = props;
+  if (eyes === "trima") {
+    return (
+      <G fill="#fffef9">
+        <Rect x={-19.5} y={-14} width={13} height={27} rx={6.5} />
+        <Rect x={6.5} y={-14} width={14} height={28} rx={7} />
+      </G>
+    );
+  }
+  if (eyes === "calm") {
+    return (
+      <G fill="none" stroke="#fffef9" strokeWidth={5.2} strokeLinecap="round">
+        <Path d="M-22 -3 Q-12.5 10 -3 -3" />
+        <Path d="M3 -3 Q12.5 10 22 -3" />
+      </G>
+    );
+  }
   if (eyes === "happy") {
     return (
       <G fill="none" stroke="#fffef9" strokeWidth={5.2} strokeLinecap="round">
@@ -1036,6 +1174,22 @@ function PeekStudySvg(props: {
 
 function LoopStudyEyes(props: { readonly eyes: BotAvatarEyes; readonly eyeInk: string }) {
   const { eyes, eyeInk } = props;
+  if (eyes === "trima") {
+    return (
+      <G fill={eyeInk}>
+        <Rect x={-15.5} y={-12} width={11.5} height={23} rx={5.75} />
+        <Rect x={4.5} y={-12} width={12} height={24} rx={6} />
+      </G>
+    );
+  }
+  if (eyes === "calm") {
+    return (
+      <G fill="none" stroke={eyeInk} strokeWidth={5.2} strokeLinecap="round">
+        <Path d="M-16 -2 Q-9 9 -2 -2" />
+        <Path d="M2 -2 Q9 9 16 -2" />
+      </G>
+    );
+  }
   if (eyes === "googly") {
     return (
       <G>
@@ -1162,6 +1316,22 @@ function LoopStudySvg(props: {
 
 function BiteStudyEyes(props: { readonly eyes: BotAvatarEyes }) {
   const { eyes } = props;
+  if (eyes === "trima") {
+    return (
+      <G fill="#fffef9">
+        <Rect x={-13} y={-8.5} width={9.5} height={17} rx={4.75} />
+        <Rect x={3.5} y={-8.5} width={10} height={17.5} rx={5} />
+      </G>
+    );
+  }
+  if (eyes === "calm") {
+    return (
+      <G fill="none" stroke="#fffef9" strokeWidth={4.4} strokeLinecap="round">
+        <Path d="M-13.5 -1.5 Q-8 6 -2.5 -1.5" />
+        <Path d="M2.5 -1.5 Q8 6 13.5 -1.5" />
+      </G>
+    );
+  }
   if (eyes === "googly") {
     return (
       <G>

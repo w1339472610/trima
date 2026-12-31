@@ -345,6 +345,8 @@ function SpaceMessageRow(props: {
                   shape={face.avatarShape}
                   color={face.avatarInk}
                   eyes={face.avatarEyes}
+                  image={face.avatarImage}
+                  emoji={face.avatarEmoji}
                   size={17}
                 />
               </View>
@@ -471,6 +473,8 @@ function SpaceMessageRow(props: {
           shape={item.senderShape}
           color={item.senderColor}
           eyes={item.senderEyes}
+          image={item.senderImage}
+          emoji={item.senderEmoji}
           size={30}
         />
       </View>
@@ -692,6 +696,8 @@ function SpaceMessageRow(props: {
                       seed={assistant.id}
                       shape={assistant.avatarShape ?? null}
                       eyes={confirmed ? "happy" : (assistant.avatarEyes ?? null)}
+                      image={assistant.avatarImage}
+                      emoji={assistant.avatarEmoji}
                       color={assistant.avatarInk ?? null}
                       size={32}
                     />
@@ -1318,6 +1324,8 @@ export function SpaceMessageList(props: {
                           shape={assistant.avatarShape}
                           color={assistant.avatarInk}
                           eyes={assistant.avatarEyes}
+                          image={assistant.avatarImage}
+                          emoji={assistant.avatarEmoji}
                           size={22}
                         />
                         <Text className="text-[13.5px] font-t3-medium text-foreground">

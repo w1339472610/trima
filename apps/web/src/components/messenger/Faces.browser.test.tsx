@@ -1,7 +1,10 @@
-import { expect, it } from "vite-plus/test";
+import type { BotAssistant } from "@t3tools/contracts";
+import { useState } from "react";
+import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
-import { RoomFace, TopicChannelBadge } from "./Faces";
+import { ProfileSubpage } from "./AssistantSubpages";
+import { BLOUB_EYES, BloubSvg, RoomFace, TopicChannelBadge } from "./Faces";
 import "./messenger.css";
 import { ME, type MxAssistant, type MxRoom } from "./messengerModel";
 
@@ -220,4 +223,142 @@ it("renders TopicChannelBadge using the real miniature avatar for DM, image, emo
   );
   expect(textBadge?.textContent).toBe("经");
   expect(textBadge?.querySelector(".mx-channel-glyph")).not.toBeNull();
+});
+
+it("defaults trima silhouette to Logo capsule eyes and adapts eye contrast for dark inks", async () => {
+  await using screen = await render(
+    <div>
+      <div data-testid="trima-default">
+        <BloubSvg variant="trima" ink="#9a74f7" size={64} />
+      </div>
+      <div data-testid="trima-dark">
+        <BloubSvg variant="trima" eyes="trima" ink="#27272a" size={64} />
+      </div>
+    </div>,
+    { router: false },
+  );
+
+  const defaultRects = [
+    ...screen.container.querySelectorAll<SVGRectElement>(
+      '[data-testid="trima-default"] rect.mx-bloub-eye',
+    ),
+  ];
+  expect(defaultRects).toHaveLength(2);
+  expect(Number(defaultRects[0]?.getAttribute("height"))).toBeGreaterThan(6);
+  expect(getComputedStyle(defaultRects[0]!).fill).toBe("rgb(20, 18, 28)");
+
+  const darkRects = [
+    ...screen.container.querySelectorAll<SVGRectElement>(
+      '[data-testid="trima-dark"] rect.mx-bloub-eye',
+    ),
+  ];
+  expect(darkRects).toHaveLength(2);
+  expect(getComputedStyle(darkRects[0]!).fill).toBe("rgb(244, 244, 245)");
+});
+
+it("renders redesigned ProfileSubpage with Logo eyes, 12 eye specimens, 5 style tabs, and live switching", async () => {
+  function Harness() {
+    const [draft, setDraft] = useState<BotAssistant>({
+      id: "lead",
+      name: "主管",
+      tagline: "统筹任务与协作",
+      job: "",
+      avatarShape: "trima",
+      avatarInk: "#9a74f7",
+      canDispatch: true,
+      workspaceRoot: "",
+      modelSelection: null,
+      runtimeMode: "full-access",
+    });
+    return (
+      <div className="mx-root" style={{ width: 420, padding: 16 }}>
+        <ProfileSubpage
+          draft={draft}
+          isNew={false}
+          set={(key, value) => setDraft((prev) => ({ ...prev, [key]: value }))}
+          onError={() => {}}
+        />
+      </div>
+    );
+  }
+
+  await using screen = await render(<Harness />, { router: false });
+
+  const modes = [...screen.container.querySelectorAll<HTMLButtonElement>(".mx-av-modes button")];
+  expect(modes.map((button) => button.textContent)).toEqual(["图形", "自定义图片"]);
+  const heroEyes = () =>
+    screen.container.querySelector<SVGGElement>(".mx-av-hero .mx-avatar-eyes")!;
+  const motion = matchMedia("(prefers-reduced-motion: no-preference)").matches;
+  expect(getComputedStyle(heroEyes()).animationName).toBe(motion ? "mx-avatar-gaze" : "none");
+  expect(
+    getComputedStyle(screen.container.querySelector(".mx-av-live-pill .mx-avatar-eyes")!)
+      .animationName,
+  ).toBe("none");
+  if (motion) {
+    const animation = heroEyes().getAnimations()[0]!;
+    animation.pause();
+    animation.currentTime = 5600 * 0.31;
+    const blink = new DOMMatrix(getComputedStyle(heroEyes()).transform);
+    expect(blink.d).toBeLessThan(0.15);
+    expect(blink.e).toBeGreaterThan(0);
+    animation.play();
+  }
+  const eyeTiles = [...screen.container.querySelectorAll<HTMLButtonElement>(".mx-av-eye-tile")];
+  expect(eyeTiles).toHaveLength(BLOUB_EYES.length);
+  expect(eyeTiles[0]?.textContent).toContain("Logo");
+  expect(eyeTiles[0]?.getAttribute("data-on")).toBe("true");
+
+  const styleTabs = [...screen.container.querySelectorAll<HTMLButtonElement>(".mx-av-style-tab")];
+  expect(styleTabs.map((tab) => tab.textContent?.trim())).toEqual([
+    "经典",
+    "软胶",
+    "积木",
+    "贴纸",
+    "像素",
+  ]);
+  expect(screen.container.querySelectorAll(".mx-av-shape-tile")).toHaveLength(12);
+
+  // Switch eye to glossy and verify active label updates
+  const glossyBtn = eyeTiles.find((btn) => btn.textContent?.includes("亮眼"));
+  expect(glossyBtn).toBeDefined();
+  glossyBtn!.click();
+  await vi.waitFor(() => {
+    expect(glossyBtn!.getAttribute("data-on")).toBe("true");
+    expect(screen.container.querySelector(".mx-av-meta")?.textContent).toBe("星光萌眼");
+  });
+
+  // Switch style collection to 软胶 and verify 6 shape tiles render
+  styleTabs[1]!.click();
+  await vi.waitFor(() => {
+    expect(screen.container.querySelectorAll(".mx-av-shape-tile")).toHaveLength(6);
+  });
+  for (const tab of styleTabs.slice(1)) {
+    tab.click();
+    await vi.waitFor(() => expect(tab.getAttribute("data-on")).toBe("true"));
+    screen.container.querySelector<HTMLButtonElement>(".mx-av-shape-tile")!.click();
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector(".mx-av-shape-tile")?.getAttribute("data-on")).toBe(
+        "true",
+      ),
+    );
+    expect(getComputedStyle(heroEyes()).animationName).toBe(motion ? "mx-avatar-gaze" : "none");
+  }
+  modes[1]!.click();
+  await vi.waitFor(() => expect(screen.container.querySelector('input[type="file"]')).toBeTruthy());
+  const input = screen.container.querySelector<HTMLInputElement>('input[type="file"]')!;
+  const transfer = new DataTransfer();
+  transfer.items.add(
+    new File(
+      ['<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><circle r="12"/></svg>'],
+      "avatar.svg",
+      { type: "image/svg+xml" },
+    ),
+  );
+  input.files = transfer.files;
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+  await vi.waitFor(() => expect(screen.container.querySelector(".mx-av-hero img")).toBeTruthy());
+  expect(heroEyes()).toBeNull();
+  modes[0]!.click();
+  await vi.waitFor(() => expect(heroEyes()).toBeTruthy());
+  expect(getComputedStyle(heroEyes()).animationName).toBe(motion ? "mx-avatar-gaze" : "none");
 });

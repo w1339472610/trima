@@ -292,6 +292,8 @@ function SpaceTopicRow(props: {
             shape={topic.starterFace.avatarShape}
             color={topic.starterFace.avatarInk}
             eyes={topic.starterFace.avatarEyes}
+            image={topic.starterFace.avatarImage}
+            emoji={topic.starterFace.avatarEmoji}
             size={42}
           />
           <AvatarUnreadBadge count={topic.unreadCount} />

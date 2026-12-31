@@ -140,6 +140,8 @@ export interface SpaceMessageItem {
   readonly senderShape: BotAvatarShape | null;
   readonly senderColor: string | null;
   readonly senderEyes: BotAvatarEyes | null;
+  readonly senderImage?: string | null;
+  readonly senderEmoji?: string | null;
   readonly senderIsRemote: boolean;
   readonly senderPeerLabel: string | null;
   readonly senderDeparted: boolean;
@@ -1146,6 +1148,8 @@ export function deriveSpaceMessages(
         senderName: isUser ? "You" : (sender?.name ?? message.by),
         senderShape: sender?.avatarShape ?? null,
         senderEyes: sender?.avatarEyes ?? null,
+        senderImage: sender?.avatarImage ?? null,
+        senderEmoji: sender?.avatarEmoji ?? null,
         senderColor: sender?.avatarInk ?? null,
         senderIsRemote: sender?.isRemote === true,
         senderPeerLabel: sender?.environmentLabel ?? null,

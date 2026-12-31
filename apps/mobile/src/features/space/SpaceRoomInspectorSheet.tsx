@@ -230,6 +230,8 @@ export function SpaceRoomInspectorSheet({ route }: StaticScreenProps<SpaceRoomIn
           shape={entry.face.avatarShape}
           color={entry.face.avatarInk}
           eyes={entry.face.avatarEyes}
+          image={entry.face.avatarImage}
+          emoji={entry.face.avatarEmoji}
           size={26}
         />
         <View className="min-w-0 flex-1">
@@ -455,6 +457,8 @@ export function SpaceRoomInspectorSheet({ route }: StaticScreenProps<SpaceRoomIn
                               shape={assistant.avatarShape}
                               color={assistant.avatarInk}
                               eyes={assistant.avatarEyes}
+                              image={assistant.avatarImage}
+                              emoji={assistant.avatarEmoji}
                               size={18}
                             />
                             <Text
@@ -494,6 +498,8 @@ export function SpaceRoomInspectorSheet({ route }: StaticScreenProps<SpaceRoomIn
                             shape={assistant.avatarShape}
                             color={assistant.avatarInk}
                             eyes={assistant.avatarEyes}
+                            image={assistant.avatarImage}
+                            emoji={assistant.avatarEmoji}
                             size={30}
                           />
                           <View className="min-w-0 flex-1">
@@ -547,6 +553,8 @@ export function SpaceRoomInspectorSheet({ route }: StaticScreenProps<SpaceRoomIn
                       shape={dmAssistant.avatarShape}
                       color={dmAssistant.avatarInk}
                       eyes={dmAssistant.avatarEyes}
+                      image={dmAssistant.avatarImage}
+                      emoji={dmAssistant.avatarEmoji}
                       size={32}
                     />
                     <View>

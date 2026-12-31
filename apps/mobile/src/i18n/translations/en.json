@@ -13435,5 +13435,14 @@
   "1ab119761e56e578": "Sets both light and dark appearances",
   "24acaf6376f08666": [["theme"], " theme"],
   "fc81bc22e1922b68": [["mode"], " appearance"],
-  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show."
+  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
+  "83cbb60cf92de992": "Classic",
+  "c35e712cb8fccb26": "Soft gel",
+  "003808e1ba6b0160": "Blocks",
+  "0d4b590567701c6a": "Stickers",
+  "f57c0b757a7de6f0": "Pixel",
+  "499b8bc5c50c742a": "Image too large. Choose another image.",
+  "106113f90524563f": "Unable to read the image. Choose another image.",
+  "86f7b672bb43d84c": "Graphic",
+  "1d448c24b9cd71a3": "Custom image"
 }

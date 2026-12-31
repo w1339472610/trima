@@ -300,6 +300,8 @@ export function SpaceForwardPickerSheet({ route }: StaticScreenProps<SpaceForwar
                       shape={assistant.avatarShape}
                       color={assistant.avatarInk}
                       eyes={assistant.avatarEyes}
+                      image={assistant.avatarImage}
+                      emoji={assistant.avatarEmoji}
                       size={32}
                     />
                     <View className="min-w-0 flex-1">

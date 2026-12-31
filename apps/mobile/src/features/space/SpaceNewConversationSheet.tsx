@@ -118,6 +118,8 @@ export function SpaceNewConversationSheet() {
           shape={assistant.avatarShape}
           color={assistant.avatarInk}
           eyes={assistant.avatarEyes}
+          image={assistant.avatarImage}
+          emoji={assistant.avatarEmoji}
           size={36}
         />
         <View className="min-w-0 flex-1 gap-0.5">

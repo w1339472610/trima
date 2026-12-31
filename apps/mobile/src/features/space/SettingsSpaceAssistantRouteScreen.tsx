@@ -1,5 +1,10 @@
+import { ImageManipulator, SaveFormat } from "expo-image-manipulator";
+import { launchImageLibraryAsync } from "expo-image-picker";
+import { useIsFocused } from "@react-navigation/native";
+import { AvatarMotion } from "./PreviewEyes";
+import { mobileStyleGroupOf } from "./BotAvatarStyles";
 import type { StaticScreenProps } from "@react-navigation/native";
-import type { BotAvatarEyes, BotAvatarShape, BotRoutine } from "@t3tools/contracts";
+import type { BotAvatarEyes, BotRoutine } from "@t3tools/contracts";
 import * as Haptics from "expo-haptics";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
@@ -16,7 +21,7 @@ import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { SettingsSwitchRow } from "../settings/components/SettingsSwitchRow";
 import { BotFaceIcon } from "./BotFaceIcon";
-import { BLOUB_PALETTE } from "./botLook";
+import { ALL_MOBILE_BOT_SHAPES, resolveBotLook, BLOUB_PALETTE } from "./botLook";
 import { formatSpaceRelativeTime } from "./spaceModel";
 import { useBotSpace } from "./useBotSpace";
 
@@ -24,26 +29,54 @@ export type SettingsSpaceAssistantParams = {
   readonly assistantId: string;
 };
 
-const QUICK_SHAPES: readonly BotAvatarShape[] = [
+const QUICK_EYES: readonly BotAvatarEyes[] = [
   "trima",
-  "blob",
-  "squircle",
-  "capsule",
-  "orb",
-  "pillow",
-  "cat",
-  "ghost",
-  "bot",
-  "star",
-  "clover",
+  "dots",
+  "glossy",
+  "happy",
+  "wink",
+  "calm",
+  "side",
+  "googly",
+  "bigsmall",
+  "starry",
+  "cool",
+  "sleepy",
 ];
 
-const QUICK_EYES: readonly BotAvatarEyes[] = ["dots", "happy", "starry", "cool", "wink", "sleepy"];
+async function readAvatarImage() {
+  const result = await launchImageLibraryAsync({
+    mediaTypes: ["images"],
+    allowsEditing: true,
+    aspect: [1, 1],
+  });
+  if (result.canceled) return;
+  const asset = result.assets[0];
+  if (!asset) return;
+  const edge = Math.min(asset.width, asset.height);
+  const image = await ImageManipulator.manipulate(asset.uri)
+    .crop({
+      originX: Math.floor((asset.width - edge) / 2),
+      originY: Math.floor((asset.height - edge) / 2),
+      width: edge,
+      height: edge,
+    })
+    .resize({ width: 192, height: 192 })
+    .renderAsync();
+  const { base64 } = await image.saveAsync({
+    format: SaveFormat.JPEG,
+    compress: 0.82,
+    base64: true,
+  });
+  return base64 ?? "";
+}
 
 export function SettingsSpaceAssistantRouteScreen({
   route,
 }: StaticScreenProps<SettingsSpaceAssistantParams>) {
   const gt = useGT();
+  const focused = useIsFocused();
+  const [group, setGroup] = useState<string>();
   const { colors } = useControlTheme();
   const space = useBotSpace();
   const { assistantId } = route.params;
@@ -105,6 +138,38 @@ export function SettingsSpaceAssistantRouteScreen({
     if (err !== null) setError(err);
   };
 
+  const look = resolveBotLook(assistant.id, assistant.avatarInk, assistant.avatarShape);
+  const groups = [
+    ["classic", gt`Classic`],
+    ["keycap", gt`Soft gel`],
+    ["pop", gt`Blocks`],
+    ["sticker", gt`Stickers`],
+    ["pixel", gt`Pixel`],
+  ] as const;
+  const currentGroup =
+    group ?? groups.find(([id]) => id === mobileStyleGroupOf(look.variant))?.[0] ?? "classic";
+  const shapes = ALL_MOBILE_BOT_SHAPES.filter(
+    (shape) => mobileStyleGroupOf(shape) === currentGroup,
+  );
+  const saveGraphic = (patch: Partial<typeof assistant>) =>
+    savePatch({ ...patch, avatarImage: "", avatarEmoji: "" });
+  const pickImage = async () => {
+    try {
+      const base64 = await readAvatarImage();
+      if (base64 === undefined) return;
+      if (base64.length === 0) {
+        setError(gt`Unable to read the image. Choose another image.`);
+        return;
+      }
+      if (base64.length > 99970) {
+        setError(gt`Image too large. Choose another image.`);
+        return;
+      }
+      await savePatch({ avatarImage: `data:image/jpeg;base64,${base64}`, avatarEmoji: "" });
+    } catch {
+      setError(gt`Unable to read the image. Choose another image.`);
+    }
+  };
   const handleSavePersona = async () => {
     const trimmedName = nameDraft.trim();
     if (!trimmedName || saving) return;
@@ -177,104 +242,154 @@ export function SettingsSpaceAssistantRouteScreen({
         ) : null}
 
         <View className="items-center gap-3 px-4 pb-4 pt-2">
-          <BotFaceIcon
-            seed={assistant.id}
-            shape={assistant.avatarShape}
-            color={assistant.avatarInk}
-            eyes={assistant.avatarEyes}
-            size={68}
-          />
-          <HorizontalScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerClassName="gap-2 px-2"
-          >
-            {BLOUB_PALETTE.map((ink) => {
-              const selected = assistant.avatarInk === ink;
-              return (
-                <Pressable
-                  key={ink}
-                  accessibilityRole="button"
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    void savePatch({ avatarInk: ink });
-                  }}
-                  className="h-7 w-7 items-center justify-center rounded-full"
-                  style={{
-                    backgroundColor: ink,
-                    borderWidth: selected ? 2.5 : 0,
-                    borderColor: colors["--color-foreground"],
-                  }}
-                />
-              );
-            })}
-          </HorizontalScrollView>
+          <AvatarMotion.Provider value={focused}>
+            <BotFaceIcon
+              image={assistant.avatarImage}
+              emoji={assistant.avatarEmoji}
+              seed={assistant.id}
+              shape={assistant.avatarShape}
+              color={assistant.avatarInk}
+              eyes={assistant.avatarEyes}
+              size={76}
+            />
+          </AvatarMotion.Provider>
+          <View className="flex-row gap-2">
+            {[gt`Graphic`, gt`Custom image`].map((label, i) => (
+              <Pressable
+                key={label}
+                accessibilityRole="button"
+                accessibilityState={{
+                  selected: i === 1 ? !!assistant.avatarImage : !assistant.avatarImage,
+                }}
+                className={
+                  (i === 1 ? !!assistant.avatarImage : !assistant.avatarImage)
+                    ? "rounded-xl bg-primary/15 px-4 py-2"
+                    : "rounded-xl bg-grouped-card px-4 py-2"
+                }
+                onPress={() => {
+                  if (i === 1) void pickImage();
+                  else if (assistant.avatarImage || assistant.avatarEmoji) void saveGraphic({});
+                }}
+              >
+                <Text className="text-foreground">{label}</Text>
+              </Pressable>
+            ))}
+          </View>
+          {!assistant.avatarImage && (
+            <>
+              <HorizontalScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerClassName="gap-2 px-2"
+              >
+                {BLOUB_PALETTE.map((ink) => {
+                  const selected = look.ink === ink;
+                  return (
+                    <Pressable
+                      key={ink}
+                      accessibilityRole="button"
+                      onPress={() => {
+                        void Haptics.selectionAsync();
+                        void saveGraphic({ avatarInk: ink });
+                      }}
+                      className="h-7 w-7 items-center justify-center rounded-full"
+                      style={{
+                        backgroundColor: ink,
+                        borderWidth: selected ? 2.5 : 0,
+                        borderColor: colors["--color-foreground"],
+                      }}
+                    />
+                  );
+                })}
+              </HorizontalScrollView>
 
-          <HorizontalScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerClassName="gap-2 px-2"
-          >
-            {QUICK_SHAPES.map((shape) => {
-              const selected = (assistant.avatarShape ?? "blob") === shape;
-              return (
-                <Pressable
-                  key={shape}
-                  accessibilityRole="button"
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    void savePatch({ avatarShape: shape });
-                  }}
-                  className={
-                    selected
-                      ? "rounded-[12px] border border-primary bg-primary/15 p-1.5"
-                      : "rounded-[12px] bg-grouped-card p-1.5"
-                  }
-                >
-                  <BotFaceIcon
-                    seed={assistant.id}
-                    shape={shape}
-                    color={assistant.avatarInk}
-                    eyes={assistant.avatarEyes}
-                    size={26}
-                  />
-                </Pressable>
-              );
-            })}
-          </HorizontalScrollView>
+              <View className="flex-row flex-wrap justify-center gap-1">
+                {groups.map(([id, label]) => (
+                  <Pressable
+                    key={id}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: currentGroup === id }}
+                    onPress={() => setGroup(id)}
+                    className={
+                      id === currentGroup
+                        ? "rounded-lg bg-primary/15 px-2 py-2"
+                        : "rounded-lg px-2 py-2"
+                    }
+                  >
+                    <Text className="text-foreground">{label}</Text>
+                  </Pressable>
+                ))}
+              </View>
+              <HorizontalScrollView
+                key={currentGroup}
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerClassName="gap-2 px-2"
+              >
+                {shapes.map((shape) => {
+                  const selected = look.variant === shape;
+                  return (
+                    <Pressable
+                      key={shape}
+                      accessibilityRole="button"
+                      onPress={() => {
+                        void Haptics.selectionAsync();
+                        void saveGraphic({ avatarShape: shape });
+                      }}
+                      className={
+                        selected
+                          ? "rounded-[12px] border border-primary bg-primary/15 p-1.5"
+                          : "rounded-[12px] bg-grouped-card p-1.5"
+                      }
+                    >
+                      <BotFaceIcon
+                        seed={assistant.id}
+                        shape={shape}
+                        color={assistant.avatarInk}
+                        eyes={assistant.avatarEyes}
+                        size={26}
+                      />
+                    </Pressable>
+                  );
+                })}
+              </HorizontalScrollView>
 
-          <HorizontalScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerClassName="gap-1.5 px-2"
-          >
-            {QUICK_EYES.map((eyes) => {
-              const selected = (assistant.avatarEyes ?? "dots") === eyes;
-              return (
-                <Pressable
-                  key={eyes}
-                  accessibilityRole="button"
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    void savePatch({ avatarEyes: eyes });
-                  }}
-                  className={
-                    selected
-                      ? "rounded-full border border-primary bg-primary/15 p-1.5"
-                      : "rounded-full bg-grouped-card p-1.5"
-                  }
-                >
-                  <BotFaceIcon
-                    seed={assistant.id}
-                    shape={assistant.avatarShape}
-                    color={assistant.avatarInk}
-                    eyes={eyes}
-                    size={22}
-                  />
-                </Pressable>
-              );
-            })}
-          </HorizontalScrollView>
+              <HorizontalScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerClassName="gap-1.5 px-2"
+              >
+                {QUICK_EYES.map((eyes) => {
+                  const selected =
+                    (assistant.avatarEyes ?? (look.variant === "trima" ? "trima" : "dots")) ===
+                    eyes;
+                  return (
+                    <Pressable
+                      key={eyes}
+                      accessibilityRole="button"
+                      onPress={() => {
+                        void Haptics.selectionAsync();
+                        void saveGraphic({ avatarEyes: eyes });
+                      }}
+                      className={
+                        selected
+                          ? "rounded-full border border-primary bg-primary/15 p-1.5"
+                          : "rounded-full bg-grouped-card p-1.5"
+                      }
+                    >
+                      <BotFaceIcon
+                        seed={assistant.id}
+                        shape={assistant.avatarShape}
+                        color={assistant.avatarInk}
+                        eyes={eyes}
+                        size={32}
+                      />
+                    </Pressable>
+                  );
+                })}
+              </HorizontalScrollView>
+            </>
+          )}
         </View>
 
         <SettingsSection title={gt`Persona`}>
